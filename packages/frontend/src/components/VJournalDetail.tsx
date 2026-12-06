@@ -4,6 +4,7 @@ import remarkGfm from 'remark-gfm';
 import { Edit2, Calendar, Tag, Trash2, X } from 'lucide-react';
 import type { Note, NoteJson, Calendar as CalendarType } from '@dave/shared';
 import VJournalEditForm from './VJournalEditForm.js';
+import { parseFloatingDate } from '../lib/utils';
 
 interface VJournalDetailProps {
   note: Note;
@@ -21,15 +22,12 @@ interface VJournalDetailProps {
 
 function formatDate(iso: string | null | undefined): string {
   if (!iso) return '';
-  try {
-    // A date-only value ('YYYY-MM-DD') parses as UTC midnight, which renders as the
-    // previous day in negative-offset timezones. Parse it as local midnight instead
-    // so the displayed date matches the list/timeline (which key off the date string).
-    const d = iso.length <= 10 ? new Date(iso + 'T00:00:00') : new Date(iso);
-    return new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' }).format(d);
-  } catch {
-    return iso;
-  }
+  // A date-only value must not go through UTC, or it renders as the previous day
+  // in negative-offset timezones and stops matching the list/timeline (which key
+  // off the date string). parseFloatingDate pins it to local midnight.
+  const parsed = parseFloatingDate(iso);
+  if (!parsed) return iso;
+  return new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' }).format(parsed.date);
 }
 
 export default function VJournalDetail({

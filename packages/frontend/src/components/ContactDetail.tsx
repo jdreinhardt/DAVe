@@ -3,7 +3,7 @@ import { Mail, MessageSquare, Phone, MapPin, Globe, Cake, StickyNote, Tag, User 
 import type { Contact, VCardAddress } from '@dave/shared';
 import { useSettings } from '../contexts/Settings';
 import type { MapService } from '../contexts/Settings';
-import { cn, buildMapUrl } from '../lib/utils';
+import { cn, buildMapUrl, parseFloatingDate } from '../lib/utils';
 
 interface ContactDetailProps {
   contact: Contact;
@@ -311,22 +311,16 @@ function typeLabel(types: string[], fallback: string): string {
 }
 
 function formatDate(iso: string): string {
-  // Handle partial dates like ----04-15 (no year)
-  if (iso.startsWith('--')) {
-    const m = iso.match(/--(\d{2})-(\d{2})/);
-    if (m) {
-      const d = new Date(2000, parseInt(m[1]!) - 1, parseInt(m[2]!));
-      return d.toLocaleDateString(undefined, { month: 'long', day: 'numeric' });
-    }
-    return iso;
-  }
-  try {
-    return new Date(iso).toLocaleDateString(undefined, {
-      year: 'numeric', month: 'long', day: 'numeric',
-    });
-  } catch {
-    return iso;
-  }
+  // Birthdays are floating dates — parseFloatingDate keeps them off UTC so they
+  // don't render a day early. No-year values (--MMDD) format without the year.
+  const parsed = parseFloatingDate(iso);
+  if (!parsed) return iso;
+  return parsed.date.toLocaleDateString(
+    undefined,
+    parsed.hasYear
+      ? { year: 'numeric', month: 'long', day: 'numeric' }
+      : { month: 'long', day: 'numeric' },
+  );
 }
 
 // Re-export helpers used by the list
