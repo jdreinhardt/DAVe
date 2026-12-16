@@ -9,8 +9,9 @@ import { test, expect } from '@playwright/test';
  * `SameSite=Lax` and path-scoped, and if either were wrong the callback would
  * arrive without its state and nonce and every sign-in would fail.
  *
- * Needs the mock provider and header-trusting Radicale (npm run stack:oidc) plus
- * a DAVe started in OIDC mode on 3500 — see npm run test:e2e:oidc.
+ * Needs the mock provider and a header-trusting DAV stack (npm run stack:oidc)
+ * plus a DAVe in OIDC mode on 3500 (npm run e2e:oidc:app, with DAV_SERVER=baikal
+ * to run against Baikal instead of Radicale).
  */
 
 // This spec signs in from scratch; it must not inherit the password session the

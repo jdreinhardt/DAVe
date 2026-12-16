@@ -101,6 +101,17 @@ describe('POST /api/auth/login', () => {
     expect(res.json().error).toContain('responded unexpectedly');
   });
 
+  it('returns 403 when the account has no home set, rather than blaming the server', async () => {
+    vi.mocked(discoverAndValidate).mockRejectedValueOnce(new Error('cannot find homeUrl'));
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/auth/login',
+      payload: { username: 'alice', password: 'pass' },
+    });
+    expect(res.statusCode).toBe(403);
+    expect(res.json().error).toContain('no calendar or address book home');
+  });
+
   it('returns 200 and sets a session cookie on success', async () => {
     vi.mocked(discoverAndValidate).mockResolvedValueOnce(DISCOVERY_RESULT);
     const res = await app.inject({

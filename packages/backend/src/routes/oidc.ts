@@ -84,7 +84,9 @@ export async function oidcRoutes(
     } catch (e) {
       const { kind, msg } = classifyDiscoveryError(e);
       app.log.error({ msg, username: identity.username }, 'DAV discovery failed for OIDC user');
-      return fail(reply, kind === 'unauthorized' ? 'dav_denied' : 'dav_unavailable');
+      const code =
+        kind === 'unauthorized' ? 'dav_denied' : kind === 'no_account' ? 'dav_no_account' : 'dav_unavailable';
+      return fail(reply, code);
     }
 
     const sessionId = createSession(

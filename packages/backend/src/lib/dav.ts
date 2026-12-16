@@ -36,11 +36,15 @@ const {
  */
 let davBase: URL | null = null;
 let remoteUserHeader = 'X-Remote-User';
+let remoteUserSecret: { header: string; value: string } | null = null;
 
 /** Pin the DAV origin. Call once during bootstrap, before any DAV request. */
 export function initDavBase(config: Config): void {
   davBase = new URL(config.DAV_BASE_URL);
   remoteUserHeader = config.DAV_REMOTE_USER_HEADER;
+  remoteUserSecret = config.DAV_REMOTE_USER_SECRET
+    ? { header: config.DAV_REMOTE_USER_SECRET_HEADER, value: config.DAV_REMOTE_USER_SECRET }
+    : null;
 }
 
 /**
@@ -51,12 +55,19 @@ export function initDavBase(config: Config): void {
  * itself derived from a verified ID token. Nothing from the incoming browser
  * request is forwarded, which is what keeps a header-trusting DAV server safe
  * behind DAVe.
+ *
+ * Remote-user requests also carry the shared secret when one is configured, so
+ * a proxy in front of the DAV server can tell DAVe apart from anything else that
+ * reaches it. Password requests never do: a Basic-auth server has no use for it,
+ * and it should not travel further than the deployment that set it up.
  */
 function authHeadersFor(
   session: Pick<SessionData, 'username' | 'authMode'> & { password?: string },
 ): Record<string, string> {
   if (session.authMode === 'remote-user') {
-    return { [remoteUserHeader]: session.username };
+    const headers: Record<string, string> = { [remoteUserHeader]: session.username };
+    if (remoteUserSecret) headers[remoteUserSecret.header] = remoteUserSecret.value;
+    return headers;
   }
   return _getBasicAuthHeaders({ username: session.username, password: session.password ?? '' });
 }

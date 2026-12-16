@@ -63,10 +63,13 @@ export const integrationConfig: Config = {
   OIDC_SCOPES: 'openid profile email',
   OIDC_USERNAME_CLAIM: 'preferred_username',
   DAV_REMOTE_USER_HEADER: 'X-Remote-User',
+  DAV_REMOTE_USER_SECRET_HEADER: 'X-Dave-Proxy-Secret',
 };
 
 /**
- * Where the trusted-header Radicale lives (docker-compose.test.radicale-oidc.yml).
+ * Where the header-trusting server lives: Radicale on 8803
+ * (docker-compose.test.radicale-oidc.yml) or Baikal on 8804
+ * (docker-compose.test.baikal-oidc.yml).
  *
  * Deliberately not a third `DavServer`: that type distinguishes *server shapes*
  * the whole suite must handle identically, and adding a value would make every
@@ -76,9 +79,17 @@ export const integrationConfig: Config = {
  */
 export const DAV_OIDC_URL = process.env.DAV_OIDC_URL;
 
+/**
+ * The shared secret the stack's proxy demands, when it demands one (the Baikal
+ * stack does, the Radicale one relies on network isolation alone). Set means the
+ * suite also checks the proxy refuses requests without it.
+ */
+export const DAV_OIDC_SECRET = process.env.DAV_OIDC_SECRET || undefined;
+
 export const remoteUserConfig: Config = {
   ...integrationConfig,
   DAV_BASE_URL: DAV_OIDC_URL ?? 'http://localhost:8803',
+  DAV_REMOTE_USER_SECRET: DAV_OIDC_SECRET,
 };
 
 let _db: DbInstance | null = null;

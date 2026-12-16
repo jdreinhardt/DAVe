@@ -68,7 +68,15 @@ if (config.NODE_ENV === 'production' && !config.TRUST_PROXY) {
 if (isOidcEnabled(config)) {
   app.log.info(
     `OIDC sign-in enabled (issuer ${config.OIDC_ISSUER_URL}); password login is disabled and ` +
-      `DAV requests authenticate with the ${config.DAV_REMOTE_USER_HEADER} header`,
+      `DAV requests authenticate with the ${config.DAV_REMOTE_USER_HEADER} header` +
+      (config.DAV_REMOTE_USER_SECRET
+        ? ` plus a shared secret in ${config.DAV_REMOTE_USER_SECRET_HEADER}`
+        : ''),
+  );
+} else if (config.DAV_REMOTE_USER_SECRET) {
+  app.log.warn(
+    'DAV_REMOTE_USER_SECRET is set but OIDC_ISSUER_URL is not — the secret is only sent ' +
+      'with OIDC sessions, so it is unused',
   );
 }
 

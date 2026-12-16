@@ -53,7 +53,7 @@ export default defineConfig({
     },
     // The OIDC sign-in flow, against the mock provider in
     // docker-compose.test.radicale-oidc.yml and a DAVe started with
-    // OIDC_ISSUER_URL. Separate project rather than another spec because OIDC
+    // OIDC_ISSUER_URL (npm run e2e:oidc:app). Separate project rather than another spec because OIDC
     // mode is all-or-nothing: it disables password login, so it cannot share an
     // app instance with the suite above. See e2e/oidc.spec.ts.
     //

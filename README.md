@@ -27,8 +27,9 @@ You need an existing CalDAV/CardDAV server. Point `DAV_BASE_URL` at its DAV endp
 - **Radicale** — `http://radicale.example.com:5232` (served from the root, no path).
   Use `[auth] type = htpasswd`; Radicale speaks Basic out of the box.
 
-Basic auth is a hard requirement. Digest is not supported. The one alternative is
-[OIDC sign-in](#oidc-sign-in), for a DAV server that trusts a user header from DAVe.
+Basic auth is a hard requirement. Digest is not supported. That one setting is the only change
+DAVe needs on your server — nothing else in this README is required to get started.
+[OIDC sign-in](#oidc-sign-in-optional) is an optional alternative with its own server setup.
 
 ```bash
 git clone https://github.com/jdreinhardt/DAVe && cd DAVe
@@ -127,7 +128,7 @@ For development setup (hot reload, dev Docker stack), see [docs/CONTRIBUTING.md]
 - Mobile-responsive layout; sidebar collapses on small screens
 - Optimistic UI for edits with rollback on failure
 - Multi-user: each user authenticates with their own DAV credentials and sees only their own collections
-- Optional single sign-on via OIDC, against a DAV server that trusts a user header (see [OIDC sign-in](#oidc-sign-in))
+- Optional single sign-on via OIDC, against a DAV server that trusts a user header (see [OIDC sign-in](#oidc-sign-in-optional))
 
 
 ### Collection setup for Tasks, Notes, and Journals
@@ -166,7 +167,7 @@ All configuration is via environment variables. Copy `.env.example` to `.env` an
 | `DAV_ARCHIVE_SEARCH_MAX_AGE_DAYS` | No | `365` | How far back the "Search Archived" task search queries for old completed tasks |
 | `EVENT_SEARCH_RANGE_DAYS` | No | `60` | Days in each direction from today that global search queries the server for calendar events |
 | `CACHE_DB_PATH` | No | `$DATA_DIR/cache.db` | Override path for the sync cache SQLite file |
-| `OIDC_ISSUER_URL` | No | — | Enables [OIDC sign-in](#oidc-sign-in) and disables password login. Issuer URL of the provider (its `/.well-known/openid-configuration` must be served under it). |
+| `OIDC_ISSUER_URL` | No | — | Enables [OIDC sign-in](#oidc-sign-in-optional) and disables password login. Issuer URL of the provider (its `/.well-known/openid-configuration` must be served under it). |
 | `OIDC_CLIENT_ID` | With OIDC | — | Client ID registered at the provider |
 | `OIDC_CLIENT_SECRET` | No | — | Client secret for a confidential client; omit for a public client. PKCE is used either way. |
 | `OIDC_REDIRECT_URI` | With OIDC | — | `https://<dave-host>/api/auth/oidc/callback`, registered at the provider exactly as written |
@@ -174,6 +175,8 @@ All configuration is via environment variables. Copy `.env.example` to `.env` an
 | `OIDC_USERNAME_CLAIM` | No | `preferred_username` | Claim holding the DAV username. Read from the ID token, falling back to userinfo. |
 | `OIDC_POST_LOGOUT_REDIRECT_URI` | No | — | Where the provider sends the browser after sign-out, e.g. `https://<dave-host>/login?signedOut`. Must be registered at the provider. |
 | `DAV_REMOTE_USER_HEADER` | No | `X-Remote-User` | Header that carries the username to the DAV server in OIDC mode |
+| `DAV_REMOTE_USER_SECRET` | No | — | OIDC mode only. Shared secret (≥ 32 printable characters, e.g. `openssl rand -hex 32`) sent with every DAV request from an OIDC session, for a proxy in front of the DAV server to check. See [Securing the header-trusting endpoint](#securing-the-header-trusting-endpoint). |
+| `DAV_REMOTE_USER_SECRET_HEADER` | No | `X-Dave-Proxy-Secret` | Header that carries `DAV_REMOTE_USER_SECRET` |
 
 ---
 
@@ -194,12 +197,34 @@ Two things live in the `/data` volume, with deliberately different protection:
 
 If the contents of `/data` are sensitive in your environment, protect them at the deployment layer rather than the app layer: **encrypt the underlying volume/disk** (LUKS, encrypted EBS/PD, etc.) and **encrypt your backups**. Volume encryption transparently covers both SQLite files and keeps search working. Note that if you run DAVe on a different host than the DAV server, `cache.db` becomes a second plaintext copy of that data — factor that into where you place the volume.
 
-### OIDC sign-in
+### OIDC sign-in (optional)
 
-By default DAVe signs users in with their DAV username and password and replays them as Basic
-auth. If you already run an identity provider (Authentik, Keycloak, Authelia, …), DAVe can instead
-sign users in with OIDC — but only against a DAV server configured to **trust a user header**,
-because after an OIDC login DAVe has no DAV password to send.
+> **You don't need this to use DAVe.** By default DAVe signs users in with their existing DAV
+> username and password, and the only server requirement is Basic auth (see
+> [Quick start](#quick-start)). Everything in this section — extra containers, nginx configs,
+> header-trusting endpoints — applies **only** if you want users to sign in through an identity
+> provider instead. If that isn't you, skip to [Nginx](#nginx).
+
+If you already run an identity provider (Authentik, Keycloak, Authelia, …), DAVe can sign users in
+with OIDC. After an OIDC login DAVe has no DAV password to send, so the DAV server has to take
+DAVe's word for who the user is: DAVe sends the username in a header (`X-Remote-User`), and a
+dedicated DAV endpoint — reachable only by DAVe — is configured to trust it.
+
+#### Should you use it?
+
+| | Password sign-in (default) | OIDC sign-in |
+|---|---|---|
+| Users sign in with | Their DAV username and password | Their identity-provider account (SSO, the provider's MFA) |
+| DAV server setup | Basic auth, nothing else | A second, header-trusting DAV endpoint that only DAVe can reach |
+| What DAVe stores | Each session's DAV password, encrypted | No password |
+| Phone and desktop clients | Unaffected | Unaffected with the setups below — they keep using DAV passwords on your existing endpoint |
+| Accounts | Exist on the DAV server | Must **still** exist on the DAV server, under the username the provider reports. Radicale creates them on first sign-in; Baikal does not, so you create them in its admin UI |
+| What goes wrong if misconfigured | Little — the DAV server still checks every password | Anyone who reaches the header-trusting endpoint can act as any user |
+
+OIDC replaces the password for DAVe only. The DAV server keeps its own accounts, and every other
+client keeps using them.
+
+#### How it behaves
 
 With `OIDC_ISSUER_URL` set:
 
@@ -214,24 +239,55 @@ With `OIDC_ISSUER_URL` set:
 - Sign-out also ends the provider session when the provider advertises an `end_session_endpoint`;
   otherwise only the DAVe session ends.
 - Who may use DAVe is decided at the provider — restrict the client to the right users or groups
-  there.
+  there. A provider user with no account on the DAV server gets "You signed in, but you have no
+  account on the DAV server yet" rather than a session.
 
-The header carries the user's identity with no proof attached, so the DAV server will believe
-anyone who can reach it. That makes the network layout the security boundary:
+#### Securing the header-trusting endpoint
 
-- The header-trusting DAV endpoint must be reachable **only from DAVe** — a private network or
-  firewall rule, never the internet and never the same reverse proxy that serves clients.
+The header carries the user's identity with no proof attached, so that endpoint believes anyone who
+can reach it. Protect it in two layers:
+
+1. **Network isolation — required.** The header-trusting endpoint must be reachable **only from
+   DAVe**: a private Docker network or a firewall rule, never the internet, and never the reverse
+   proxy that serves your clients. The examples below use an `internal: true` Docker network.
+2. **Shared secret — optional, recommended where a proxy already exists.** Set
+   `DAV_REMOTE_USER_SECRET` (`openssl rand -hex 32`) and DAVe adds it as `X-Dave-Proxy-Secret` to
+   every DAV request from an OIDC session. A proxy in front of the DAV server refuses any request
+   without it, so a network mistake no longer means open access. DAV servers can't check it
+   themselves: the [Baikal](#baikal) setup already has nginx in front and checks it; for
+   [Radicale](#radicale) you would add a proxy. The secret is never sent with password sessions.
+
+And regardless of server:
+
 - DAVe never forwards a header from the browser; the value always comes from the verified ID token.
-- The username must match what the DAV server expects (Radicale uses it as the principal path, and
-  creates an empty principal for any new name it sees).
 - `OIDC_USERNAME_CLAIM` decides *who the DAV user is*, so point it at a claim the provider
   verifies and does not let users set for themselves. `preferred_username` (the default) is safe
   on most providers. `email` is only safe where the provider verifies addresses — an unverified
   one lets a user claim someone else's collections by changing their own address.
 
-**Radicale example.** Desktop and mobile clients (Thunderbird, DAVx⁵, Outlook add-ins) still need
-Basic auth, so the usual setup is **two Radicale instances sharing one storage folder** — Radicale
-locks its storage, so concurrent instances are safe:
+#### Server support
+
+Both supported servers follow the same pattern: **leave your existing server as it is** and add a
+second instance that shares its data and trusts DAVe's header. Phones and desktop clients keep
+talking to the original with their passwords; only DAVe talks to the second one.
+
+| Server | How the second instance trusts DAVe | Changes to your existing server | Accounts |
+|---|---|---|---|
+| Radicale | Native: `[auth] type = http_x_remote_user` | None | Created automatically on first sign-in |
+| Baikal | Auth type `Apache`, with nginx setting `REMOTE_USER` from DAVe's header | None | Create each user in Baikal's admin UI |
+
+Both are covered by DAVe's integration and browser test suites (`npm run stack:oidc`). Other
+servers work if they can take the username from a trusted header (or from a proxy's `REMOTE_USER`)
+on an endpoint you can isolate.
+
+Plain `http://` from DAVe to the second instance is fine in both setups: the hop stays on the
+private network and carries no password, only the username and (if set) the shared secret. DAVe
+only refuses plaintext when `DAV_BASE_URL` itself is `https://`.
+
+#### Radicale
+
+Run a **second Radicale instance sharing the first one's storage folder** — Radicale locks its
+storage, so concurrent instances are safe:
 
 ```ini
 # radicale-dave: only reachable by DAVe
@@ -247,7 +303,7 @@ filesystem_folder = /data/collections
 
 ```yaml
 services:
-  radicale:           # existing instance, htpasswd auth, published via the reverse proxy for clients
+  radicale:           # existing instance, unchanged: htpasswd auth, published for clients
     image: tomsquest/docker-radicale
     volumes: [./radicale/data:/data, ./radicale/config:/config:ro]
     networks: [frontend]
@@ -274,8 +330,106 @@ networks:
     internal: true    # no other container, and no route out
 ```
 
-Plain `http://` to `radicale-dave` is fine here: the hop stays on the private network and carries no
-password. (DAVe only refuses plaintext when `DAV_BASE_URL` itself is `https://`.)
+Radicale has no way to check the shared secret, so this setup relies on network isolation alone. To
+add the secret, put an nginx in front of `radicale-dave` that refuses requests without it — the
+`if` block at the top of [`scripts/baikal-oidc-nginx.conf`](scripts/baikal-oidc-nginx.conf) works
+unchanged in a `proxy_pass` server. (DAVe's test suite covers this Radicale setup without the
+secret, and the Baikal one with it.)
+
+Radicale uses the username as the principal path and creates an empty principal for any new name
+it sees, so there is nothing to provision.
+
+#### Baikal
+
+Baikal has no header option of its own, but its **`Apache`** auth type makes it trust the web
+server's `REMOTE_USER` variable, and the `ckulka/baikal:*-nginx` image already runs nginx. So the
+DAVe-facing instance is the stock image with one config value changed and an nginx config mounted
+over the default.
+
+The auth type applies to a whole Baikal instance, so **don't change it on your existing Baikal** —
+its clients would stop having their passwords checked. Run a second container instead that shares
+the first one's database:
+
+```yaml
+services:
+  baikal:             # existing instance, unchanged: Basic auth, published for clients
+    image: ckulka/baikal:nginx
+    volumes:
+      - ./baikal/config:/var/www/baikal/config
+      - ./baikal/Specific:/var/www/baikal/Specific
+    networks: [frontend]
+
+  baikal-dave:        # Apache auth behind a locked-down nginx, private to DAVe
+    image: ckulka/baikal:nginx       # keep the same tag as `baikal`
+    volumes:
+      - ./baikal-dave/config:/var/www/baikal/config               # its own config (step 1)
+      - ./baikal/Specific:/var/www/baikal/Specific                # shared: the database lives here
+      - ./baikal-dave/nginx.conf:/etc/nginx/conf.d/default.conf:ro  # step 2
+    networks: [dave-baikal]
+
+  dave:
+    image: ghcr.io/jdreinhardt/dave
+    environment:
+      DAV_BASE_URL: http://baikal-dave/dav.php
+      DAV_REMOTE_USER_SECRET: ${DAV_REMOTE_USER_SECRET}
+      OIDC_ISSUER_URL: https://auth.example.com/application/o/dave/
+      OIDC_CLIENT_ID: dave
+      OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET}
+      OIDC_REDIRECT_URI: https://dave.example.com/api/auth/oidc/callback
+      OIDC_POST_LOGOUT_REDIRECT_URI: https://dave.example.com/login?signedOut
+    networks: [frontend, dave-baikal]
+
+networks:
+  frontend: {}
+  dave-baikal:
+    internal: true    # no other container, and no route out
+```
+
+1. **Config.** Copy `baikal/config` to `baikal-dave/config` and in the copy's `baikal.yaml` set
+   `dav_auth_type: 'Apache'`. The copy already points at the same database (SQLite file or MySQL).
+   Re-copy it after upgrading Baikal — both containers must run the same version.
+2. **nginx.** Start from [`scripts/baikal-oidc-nginx.conf`](scripts/baikal-oidc-nginx.conf) and
+   replace the test secret with the value of your `DAV_REMOTE_USER_SECRET`. That config serves only
+   `/dav.php`; the admin UI stays on your existing instance.
+3. **Accounts.** Create each user in Baikal's admin UI (on the existing instance) with exactly the
+   username the provider reports in `OIDC_USERNAME_CLAIM`. The password you set is what their
+   phones use; DAVe never needs it.
+4. **Verify the lock before using it.** If the nginx file isn't actually mounted (a typo in a
+   path), `baikal-dave` runs the image's stock config, which is wide open in `Apache` mode. These
+   two requests must **not** return `207`:
+
+   ```bash
+   # No secret: expect 403
+   docker compose exec baikal-dave curl -s -o /dev/null -w '%{http_code}\n' \
+     -X PROPFIND -u someuser:wrong-password http://localhost/dav.php/
+   # Secret but no user header: expect 401
+   docker compose exec baikal-dave curl -s -o /dev/null -w '%{http_code}\n' \
+     -X PROPFIND -u someuser:wrong-password -H "X-Dave-Proxy-Secret: $DAV_REMOTE_USER_SECRET" \
+     http://localhost/dav.php/
+   ```
+
+   A `207` on either means the guards aren't in place — stop `baikal-dave` until they are.
+
+> [!WARNING]
+> **Don't simplify the nginx config.** In `Apache` mode Baikal checks no passwords at all, and when
+> `REMOTE_USER` is missing it falls back to the username in the client's Basic auth header —
+> *without checking the password*. With the image's stock nginx config and `Apache` auth,
+> `curl -u alice:anything` reads alice's calendars. The provided config prevents this by refusing
+> requests that have no user header and by stripping `Authorization` before PHP sees it. Keep both,
+> and never put an `Apache`-mode Baikal on a network clients can reach.
+
+With SQLite, the two containers share the database file the same way Baikal's own PHP workers
+already do, which is safe on a local disk. Don't put the shared `Specific` folder on a network
+filesystem (NFS, SMB): SQLite's locking is unreliable there.
+
+**Alternative: one Baikal instance.** You can instead switch your only Baikal to `Apache` and have
+the client-facing proxy authenticate clients itself — nginx `auth_basic`, or an Authentik proxy
+outpost that accepts app passwords — and set `REMOTE_USER` from the result. That moves client
+passwords out of Baikal and into the proxy or identity provider, which some setups want, but every
+client then depends on that proxy, and DAVe's tests don't cover it. The two-container setup above
+is the recommended one.
+
+#### Troubleshooting
 
 **If sign-in fails with a redirect-URI error,** the provider is comparing `OIDC_REDIRECT_URI`
 against its registered list as an exact string. `localhost` and `127.0.0.1` are different values,
@@ -388,12 +542,31 @@ npm run test:integration:baikal
 npm run stack:radicale            # Radicale on 8802, seeded testuser/testpass
 npm run test:integration:radicale
 
-npm run test:integration:all      # both, sequentially
-npm run stack:down                # tear both down
+npm run test:integration:all      # both, plus the OIDC suite below, sequentially
+npm run stack:down                # tear every test stack down
 ```
 
 Both ports are distinct from the dev stack's 8800. The two also exercise different base-URL shapes:
 Baikal is served from a path (`/dav.php`), Radicale from the root.
+
+[OIDC sign-in](#oidc-sign-in-optional) has its own pair of header-trusting stacks, plus a mock
+identity provider on 8443. The same remote-user suite runs against both; the Baikal stack also
+demands the shared secret, so between them they cover both ways of securing the endpoint.
+
+```bash
+npm run stack:oidc                # Radicale (header auth) on 8803, Baikal (Apache auth + nginx) on 8804
+npm run test:integration:oidc     # both; or :oidc:radicale / :oidc:baikal
+```
+
+The OIDC browser specs need a second DAVe in OIDC mode on 3500, since OIDC mode disables the
+password sign-in the main suite relies on:
+
+```bash
+npm run stack:oidc
+npm run e2e:oidc:app                       # builds, then serves on 3500 against Radicale
+DAV_SERVER=baikal npm run e2e:oidc:app     # ...or against Baikal, with the shared secret
+npm run test:e2e:oidc                      # in another terminal
+```
 
 ### E2E tests (Playwright)
 
@@ -415,7 +588,8 @@ packages/
   frontend/   React SPA (Vite + Tailwind)
 scripts/
   seed.sh                  Populate a dev Baikal with a test user + collections
-  seed-test-baikal.sh      Seed the integration-test Baikal (testuser/testpass)
+  seed-test-baikal.sh      Seed the integration-test Baikals (Basic and OIDC stacks)
+  baikal-oidc-nginx.conf   nginx for a header-trusting Baikal (OIDC test stack + README reference)
   seed-test-radicale.sh    Seed the integration-test Radicale (testuser/testpass)
   demo-seed.mjs            Fake demo data for README screenshots
   screenshots.mjs          Playwright capture of docs/images (see file headers)
@@ -425,6 +599,8 @@ docker-compose.yml           Production compose (app only)
 docker-compose.dev.yml       Dev compose (app + hot reload)
 docker-compose.test.baikal.yml   Integration test stack (Baikal, port 8801)
 docker-compose.test.radicale.yml Integration test stack (Radicale, port 8802)
+docker-compose.test.radicale-oidc.yml  OIDC test stack (header-auth Radicale 8803 + mock provider 8443)
+docker-compose.test.baikal-oidc.yml    OIDC test stack (Apache-auth Baikal behind nginx, port 8804)
 ```
 
 ### Backend internals

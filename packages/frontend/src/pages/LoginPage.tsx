@@ -11,6 +11,8 @@ const OIDC_ERROR_MESSAGES: Record<OidcLoginError, string> = {
   oidc_failed: 'Single sign-on failed. Please try again.',
   oidc_identity: 'Your account has no username DAVe can use. Ask your administrator.',
   dav_denied: 'The DAV server refused your account.',
+  dav_no_account:
+    'You signed in, but you have no account on the DAV server yet. Ask your administrator to create one.',
   dav_unavailable: 'Could not reach the DAV server. Please try again later.',
 };
 

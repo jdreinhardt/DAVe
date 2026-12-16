@@ -1,15 +1,16 @@
 name: dave-test-radicale-oidc
 
 # Radicale configured for trusted-header auth (`[auth] type = http_x_remote_user`),
-# which is what OIDC sign-in needs on the DAV side. Baikal cannot stand in here:
-# its only auth modes are Basic and Digest.
+# which is what OIDC sign-in needs on the DAV side. Its Baikal counterpart is
+# docker-compose.test.baikal-oidc.yml (8804); this one relies on network
+# isolation alone, that one also demands the shared secret.
 #
-# Third stack alongside the Basic-auth pair — Baikal on 8801, Radicale on 8802,
-# this on 8803 (dev keeps 8800). Like those, it serves only the DAV server; the
+# Alongside the Basic-auth pair — Baikal on 8801, Radicale on 8802, this on
+# 8803 (dev keeps 8800). Like those, it serves only the DAV server; the
 # integration suite builds its own Fastify in-process.
 #
-#   npm run stack:oidc        # up --wait
-#   npm run stack:down        # tears down all three
+#   npm run stack:oidc        # up --wait (both OIDC stacks)
+#   npm run stack:down        # tears down every test stack
 #
 # To click through a real OIDC sign-in by hand rather than run the suite,
 # uncomment the `app` service at the bottom and fill in the three provider

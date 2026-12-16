@@ -178,6 +178,9 @@ describe('OIDC routes', () => {
 
     it.each([
       ['dav_denied', new Error('Request failed with status 401')],
+      // tsdav's message when the principal exists but has no home set — an IdP
+      // user never created on a server that does not auto-provision (Baikal).
+      ['dav_no_account', new Error('cannot find homeUrl')],
       ['dav_unavailable', Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' })],
     ])('maps DAV discovery failures to %s', async (code, err) => {
       vi.mocked(completeAuthorization).mockResolvedValueOnce({ username: 'alice', displayName: 'alice' });

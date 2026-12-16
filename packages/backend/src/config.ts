@@ -107,9 +107,42 @@ const schema = z.object({
       .regex(/^[A-Za-z0-9-]+$/, 'DAV_REMOTE_USER_HEADER must be a valid HTTP header name')
       .default('X-Remote-User'),
   ),
+  // Optional shared secret sent alongside the user header, for a proxy in front
+  // of the DAV server to check before it trusts that header. Defense in depth on
+  // top of network isolation, not a replacement for it. Remote-user sessions only;
+  // password sessions never send it.
+  DAV_REMOTE_USER_SECRET: z.preprocess(
+    emptyAsUndefined,
+    z
+      .string()
+      .min(32, 'DAV_REMOTE_USER_SECRET must be at least 32 characters')
+      // Visible ASCII only: it travels as a header value, so whitespace or
+      // control characters would either be mangled or split the header.
+      .regex(/^[\x21-\x7E]+$/, 'DAV_REMOTE_USER_SECRET must be printable ASCII with no spaces')
+      .optional(),
+  ),
+  DAV_REMOTE_USER_SECRET_HEADER: z.preprocess(
+    emptyAsUndefined,
+    z
+      .string()
+      .regex(/^[A-Za-z0-9-]+$/, 'DAV_REMOTE_USER_SECRET_HEADER must be a valid HTTP header name')
+      .default('X-Dave-Proxy-Secret'),
+  ),
 });
 
 const refinedSchema = schema.superRefine((cfg, ctx) => {
+  // Checked regardless of OIDC so a typo surfaces before the day OIDC is turned on.
+  // Header names are case-insensitive, and sharing one would make the secret
+  // overwrite the username (or vice versa) in the outgoing request.
+  if (
+    cfg.DAV_REMOTE_USER_SECRET_HEADER.toLowerCase() === cfg.DAV_REMOTE_USER_HEADER.toLowerCase()
+  ) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['DAV_REMOTE_USER_SECRET_HEADER'],
+      message: 'DAV_REMOTE_USER_SECRET_HEADER must differ from DAV_REMOTE_USER_HEADER',
+    });
+  }
   if (!cfg.OIDC_ISSUER_URL) return;
   for (const key of ['OIDC_CLIENT_ID', 'OIDC_REDIRECT_URI'] as const) {
     if (!cfg[key]) {

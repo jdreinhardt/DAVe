@@ -144,4 +144,48 @@ describe('OIDC settings', () => {
       'DAV_REMOTE_USER_HEADER',
     );
   });
+
+  describe('DAV_REMOTE_USER_SECRET', () => {
+    const SECRET = 'a'.repeat(32);
+
+    it('is optional, with a default header name', () => {
+      const cfg = load(OIDC_ENV);
+      expect(cfg.DAV_REMOTE_USER_SECRET).toBeUndefined();
+      expect(cfg.DAV_REMOTE_USER_SECRET_HEADER).toBe('X-Dave-Proxy-Secret');
+    });
+
+    it('treats an empty value as unset', () => {
+      expect(load({ ...OIDC_ENV, DAV_REMOTE_USER_SECRET: '' }).DAV_REMOTE_USER_SECRET).toBeUndefined();
+    });
+
+    it('accepts a long printable secret', () => {
+      expect(load({ ...OIDC_ENV, DAV_REMOTE_USER_SECRET: SECRET }).DAV_REMOTE_USER_SECRET).toBe(SECRET);
+    });
+
+    it('rejects a short secret', () => {
+      expect(expectExit({ ...OIDC_ENV, DAV_REMOTE_USER_SECRET: 'short' })).toContain('at least 32');
+    });
+
+    it.each([
+      ['a space', `${SECRET} x`],
+      ['a header-splitting CRLF', `${SECRET}\r\nX-Remote-User: admin`],
+    ])('rejects a secret containing %s', (_label, value) => {
+      expect(expectExit({ ...OIDC_ENV, DAV_REMOTE_USER_SECRET: value })).toContain(
+        'DAV_REMOTE_USER_SECRET',
+      );
+    });
+
+    it('rejects an invalid secret header name', () => {
+      expect(
+        expectExit({ ...OIDC_ENV, DAV_REMOTE_USER_SECRET_HEADER: 'X-Secret: x\r\nX' }),
+      ).toContain('DAV_REMOTE_USER_SECRET_HEADER');
+    });
+
+    it('rejects a secret header that collides with the user header, ignoring case', () => {
+      // Sharing a name would let one value overwrite the other on the wire.
+      expect(
+        expectExit({ ...OIDC_ENV, DAV_REMOTE_USER_SECRET_HEADER: 'x-remote-user' }),
+      ).toContain('must differ');
+    });
+  });
 });

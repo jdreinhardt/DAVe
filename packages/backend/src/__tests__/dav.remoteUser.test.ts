@@ -69,6 +69,61 @@ describe('DAV request authentication', () => {
     expect(headers.has('x-remote-user')).toBe(false);
   });
 
+  describe('shared secret', () => {
+    const SECRET = 's'.repeat(40);
+    const withSecret = { ...testConfig, DAV_REMOTE_USER_SECRET: SECRET };
+
+    it('is sent with remote-user requests when configured', async () => {
+      initDavBase(withSecret);
+      await deleteContact(
+        { ...base, password: '', authMode: 'remote-user' },
+        'contacts',
+        'c1',
+        '"e"',
+        withSecret,
+      );
+      const headers = sentHeaders();
+      expect(headers.get('x-dave-proxy-secret')).toBe(SECRET);
+      expect(headers.get('x-remote-user')).toBe('alice');
+    });
+
+    it('uses the configured secret header name', async () => {
+      const cfg = { ...withSecret, DAV_REMOTE_USER_SECRET_HEADER: 'X-Proxy-Auth' };
+      initDavBase(cfg);
+      await deleteContact({ ...base, password: '', authMode: 'remote-user' }, 'contacts', 'c1', '"e"', cfg);
+      const headers = sentHeaders();
+      expect(headers.get('x-proxy-auth')).toBe(SECRET);
+      expect(headers.has('x-dave-proxy-secret')).toBe(false);
+    });
+
+    it('is never sent with password sessions', async () => {
+      // The secret belongs to the header-trusting deployment; a Basic-auth server
+      // has no use for it and should never receive it.
+      initDavBase(withSecret);
+      await deleteContact(base, 'contacts', 'c1', '"e"', withSecret);
+      const headers = sentHeaders();
+      expect(headers.get('authorization')).toMatch(/^Basic /);
+      expect(headers.has('x-dave-proxy-secret')).toBe(false);
+    });
+
+    it('is absent when not configured', async () => {
+      await deleteContact({ ...base, password: '', authMode: 'remote-user' }, 'contacts', 'c1', '"e"', testConfig);
+      expect(sentHeaders().has('x-dave-proxy-secret')).toBe(false);
+    });
+
+    it('accompanies discovery requests too', async () => {
+      // The OIDC callback's discovery is the first request a locked-down proxy
+      // sees; without the secret there, sign-in itself would fail.
+      initDavBase(withSecret);
+      fetchMock.mockRejectedValue(new Error('stop after first request'));
+      await expect(discoverWithRemoteUser('alice', withSecret)).rejects.toThrow();
+      expect(fetchMock).toHaveBeenCalled();
+      for (let i = 0; i < fetchMock.mock.calls.length; i++) {
+        expect(sentHeaders(i).get('x-dave-proxy-secret')).toBe(SECRET);
+      }
+    });
+  });
+
   it('authenticates discovery with the remote-user header', async () => {
     fetchMock.mockRejectedValue(new Error('stop after first request'));
     await expect(discoverWithRemoteUser('alice', testConfig)).rejects.toThrow();

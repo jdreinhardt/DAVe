@@ -1,14 +1,23 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import type { Contact } from '@dave/shared';
-import { buildAppWithConfig, remoteUserConfig, DAV_OIDC_URL, getTestDb } from './setup.js';
+import {
+  buildAppWithConfig,
+  remoteUserConfig,
+  DAV_OIDC_URL,
+  DAV_OIDC_SECRET,
+  getTestDb,
+} from './setup.js';
 import { discoverWithRemoteUser } from '../../lib/dav.js';
 import { createSession } from '../../services/session.js';
 import { COOKIE_NAME } from '../../plugins/session.js';
+import { classifyDiscoveryError } from '../../routes/auth.js';
 
 /**
  * The DAV half of OIDC sign-in, against a server that really does trust a user
- * header (docker-compose.test.radicale-oidc.yml).
+ * header: Radicale (docker-compose.test.radicale-oidc.yml, network isolation
+ * only) and Baikal behind nginx (docker-compose.test.baikal-oidc.yml, which also
+ * demands DAV_REMOTE_USER_SECRET). The suite runs unchanged against both.
  *
  * The unit and route suites mock both the provider and DAV, so until this file
  * nothing exercised `discoverWithRemoteUser` or the remote-user branch of
@@ -21,6 +30,19 @@ import { COOKIE_NAME } from '../../plugins/session.js';
  *
  * Needs DAV_OIDC_URL (npm run test:integration:oidc, with npm run stack:oidc up).
  */
+
+/** A bare PROPFIND with exactly the given headers — no DAVe code involved. */
+async function rawPropfind(headers: Record<string, string>): Promise<number> {
+  const res = await fetch(`${remoteUserConfig.DAV_BASE_URL}/`, {
+    method: 'PROPFIND',
+    headers: { Depth: '0', 'Content-Type': 'application/xml', ...headers },
+    body:
+      '<?xml version="1.0"?><d:propfind xmlns:d="DAV:">' +
+      '<d:prop><d:current-user-principal/></d:prop></d:propfind>',
+  });
+  await res.body?.cancel();
+  return res.status;
+}
 
 const USER = 'oidc-alice';
 const OTHER_USER = 'oidc-bob';
@@ -138,7 +160,7 @@ describe.skipIf(!DAV_OIDC_URL)('remote-user sessions against a header-trusting s
   });
 
   it('keeps users apart — the header decides whose collections you get', async () => {
-    // Radicale derives the principal path from the header, so two usernames must
+    // The server derives the principal from the header, so two usernames must
     // land on different home sets. A regression here would be cross-user access.
     const otherCookie = await remoteUserSession(OTHER_USER);
     const mine = await app.inject({ method: 'GET', url: '/api/me', headers: { cookie } });
@@ -150,5 +172,41 @@ describe.skipIf(!DAV_OIDC_URL)('remote-user sessions against a header-trusting s
     const a = await discoverWithRemoteUser(USER, remoteUserConfig);
     const b = await discoverWithRemoteUser(OTHER_USER, remoteUserConfig);
     expect(a.addressBookHomeUrl).not.toBe(b.addressBookHomeUrl);
+  });
+  it('reports a username the server has never heard of as a missing account', async () => {
+    // Radicale creates a principal on first sight; Baikal does not, so an IdP
+    // user nobody created there fails discovery. Either outcome is fine — what
+    // must not happen is that failure reading as "server unreachable".
+    try {
+      await discoverWithRemoteUser(`never-provisioned-${Date.now()}`, remoteUserConfig);
+    } catch (e) {
+      expect(classifyDiscoveryError(e).kind).toBe('no_account');
+    }
+  });
+
+  describe.skipIf(!DAV_OIDC_SECRET)('a proxy that demands the shared secret', () => {
+    const user = (u: string) => ({ [remoteUserConfig.DAV_REMOTE_USER_HEADER]: u });
+    const secret = (v: string) => ({ [remoteUserConfig.DAV_REMOTE_USER_SECRET_HEADER]: v });
+
+    it('refuses the user header on its own', async () => {
+      // Negative control: if this passed, the green tests above would prove
+      // nothing about DAVe sending the secret.
+      expect(await rawPropfind(user(USER))).toBe(403);
+    });
+
+    it('refuses a wrong secret', async () => {
+      expect(await rawPropfind({ ...user(USER), ...secret('x'.repeat(40)) })).toBe(403);
+    });
+
+    it('refuses a correct secret with no user header, even alongside Basic credentials', async () => {
+      // The PHP_AUTH_USER fallback: without this guard, Baikal's Apache auth
+      // would take the Basic username and never check the password.
+      const basic = `Basic ${Buffer.from(`${USER}:wrong-password`).toString('base64')}`;
+      expect(await rawPropfind({ ...secret(DAV_OIDC_SECRET!), Authorization: basic })).toBe(401);
+    });
+
+    it('accepts the secret plus a user header', async () => {
+      expect(await rawPropfind({ ...user(USER), ...secret(DAV_OIDC_SECRET!) })).toBe(207);
+    });
   });
 });

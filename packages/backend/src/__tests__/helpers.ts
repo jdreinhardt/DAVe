@@ -32,6 +32,7 @@ export const testConfig: Config = {
   OIDC_SCOPES: 'openid profile email',
   OIDC_USERNAME_CLAIM: 'preferred_username',
   DAV_REMOTE_USER_HEADER: 'X-Remote-User',
+  DAV_REMOTE_USER_SECRET_HEADER: 'X-Dave-Proxy-Secret',
 };
 
 /** Create an in-memory SQLite DB with the sessions table schema. */

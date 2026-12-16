@@ -7,7 +7,7 @@ import { endSessionUrl } from '../lib/oidc.js';
 import { createSession, deleteSession } from '../services/session.js';
 import { COOKIE_NAME, requireAuth } from '../plugins/session.js';
 
-export type DiscoveryFailure = 'unauthorized' | 'unreachable' | 'unexpected';
+export type DiscoveryFailure = 'unauthorized' | 'no_account' | 'unreachable' | 'unexpected';
 
 /**
  * Sort a DAV discovery error into what the user needs to be told. Shared by
@@ -27,6 +27,15 @@ export function classifyDiscoveryError(e: unknown): { kind: DiscoveryFailure; ms
     msgLower.includes('not authenticated')
   ) {
     return { kind: 'unauthorized', msg };
+  }
+  // The server accepted the identity and named a principal, but that principal
+  // has no calendar or address book home — tsdav then throws "cannot find
+  // homeUrl". With a header-trusting server this is the usual result of a
+  // provider user who was never created on the DAV side (Baikal does not create
+  // principals on first sight the way Radicale does), so it gets its own message
+  // rather than reading as an outage.
+  if (msgLower.includes('homeurl')) {
+    return { kind: 'no_account', msg };
   }
   // ECONNREFUSED / ENOTFOUND → server is not reachable at all.
   // Anything else → reachable but not answering DAV. Common causes: the URL
@@ -106,6 +115,12 @@ export async function authRoutes(
         const { kind, msg } = classifyDiscoveryError(e);
         if (kind === 'unauthorized') {
           return reply.status(401).send({ error: 'Incorrect username or password.', statusCode: 401 });
+        }
+        if (kind === 'no_account') {
+          return reply.status(403).send({
+            error: 'Signed in, but the DAV server has no calendar or address book home for this account.',
+            statusCode: 403,
+          });
         }
         // Log only the sanitized message — never the raw error, which can carry
         // the basic-auth Authorization header from the underlying DAV request.

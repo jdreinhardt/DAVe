@@ -26,7 +26,12 @@ export interface LogoutResponse {
 }
 
 // Values of the `error` query parameter the OIDC callback appends to /login.
-export type OidcLoginError = 'oidc_failed' | 'oidc_identity' | 'dav_denied' | 'dav_unavailable';
+export type OidcLoginError =
+  | 'oidc_failed'
+  | 'oidc_identity'
+  | 'dav_denied'
+  | 'dav_no_account'
+  | 'dav_unavailable';
 
 export interface MeResponse {
   username: string;
