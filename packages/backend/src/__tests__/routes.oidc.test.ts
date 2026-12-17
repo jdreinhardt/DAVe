@@ -4,7 +4,7 @@ import { buildApp, makeDb, testConfig, TEST_SECRET } from './helpers.js';
 import { oidcRoutes, OIDC_COOKIE_NAME } from '../routes/oidc.js';
 import { authRoutes } from '../routes/auth.js';
 import { COOKIE_NAME } from '../plugins/session.js';
-import { encrypt } from '../lib/crypto.js';
+import { encrypt, decrypt } from '../lib/crypto.js';
 import { getSession } from '../services/session.js';
 import type { Config } from '../config.js';
 import type { DbInstance } from '../db/index.js';
@@ -90,9 +90,15 @@ describe('OIDC routes', () => {
 
   describe('GET /api/auth/oidc/login', () => {
     it('redirects to the provider and stores the transaction in a scoped cookie', async () => {
+      // Long markers: the ciphertext is random base64url, so a short value like
+      // 'v1' turns up in it by chance in a few percent of runs.
+      const t = transaction({
+        nonce: 'plaintext-nonce-marker-xyzzy',
+        codeVerifier: 'plaintext-verifier-marker-xyzzy',
+      });
       vi.mocked(beginAuthorization).mockResolvedValueOnce({
         url: new URL('https://idp.test/authorize?client_id=dave'),
-        transaction: transaction(),
+        transaction: t,
       });
       const res = await app.inject({ method: 'GET', url: '/api/auth/oidc/login' });
       expect(res.statusCode).toBe(302);
@@ -102,7 +108,10 @@ describe('OIDC routes', () => {
       expect(cookie).toContain('Path=/api/auth/oidc');
       expect(cookie).toContain('SameSite=Lax');
       // Encrypted: nothing of the PKCE verifier or nonce readable client-side.
-      expect(cookie).not.toContain('v1');
+      expect(cookie).not.toContain(t.codeVerifier);
+      expect(cookie).not.toContain(t.nonce);
+      const value = cookie!.slice(OIDC_COOKIE_NAME.length + 1).split(';')[0]!;
+      expect(JSON.parse(decrypt(decodeURIComponent(value), TEST_SECRET))).toEqual(t);
     });
 
     it('sends the user to the login page with an error when the provider is unreachable', async () => {
