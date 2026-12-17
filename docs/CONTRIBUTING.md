@@ -21,6 +21,8 @@ docker compose -f docker-compose.dev.yml up -d   # start the app
 npm run dev                                       # backend tsx watch + Vite HMR
 ```
 
+The Vite dev server listens on loopback only. To test from a phone or another device on your LAN, opt in with `DEV_HOST=0.0.0.0 npm run dev` (or the same variable in front of `docker compose -f docker-compose.dev.yml up -d`), then open `http://<your-machine-ip>:5173`. Don't leave it exposed on untrusted networks; the dev server is not hardened.
+
 `DAV_BASE_URL` must point at a reachable CalDAV/CardDAV server using **Basic auth** — `tsdav` does not do Digest, which fails with 401. For a fully local stack, uncomment the `radicale` service in `docker-compose.dev.yml`; Radicale needs no install wizard and no auth-type switch. If you point at a fresh Baikal instead, complete the wizard at `http://localhost:8800/admin/` first and switch **WebDAV auth type** from Digest to Basic.
 
 ## Testing
