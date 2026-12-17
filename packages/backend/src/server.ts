@@ -10,7 +10,7 @@ import Fastify from 'fastify';
 import fastifyCookie from '@fastify/cookie';
 import fastifyStatic from '@fastify/static';
 import fastifyRateLimit from '@fastify/rate-limit';
-import { loadConfig } from './config.js';
+import { isOidcEnabled, loadConfig, trustProxyValue } from './config.js';
 import { initDavBase } from './lib/dav.js';
 import { getDb } from './db/index.js';
 import { getCacheDb } from './db/cache.js';
@@ -19,6 +19,7 @@ import { SyncWorker } from './workers/syncWorker.js';
 import sessionPlugin from './plugins/session.js';
 import { healthRoutes } from './routes/health.js';
 import { authRoutes } from './routes/auth.js';
+import { oidcRoutes } from './routes/oidc.js';
 import { meRoutes } from './routes/me.js';
 import { collectionsRoutes } from './routes/collections.js';
 import { contactsRoutes } from './routes/contacts.js';
@@ -48,7 +49,8 @@ const app = Fastify({
         ? { target: 'pino-pretty', options: { colorize: true } }
         : undefined,
   },
-  trustProxy: config.TRUST_PROXY,
+  // An allowlist, never `true` — see trustProxyValue.
+  trustProxy: trustProxyValue(config),
 });
 
 // In production behind an HTTPS-terminating proxy, TRUST_PROXY must be set so the
@@ -60,6 +62,21 @@ if (config.NODE_ENV === 'production' && !config.TRUST_PROXY) {
     'TRUST_PROXY is not set in production — the session cookie will be sent ' +
       'without the Secure flag and client IPs will not be read from ' +
       'X-Forwarded-For. Set TRUST_PROXY=1 if you run behind an HTTPS proxy.',
+  );
+}
+
+if (isOidcEnabled(config)) {
+  app.log.info(
+    `OIDC sign-in enabled (issuer ${config.OIDC_ISSUER_URL}); password login is disabled and ` +
+      `DAV requests authenticate with the ${config.DAV_REMOTE_USER_HEADER} header` +
+      (config.DAV_REMOTE_USER_SECRET
+        ? ` plus a shared secret in ${config.DAV_REMOTE_USER_SECRET_HEADER}`
+        : ''),
+  );
+} else if (config.DAV_REMOTE_USER_SECRET) {
+  app.log.warn(
+    'DAV_REMOTE_USER_SECRET is set but OIDC_ISSUER_URL is not — the secret is only sent ' +
+      'with OIDC sessions, so it is unused',
   );
 }
 
@@ -86,6 +103,7 @@ const syncWorker = new SyncWorker(db, cacheDb, config);
 
 await app.register(healthRoutes);
 await app.register(authRoutes, { config, db });
+await app.register(oidcRoutes, { config, db });
 await app.register(meRoutes);
 await app.register(collectionsRoutes, { config, db });
 await app.register(contactsRoutes, { config, db });

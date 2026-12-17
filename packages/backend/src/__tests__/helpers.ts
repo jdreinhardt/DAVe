@@ -21,6 +21,7 @@ export const testConfig: Config = {
   PORT: 3001,
   BIND_ADDRESS: '0.0.0.0',
   TRUST_PROXY: false,
+  TRUST_PROXY_IPS: 'loopback,uniquelocal',
   NODE_ENV: 'test',
   DATA_DIR: '/tmp/test-dave',
   SYNC_INTERVAL_SECONDS: 60,
@@ -28,6 +29,10 @@ export const testConfig: Config = {
   COMPLETED_TASK_RETENTION_DAYS: 7,
   DAV_ARCHIVE_SEARCH_MAX_AGE_DAYS: 365,
   EVENT_SEARCH_RANGE_DAYS: 60,
+  OIDC_SCOPES: 'openid profile email',
+  OIDC_USERNAME_CLAIM: 'preferred_username',
+  DAV_REMOTE_USER_HEADER: 'X-Remote-User',
+  DAV_REMOTE_USER_SECRET_HEADER: 'X-Dave-Proxy-Secret',
 };
 
 /** Create an in-memory SQLite DB with the sessions table schema. */
