@@ -13,11 +13,16 @@ services:
       - /app/packages/shared/node_modules
       - /app/packages/backend/node_modules
       - /app/packages/frontend/node_modules
+    # Published on host loopback only; set DEV_HOST=0.0.0.0 to reach the stack
+    # from other devices on the LAN (e.g. phone testing).
     ports:
-      - '3000:3000' # Fastify backend / API
-      - '5173:5173' # Vite dev server (frontend + HMR)
+      - '${DEV_HOST:-127.0.0.1}:3000:3000' # Fastify backend / API
+      - '${DEV_HOST:-127.0.0.1}:5173:5173' # Vite dev server (frontend + HMR)
     environment:
       - NODE_ENV=development
+      # Inside the container Vite must listen on all interfaces for the port
+      # mapping above to reach it; host exposure is controlled by that mapping.
+      - DEV_HOST=0.0.0.0
       # Use the DAV_BASE_URL for the backend you want to test.
       # Radicale enabled by default due to simplicity in standup for testing
       # - DAV_BASE_URL=http://baikal/dav.php
@@ -41,7 +46,7 @@ services:
   # baikal:
   #   image: ckulka/baikal:0.10.1-nginx
   #   ports:
-  #     - '8800:80' # Baikal web UI (admin + DAV)
+  #     - '127.0.0.1:8800:80' # Baikal web UI (admin + DAV)
   #   volumes:
   #     - baikal-config:/var/www/baikal/config
   #     - baikal-data:/var/www/baikal/Specific
@@ -61,7 +66,7 @@ services:
   radicale:
     image: tomsquest/docker-radicale:3.5.4.0
     ports:
-      - '8800:5232'
+      - '127.0.0.1:8800:5232' # dev credentials; never needs LAN exposure
     volumes:
       - radicale-config:/config
       - radicale-data:/data
