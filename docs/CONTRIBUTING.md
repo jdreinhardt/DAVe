@@ -37,8 +37,8 @@ Backend tests cover: crypto, session lifecycle, vCard parse/serialize/round-trip
 
 ### Integration tests
 
-Integration tests run Fastify in-process against a real DAV container. There are two stacks, and
-the suite must pass against both **without any test branching on which server is running** — that
+Integration tests run Fastify in-process against a real DAV container. There are two main stacks,
+and the suite must pass against both **without any test branching on which server is running** — that
 equivalence is what keeps the app from re-acquiring server-specific behavior.
 
 ```bash
@@ -48,12 +48,27 @@ npm run test:integration:baikal
 npm run stack:radicale            # Radicale on 8802
 npm run test:integration:radicale
 
-npm run test:integration:all      # both, sequentially
-npm run stack:down                # tear both down
+npm run test:integration:all      # both, then the OIDC suite (needs stack:oidc, below)
+npm run stack:down                # tear down every test stack
 ```
 
 Both avoid colliding with the dev stack on 8800. Each seeds `testuser`/`testpass` with a `Personal`
 calendar and a `Contacts` address book.
+
+#### OIDC
+
+OIDC sign-in needs a DAV server that trusts a user header, which the stacks above don't. It has its
+own pair, plus a mock OIDC provider:
+
+```bash
+npm run stack:oidc                # Radicale on 8803, Baikal on 8804, mock provider on 8443
+npm run test:integration:oidc     # both; or :oidc:radicale / :oidc:baikal
+```
+
+The same no-branching rule applies. The Baikal stack also demands the shared secret
+(`DAV_REMOTE_USER_SECRET`), so the tests for that run there and skip on Radicale. The whole suite
+opts in via `DAV_OIDC_URL` and skips during the password-mode runs, so `test:integration:baikal` and
+`test:integration:radicale` still need only their own stack.
 
 ### E2E tests (Playwright)
 
@@ -63,6 +78,19 @@ npx playwright install --with-deps  # first run only
 npm run test:e2e
 npm run test:e2e:ui                  # interactive mode
 ```
+
+OIDC sign-in is a separate Playwright project, because OIDC mode disables password login and so
+cannot share an app instance with the suite above. It runs against a second DAVe on port 3500:
+
+```bash
+npm run stack:oidc
+npm run e2e:oidc:app                       # builds, then serves against Radicale
+DAV_SERVER=baikal npm run e2e:oidc:app     # ...or against Baikal, with the shared secret
+npm run test:e2e:oidc                      # in another terminal
+```
+
+Run it against both servers when you change OIDC code. A plain `npm run test:e2e` doesn't include
+this project and still needs just one app and one stack.
 
 ## Before opening a PR
 
