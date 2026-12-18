@@ -1,16 +1,17 @@
 name: CI
 
 # Feedback on a PR before anyone pulls the branch. Runs on open and on every
-# push to the PR.
+# push to the PR, whatever the base (feat/* into next, fix/* into main,
+# next into main for a release).
 #
 # `npm ci` is deliberately the first real step: it is the check that was missing
 # when a lockfile desync reached main and only surfaced in the image build. A
 # lockfile that cannot be installed fails here instead.
 #
-# Pushes to main are deliberately *not* here. The same checks run as the `check`
-# job in docker-publish.yml, which gates the image on them — two workflows on the
-# same trigger would run in parallel with no relationship, and a red CI would not
-# stop `latest` from moving.
+# Pushes to main and next are deliberately *not* here. The same checks run as
+# the `check` job in docker-publish.yml, which gates the image on them — two
+# workflows on the same trigger would run in parallel with no relationship, and
+# a red CI would not stop `latest` or `next` from moving.
 on:
   pull_request:
 

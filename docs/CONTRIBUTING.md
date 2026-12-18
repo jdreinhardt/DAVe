@@ -97,10 +97,13 @@ this project and still needs just one app and one stack.
 ## Before opening a PR
 
 ```bash
-npm run lint && npm run typecheck && npm test
+npm ci && npm run lint && npm run typecheck && npm test && npm run build
 ```
 
-All three must pass. Do not skip or weaken existing tests to make a change land.
+This is what CI runs, and all of it must pass. `npm ci` catches a `package.json`/`package-lock.json`
+mismatch; `build` catches a broken frontend build. Do not skip or weaken existing tests to make a
+change land. CI does not run the integration or e2e suites, so run them locally against both
+servers when a change touches DAV interaction, sync, auth or a user-visible flow.
 
 ## Commit style
 
@@ -116,7 +119,18 @@ Subject in imperative mood, under 72 characters. Body explains *why*, not *what*
 
 ## Branches
 
-`feat/short-description` or `fix/short-description`. Don't merge to `main` with failing lint or tests.
+- `main` is stable and releasable; `next` is the integration branch where changes are tested
+  before release.
+- `feat/short-description` branches come off `next` and open their PR against `next`.
+- `fix/short-description` is for a bug fix that must ship now: branch off `main`, PR into `main`,
+  then merge `main` back into `next` so the fix isn't lost.
+- Releases merge `next` into `main` with a merge commit (not a squash) and tag `vX.Y.Z` on `main`.
+  Pre-release builds are tagged `vX.Y.Z-rc.N` from `next`.
+
+Don't merge to either branch with failing lint or tests.
+
+Images are published to GHCR only after the CI checks pass: `:latest` from `main`, `:next` from
+`next`, and `:vX.Y.Z` / `:vX.Y.Z-rc.N` from tags.
 
 ## Key invariants
 

@@ -1,0 +1,22 @@
+# Allowlist: send the builder only what the Dockerfiles COPY. Everything else
+# stays out of the build context, which matters here because the repo root
+# routinely holds secrets and user data: .env (SESSION_SECRET, DAV settings),
+# .dev-data/ and data/ (sessions.sqlite with encrypted credentials, cache.db
+# with plaintext calendar/contact data) and .test-oidc-certs/ (a private key).
+# A new file the image needs must be re-included below, deliberately.
+*
+!package.json
+!package-lock.json
+!tsconfig.json
+!packages/
+
+# Host build output and installs inside the allowed tree. Letting them in would
+# overlay the builder's clean `npm ci` with whatever the host last produced
+# (possibly for a different platform), so the image would no longer be built
+# from source alone.
+packages/*/node_modules
+packages/*/dist
+packages/*/coverage
+packages/**/.env*
+packages/**/*.local
+packages/**/*.sqlite*

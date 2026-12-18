@@ -1,14 +1,26 @@
 name: Build and publish image
 
+# Image tags, one per source of truth:
+#   main          -> :latest   stable; what existing deployments already pull
+#   next          -> :next     integration builds for testers
+#   tag vX.Y.Z    -> :vX.Y.Z   pinned release
+#   tag vX.Y.Z-rc.N -> :vX.Y.Z-rc.N  pinned pre-release, cut from next
+# `latest` deliberately stays on main: repointing it at next would silently move
+# every existing `image: ghcr.io/.../dave` deployment onto untested builds.
+#
+# Releases trigger on the tag push, not on a GitHub release being published, so
+# an rc tag needs no GitHub release and a release created in the UI (which also
+# pushes its tag) does not build twice.
 on:
   push:
-    branches: [main]
-  release:
-    types: [published]
+    branches: [main, next]
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+      - 'v[0-9]+.[0-9]+.[0-9]+-rc.[0-9]+'
 
 # Serialize rather than cancel: two pushes landing close together would
 # otherwise race to move the same tag, and the loser could win. Queueing keeps
-# them ordered, so the newest commit is the one `latest` ends up pointing at.
+# them ordered, so the newest commit is the one `latest`/`next` ends up pointing at.
 concurrency:
   group: publish-${{ github.ref }}
   cancel-in-progress: false
@@ -22,8 +34,8 @@ jobs:
   # These are the same steps ci.yml runs on pull requests, repeated here on
   # purpose. A PR check that was green at review time does not prove the *merge
   # result* is green — the base can move underneath it — and `latest` moving is
-  # not something to discover after the fact. Also covers direct pushes to main
-  # and release publishes, neither of which raise a PR.
+  # not something to discover after the fact. Also covers direct pushes to
+  # main/next and release tags, none of which raise a PR.
   check:
     name: lint, typecheck, unit tests
     runs-on: ubuntu-latest
@@ -135,14 +147,31 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      # Ref values arrive through env, not `${{ }}` inside the script: a git tag
+      # name is pusher-controlled text, and expression interpolation would paste
+      # it into the shell unquoted. Tags that are not strict semver (optionally
+      # -rc.N) fail the job instead of becoming an image tag.
       - name: Choose image tag
         id: tag
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
         run: |
-          if [ "${{ github.event_name }}" = "release" ]; then
-            echo "value=${{ github.event.release.tag_name }}" >> "$GITHUB_OUTPUT"
-          else
-            echo "value=latest" >> "$GITHUB_OUTPUT"
-          fi
+          case "$REF_TYPE/$REF_NAME" in
+            branch/main) value=latest ;;
+            branch/next) value=next ;;
+            tag/*)
+              if printf '%s' "$REF_NAME" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$'; then
+                value="$REF_NAME"
+              else
+                echo "::error::tag '$REF_NAME' is not vX.Y.Z or vX.Y.Z-rc.N; not publishing" >&2
+                exit 1
+              fi ;;
+            *)
+              echo "::error::no image tag for $REF_TYPE '$REF_NAME'" >&2
+              exit 1 ;;
+          esac
+          echo "value=$value" >> "$GITHUB_OUTPUT"
 
       - name: Create manifest and push
         working-directory: /tmp/digests
