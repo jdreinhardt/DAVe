@@ -178,3 +178,47 @@ jobs:
         run: |
           docker buildx imagetools create -t ${{ env.IMAGE }}:${{ steps.tag.outputs.value }} \
             $(printf '${{ env.IMAGE }}@sha256:%s ' *)
+
+  # Version tags only: open a *draft* GitHub release once the image is published,
+  # so the notes' `docker pull` line already works when someone reads them. It
+  # stays a draft on purpose — a person writes the highlights (breaking changes,
+  # anything needing action) on top of the generated PR list and publishes it.
+  # rc tags become pre-releases, so they never take over "Latest".
+  #
+  # Never overwrites: if a release for the tag already exists (created by hand,
+  # or a re-run of this workflow), the job leaves it alone and succeeds.
+  release:
+    name: draft GitHub release
+    needs: [merge]
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      # The tag reached here through the trigger's semver filter and the merge
+      # job's check; it is still passed through env rather than interpolated.
+      - name: Create draft release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+          IMAGE: ${{ env.IMAGE }}
+        run: |
+          if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
+            echo "A release for $TAG already exists; leaving it as is."
+            exit 0
+          fi
+
+          set -- --draft
+          case "$TAG" in
+            *-rc.*) set -- "$@" --prerelease ;;
+          esac
+
+          # GitHub prepends this to the generated "What's Changed" list.
+          notes=$(printf '%s\n\n%s\n\n%s\n' \
+            'Pre-built images for x86_64 and arm64:' \
+            "\`docker pull $IMAGE:$TAG\`" \
+            '<!-- Add highlights, breaking changes and upgrade steps above the generated list before publishing. -->')
+
+          gh release create "$TAG" --repo "$REPO" --verify-tag --title "$TAG" \
+            --generate-notes --notes "$notes" "$@"

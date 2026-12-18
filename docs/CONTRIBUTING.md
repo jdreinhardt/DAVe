@@ -132,6 +132,11 @@ Don't merge to either branch with failing lint or tests.
 Images are published to GHCR only after the CI checks pass: `:latest` from `main`, `:next` from
 `next`, and `:vX.Y.Z` / `:vX.Y.Z-rc.N` from tags.
 
+Pushing a version tag also creates a draft GitHub release once its image is published: a
+pre-release for rc tags, with the merged PRs listed automatically. Add the highlights (new
+features, breaking changes, upgrade steps) above that list, then publish it. If a release for the
+tag already exists, the workflow leaves it alone.
+
 ## Key invariants
 
 - **ETags on every mutation.** Every PUT and DELETE must send `If-Match`. Handle 412 as an expected case, not an edge case.
