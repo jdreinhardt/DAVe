@@ -18,7 +18,9 @@ Please allow a reasonable window for a fix before public disclosure.
 ## Supported versions
 
 Only the latest release (and the `latest` image at `ghcr.io/jdreinhardt/dave`) receives security
-fixes. There are no backports to older versions — upgrade to the current release.
+fixes. There are no backports to older versions — upgrade to the current release. The `next` and
+`vX.Y.Z-rc.N` images are pre-release testing builds: fixes land there first, but don't run them
+where you need a supported version.
 
 ## Scope — what matters most
 
@@ -72,3 +74,7 @@ expected behavior, though a report showing the stated boundary being crossed is 
   loopback, a shared container network, another LAN machine — work without configuration;
   narrowing `TRUST_PROXY_IPS` to the proxy's own address closes it (see README "Reverse proxies
   and client IPs"). Spoofing from *outside* the configured allowlist is a bug, not a trade-off.
+- **`postcss-selector-parser` 6.0.10 (build-time only).** It is pinned by
+  `@tailwindcss/typography` and has an open advisory. It runs only while the frontend CSS is
+  built; the published image still contains a copy in `node_modules`, but the server never loads
+  it. It is accepted until upstream unpins it rather than forced with an npm override.
