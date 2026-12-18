@@ -10,6 +10,12 @@ test.describe('Calendar events', () => {
     await page.goto('/calendar');
     // Wait for FullCalendar to render
     await expect(page.locator('.fc-view-harness')).toBeVisible();
+    // ...and for the calendar list. The grid renders before it arrives, and until
+    // it does the `n` shortcut has no calendar to create in and does nothing. The
+    // sidebar reads the same query, so its seeded calendar showing up means the
+    // page has the list too. Without this the create test raced the load and
+    // failed intermittently on slower servers.
+    await expect(page.getByRole('checkbox', { name: 'Personal' })).toBeVisible();
   });
 
   test('today is inert while the view already shows today', async ({ page }) => {
