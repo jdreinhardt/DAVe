@@ -16,7 +16,7 @@
 
 set -eu
 
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/../.."
 
 SERVER="${DAV_SERVER:-radicale}"
 case "$SERVER" in
@@ -27,7 +27,7 @@ case "$SERVER" in
     ;;
   baikal)
     DAV_BASE_URL=http://localhost:8804/dav.php
-    # Must match scripts/baikal-oidc-nginx.conf and package.json's
+    # Must match test/stack/baikal-oidc-secret.conf and package.json's
     # test:integration:oidc:baikal.
     DAV_REMOTE_USER_SECRET=baikal-oidc-test-secret-not-for-production-0123456789abcdef
     ;;
@@ -37,7 +37,7 @@ case "$SERVER" in
     ;;
 esac
 
-CERT=.test-oidc-certs/cert.pem
+CERT=test/.oidc-certs/cert.pem
 if [ ! -s "$CERT" ]; then
   echo "No mock-provider cert at $CERT — run npm run stack:oidc first" >&2
   exit 1

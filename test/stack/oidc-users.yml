@@ -1,4 +1,4 @@
-# Users for the mock OIDC provider in docker-compose.test.radicale-oidc.yml.
+# Users for the mock OIDC provider in test/compose/radicale-oidc.yml.
 #
 # `preferred_username` is what matters: it is DAVe's default
 # OIDC_USERNAME_CLAIM, and the trusted-header Radicale turns it into the

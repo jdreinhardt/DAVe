@@ -2,7 +2,7 @@ name: dave-test-radicale-oidc
 
 # Radicale configured for trusted-header auth (`[auth] type = http_x_remote_user`),
 # which is what OIDC sign-in needs on the DAV side. Its Baikal counterpart is
-# docker-compose.test.baikal-oidc.yml (8804); this one relies on network
+# test/compose/baikal-oidc.yml (8804); this one relies on network
 # isolation alone, that one also demands the shared secret.
 #
 # Alongside the Basic-auth pair — Baikal on 8801, Radicale on 8802, this on
@@ -26,7 +26,7 @@ services:
     user: root
     volumes:
       - radicale-oidc-config:/config
-      - ./scripts/seed-test-radicale-oidc.sh:/seed-test-radicale-oidc.sh:ro,z
+      - ../stack/seed-radicale-oidc.sh:/seed-test-radicale-oidc.sh:ro,z
     entrypoint: ['/bin/sh', '/seed-test-radicale-oidc.sh']
 
   radicale-oidc:
@@ -65,13 +65,13 @@ services:
 #
 #  app:
 #    build:
-#      context: .
+#      context: ../..
 #      dockerfile: Dockerfile.dev
 #    depends_on:
 #      radicale-oidc:
 #        condition: service_healthy
 #    volumes:
-#      - .:/app:z
+#      - ../..:/app:z
 #      - /app/node_modules
 #      - /app/packages/shared/node_modules
 #      - /app/packages/backend/node_modules
@@ -100,7 +100,7 @@ services:
 
   # Mock identity provider for the e2e sign-in flow. Serves HTTPS because
   # openid-client v6 refuses a plain-http issuer — the cert comes from
-  # scripts/gen-test-oidc-cert.sh, which `npm run stack:oidc` runs first.
+  # test/stack/gen-oidc-cert.sh, which `npm run stack:oidc` runs first.
   #
   # Client authentication is not enforced by this mock, so any client id works
   # and OIDC_CLIENT_SECRET can be omitted. PKCE, nonce and end-session are all
@@ -117,8 +117,8 @@ services:
       - ISSUER_URL=https://localhost:8443
       - USERS_FILE=/config/users.yml
     volumes:
-      - ./.test-oidc-certs:/certs:ro,z
-      - ./scripts/test-oidc-users.yml:/config/users.yml:ro,z
+      - ../.oidc-certs:/certs:ro,z
+      - ../stack/oidc-users.yml:/config/users.yml:ro,z
     ports:
       - '127.0.0.1:8443:8443'
     # No healthcheck: the image is distroless, so there is no shell to run one in

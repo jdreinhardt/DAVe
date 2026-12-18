@@ -7,17 +7,17 @@ packages/
   shared/       TypeScript types shared by frontend and backend
   backend/      Fastify server — DAV proxy, session management, REST API
   frontend/     React 19 SPA (Vite + Tailwind v4)
-e2e/            Playwright specs; auth.setup.ts signs in once and specs share the session
 scripts/
   seed.sh                Populate dev Baikal with a test user + collections
-  seed-test-baikal.sh    Non-interactive seed for the Baikal test stack
-  seed-test-radicale.sh  Non-interactive seed for the Radicale test stack
   demo-seed.mjs          Fake-but-believable demo data for README screenshots
   screenshots.mjs        Playwright capture of docs/images (see file headers)
+test/
+  e2e/                   Playwright specs; auth.setup.ts signs in once and specs share the session
+  compose/               Test stacks: baikal (8801), radicale (8802), and the OIDC
+                         variants baikal-oidc (8804) and radicale-oidc (8803), seeded automatically
+  stack/                 Seed scripts, OIDC cert generator and fixtures for those stacks
 docker-compose.yml               Production (app only)
 docker-compose.dev.yml           Dev stack (source bind-mounted)
-docker-compose.test.baikal.yml   Test stack (Baikal on 8801, seeded automatically)
-docker-compose.test.radicale.yml Test stack (Radicale on 8802, seeded automatically)
 playwright.config.ts        E2E test config
 ```
 
@@ -169,7 +169,7 @@ The server **must** be configured for **Basic auth** (not Digest). tsdav's auth 
 
 The exception is OIDC mode, where the DAV server authenticates by a trusted user header instead
 (Radicale: `[auth] type = http_x_remote_user`; Baikal: `dav_auth_type: Apache` behind
-`scripts/baikal-oidc-nginx.conf`). That server must be reachable only by DAVe — see
+`docs/examples/baikal-oidc/nginx.conf`). That server must be reachable only by DAVe — see
 README "OIDC sign-in".
 
 ## Server portability

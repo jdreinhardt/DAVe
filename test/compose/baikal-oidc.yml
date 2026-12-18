@@ -1,9 +1,9 @@
 name: dave-test-baikal-oidc
 
 # Baikal configured for trusted-header auth, the Baikal counterpart of
-# docker-compose.test.radicale-oidc.yml. Baikal itself is the stock image with
-# `dav_auth_type: Apache`; the work is done by nginx (scripts/baikal-oidc-nginx.conf),
-# which checks DAVe's shared secret, then hands X-Remote-User to Baikal as
+# test/compose/radicale-oidc.yml. Baikal itself is the stock image with
+# `dav_auth_type: Apache`; the work is done by nginx (docs/examples/baikal-oidc/nginx.conf —
+# the README's reference config, mounted as is so this suite tests it), which checks DAVe's shared secret, then hands X-Remote-User to Baikal as
 # REMOTE_USER.
 #
 # The two OIDC stacks deliberately differ in how the endpoint is locked down:
@@ -25,13 +25,13 @@ services:
     environment:
       BAIKAL_AUTH_TYPE: Apache
       # oidc-alice / oidc-bob: remoteUser.integration.test.ts.
-      # e2e-oidc-user: the mock provider's user (scripts/test-oidc-users.yml).
+      # e2e-oidc-user: the mock provider's user (test/stack/oidc-users.yml).
       BAIKAL_USERS: oidc-alice oidc-bob e2e-oidc-user
       BAIKAL_URL: http://localhost:8804/dav.php
     volumes:
       - baikal-oidc-config:/var/www/baikal/config
       - baikal-oidc-data:/var/www/baikal/Specific
-      - ./scripts/seed-test-baikal.sh:/seed-test-baikal.sh:ro,z
+      - ../stack/seed-baikal.sh:/seed-test-baikal.sh:ro,z
     entrypoint: ['/bin/sh', '/seed-test-baikal.sh']
 
   baikal-oidc:
@@ -46,7 +46,10 @@ services:
     volumes:
       - baikal-oidc-config:/var/www/baikal/config
       - baikal-oidc-data:/var/www/baikal/Specific
-      - ./scripts/baikal-oidc-nginx.conf:/etc/nginx/conf.d/default.conf:ro,z
+      - ../../docs/examples/baikal-oidc/nginx.conf:/etc/nginx/conf.d/default.conf:ro,z
+      # The test secret, standing in for the copy of dave-proxy-secret.conf.example
+      # a real deployment writes.
+      - ../stack/baikal-oidc-secret.conf:/etc/nginx/dave-proxy-secret.conf:ro,z
     # Any completed HTTP exchange means up: without the secret this listener
     # answers 403 to everything, which is the point.
     healthcheck:

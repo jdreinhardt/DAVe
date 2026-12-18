@@ -11,7 +11,7 @@ services:
     volumes:
       - baikal-test-config:/var/www/baikal/config
       - baikal-test-data:/var/www/baikal/Specific
-      - ./scripts/seed-test-baikal.sh:/seed-test-baikal.sh:ro,z
+      - ../stack/seed-baikal.sh:/seed-test-baikal.sh:ro,z
     entrypoint: ['/bin/sh', '/seed-test-baikal.sh']
 
   # Baikal DAV server for integration and E2E tests.

@@ -11,6 +11,7 @@ Project docs:
 - `docs/ARCHITECTURE.md` — how the pieces connect (request flow, session model, cache/sync model, data pipelines). Read it before any non-trivial backend work.
 - `docs/ROADMAP.md` — planned features by release. The "what's next" list. Deliberately high-level: no implementation detail. When you finish a roadmap item, mark it done here.
 - `docs/CONTRIBUTING.md` — human-facing setup and test instructions.
+- `docs/examples/` — deployable reference configs. The test stacks mount these directly rather than keeping their own copies, so the suites test what the README tells users to deploy; only test secrets live in `test/stack/`.
 - `README.md` — user-facing configuration and deployment, including reverse proxies and the optional OIDC sign-in setup.
 - `SECURITY.md` — vulnerability reporting, the security-sensitive areas, and trade-offs accepted by design.
 - `.env.example` — the authoritative list of env vars, with comments.
@@ -52,12 +53,17 @@ packages/frontend/src/
   hooks/                       useIsMobile, useHotkey, useSyncCollections, useViewNavItems
   lib/                         gantt.ts (gantt layout math), calendarLayers.ts (task/journal
                                overlay on FullCalendar), utils.ts
-e2e/                           Playwright specs; auth.setup.ts logs in once, specs share the session
 packages/frontend/public/      favicons, home-screen icons, manifest.webmanifest (generated
                                from assets/dave-logo.svg by `npm run gen:icons`; outputs committed)
 assets/                        Master logo SVG
-scripts/                       seed.sh (dev), seed-test-*.sh (test stacks), gen-test-oidc-cert.sh,
-                               gen-icons.sh, diagnose/timing helpers (see package.json "diagnose:*")
+test/                          Test stacks + the e2e suite (unit and integration specs live
+                               in packages/*/src/__tests__; integration needs these stacks)
+  e2e/                         Playwright specs; auth.setup.ts logs in once, specs share the session
+  compose/                     Test stacks: baikal, radicale, baikal-oidc, radicale-oidc (.yml)
+  stack/                       Their seed scripts, OIDC cert generator, mock-provider users,
+                               Baikal OIDC test secret, e2e-oidc-app.sh
+scripts/                       seed.sh (dev), gen-icons.sh, demo/screenshot capture,
+                               diagnose/timing helpers (see package.json "diagnose:*")
 .github/workflows/             ci.yml (PR checks), docker-publish.yml (gated image publish)
 ```
 
@@ -103,7 +109,7 @@ npm ci && npm run lint && npm run typecheck && npm test && npm run build
 
 `npm ci` catches a `package.json`/`package-lock.json` mismatch; `build` catches a broken frontend build, which the unit tests don't. All of it must pass; never skip, delete or weaken a test to get there.
 
-CI does **not** run the integration or e2e suites, and `npm run lint`/`typecheck` don't cover `e2e/` or `scripts/`. When a change touches DAV interaction, sync, auth, or a user-visible flow, run the relevant suites locally against **both** Baikal and Radicale, and say which ones you ran.
+CI does **not** run the integration or e2e suites, and `npm run lint`/`typecheck` don't cover `test/` or `scripts/`. When a change touches DAV interaction, sync, auth, or a user-visible flow, run the relevant suites locally against **both** Baikal and Radicale, and say which ones you ran.
 
 When a change touches backend imports from `@dave/shared` or `packages/backend/tsup.config.ts`, also check that `from "@dave/shared"` is absent from `packages/backend/dist/server.js` (see Gotchas).
 
@@ -112,8 +118,8 @@ When a change touches backend imports from `@dave/shared` or `packages/backend/t
 - **Language:** TypeScript everywhere, `strict: true`. No `any` without a comment justifying it (eslint enforces `no-explicit-any`).
 - **Style:** prettier, configured in `.prettierrc` (single quotes, width 100, trailing commas); eslint config is `eslint.config.js`. Formatting isn't checked in CI, so format the code you touch. Markdown docs aren't prettier-formatted; don't reformat them wholesale.
 - **Commits:** Conventional Commits (`feat:`, `fix:`, `chore:`, `refactor:`, `test:`, `docs:`). Subject in imperative mood, under 72 chars. Body explains *why*, not *what*. Don't knowingly commit code in a broken state: lint, typecheck and tests should pass at every commit.
-- **Branches:** `main` is stable and releasable; `next` is the long-lived integration/testing branch. `feat/short-description` branches come off `next` and PR back into it. `fix/short-description` branches are for bug fixes that must ship now: they come off `main` and PR into `main`, then `main` is merged back into `next` immediately so the fix isn't lost. Don't merge to either branch with failing lint/tests.
-- **Releases:** version bumps and release prep happen on `next`. When `next` is ready, merge it into `main` with a merge commit (never squash — it makes the branches diverge) and tag `vX.Y.Z` on `main`. Pre-release testing builds are tagged `vX.Y.Z-rc.N` from `next`.
+- **Branches:** `main` is stable and releasable; `next` is the long-lived integration/testing branch. `feat/short-description` branches come off `next` and PR back into it. `fix/short-description` branches are for bug fixes that must ship now: they come off `main` and PR into `main`, then `main` is merged back into `next` immediately so the fix isn't lost. `chore/short-description` is for work that is neither a feature nor a fix — file moves, version bumps, dependency batches, tooling and docs housekeeping; it comes off `next` and PRs into `next` like a feature. Don't merge to either branch with failing lint/tests.
+- **Releases:** version bumps and release prep happen on `next`, in a `chore/` branch. When `next` is ready, merge it into `main` with a merge commit (never squash — it makes the branches diverge) and tag `vX.Y.Z` on `main`. Pre-release testing builds are tagged `vX.Y.Z-rc.N` from `next`.
 - **Images:** `docker-publish.yml` publishes `:latest` from `main`, `:next` from `next`, and `:vX.Y.Z` / `:vX.Y.Z-rc.N` from tags of exactly that shape. `:latest` stays on `main` — existing deployments pull it. A version tag also gets a **draft** GitHub release (pre-release for rc tags) with generated notes once its image is published; a person adds the highlights and publishes it. Never have it publish automatically.
 - **Tests:** anything load-bearing gets a test — vCard/iCal conversion, ETag handling, RRULE expansion, timezone round-tripping, session lifecycle, sync-token handling, and every security guard (a guard without a test is one refactor from gone). Don't pad coverage with trivial tests.
 - **Comments:** explain non-obvious *intent*. Don't restate the code in prose.
@@ -160,7 +166,7 @@ These are enforced in code, and some fail silently if broken. `SECURITY.md` list
 - **Never hand a client-supplied collection URL to the DAV layer.** Resolve it with `services/collectionResolver.ts`, which returns a URL read back from this session's own collections. `assertDavTarget` alone proves only "somewhere on the server", and another user's collection is too.
 - **`lib/secureFetch.ts` must stay the first import in `server.ts`.** tsdav captures `globalThis.fetch` when its module loads, so the downgrade guard only works if it is installed before anything reaches tsdav. Moving or lazy-loading that import disables it with no error; `secureFetch.test.ts` pins the ordering.
 - **Production refuses unsafe OIDC config** (e.g. `OIDC_ISSUER_URL` without `TRUST_PROXY`). Keep startup checks like that fatal rather than downgrading them to warnings.
-- **Data at rest.** `sessions.sqlite` holds encrypted credentials; `cache.db` holds calendar/contact content in plaintext. Neither, nor `.env`, `.dev-data/`, `data/` or `.test-oidc-certs/`, is ever committed or copied into an image.
+- **Data at rest.** `sessions.sqlite` holds encrypted credentials; `cache.db` holds calendar/contact content in plaintext. Neither, nor `.env`, `.dev-data/`, `data/` or `test/.oidc-certs/`, is ever committed or copied into an image.
 - **Test secrets** committed in `package.json`, compose files or seed scripts must be obviously fake and say so (e.g. `…-not-for-production`). Never reuse one as a default in app code.
 
 ## Security posture

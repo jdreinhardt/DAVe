@@ -1,5 +1,5 @@
 #!/usr/bin/env sh
-# Self-signed cert for the mock OIDC provider in docker-compose.test.radicale-oidc.yml.
+# Self-signed cert for the mock OIDC provider in test/compose/radicale-oidc.yml.
 #
 # Needed because openid-client v6 refuses a plain-http issuer, so the mock has to
 # serve HTTPS even locally. DAVe trusts this cert via NODE_EXTRA_CA_CERTS and the
@@ -14,7 +14,7 @@
 
 set -eu
 
-DIR="${1:-.test-oidc-certs}"
+DIR="${1:-test/.oidc-certs}"
 CERT="$DIR/cert.pem"
 KEY="$DIR/key.pem"
 

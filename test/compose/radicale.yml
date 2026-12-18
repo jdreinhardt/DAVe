@@ -1,6 +1,6 @@
 name: dave-test-radicale
 
-# Radicale counterpart to docker-compose.test.baikal.yml. Both stacks seed the same
+# Radicale counterpart to test/compose/baikal.yml. Both stacks seed the same
 # user, calendar and address book names, so the integration and e2e suites run
 # unchanged against either — that equivalence is the point of having both.
 #
@@ -16,7 +16,7 @@ services:
     user: root
     volumes:
       - radicale-test-config:/config
-      - ./scripts/seed-test-radicale.sh:/seed-test-radicale.sh:ro,z
+      - ../stack/seed-radicale.sh:/seed-test-radicale.sh:ro,z
     entrypoint: ['/bin/sh', '/seed-test-radicale.sh']
 
   radicale:
