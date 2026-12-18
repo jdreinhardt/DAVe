@@ -322,6 +322,9 @@ export default function NotesPage() {
   const [selectedUid, setSelectedUid] = useState<string | null>(null);
   const [pendingSelectUid, setPendingSelectUid] = useState<string | null>(null);
   const [creatingNew, setCreatingNew] = useState(false);
+  // Identity of the open new-note draft; see emptyNoteJson. Re-minted only when a
+  // draft is opened, so page re-renders don't reset what the user has typed.
+  const [draftUid, setDraftUid] = useState(() => crypto.randomUUID());
 
   useEffect(() => {
     const uid = (location.state as { selectUid?: string } | null)?.selectUid;
@@ -819,6 +822,7 @@ export default function NotesPage() {
         {/* New note — left */}
         <button
           onClick={() => {
+            setDraftUid(crypto.randomUUID());
             setCreatingNew(true);
             setSelectedUid(null);
             clearSelection();
@@ -1053,7 +1057,7 @@ export default function NotesPage() {
             <div className="flex-1 flex flex-col h-full overflow-hidden bg-background border-l border-border">
               {creatingNew && (
                 <VJournalEditForm
-                  initial={emptyNoteJson(defaultCollectionUrl)}
+                  initial={emptyNoteJson(defaultCollectionUrl, draftUid)}
                   calendars={vjournalCalendars}
                   mode="note"
                   isNew
@@ -1092,7 +1096,7 @@ export default function NotesPage() {
             </button>
             {creatingNew && (
               <VJournalEditForm
-                initial={emptyNoteJson(defaultCollectionUrl)}
+                initial={emptyNoteJson(defaultCollectionUrl, draftUid)}
                 calendars={vjournalCalendars}
                 mode="note"
                 isNew

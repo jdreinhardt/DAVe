@@ -19,9 +19,12 @@ interface VJournalEditFormProps {
   onConvertToNote?: () => void;
 }
 
-export function emptyNoteJson(collectionUrl: string): NoteJson {
+// The uid is the draft's identity: the form resets whenever `initial.uid` changes,
+// so callers must keep one uid for the life of a draft (hold it in state, mint a
+// new one only when a new draft is opened) rather than generating it per render.
+export function emptyNoteJson(collectionUrl: string, uid: string): NoteJson {
   return {
-    uid: crypto.randomUUID(),
+    uid,
     summary: '',
     description: '',
     dtstart: null,
@@ -32,9 +35,9 @@ export function emptyNoteJson(collectionUrl: string): NoteJson {
   };
 }
 
-export function emptyJournalJson(collectionUrl: string, dtstart?: string): NoteJson {
+export function emptyJournalJson(collectionUrl: string, uid: string, dtstart?: string): NoteJson {
   return {
-    uid: crypto.randomUUID(),
+    uid,
     summary: '',
     description: '',
     dtstart: dtstart ?? new Date().toISOString().substring(0, 10),

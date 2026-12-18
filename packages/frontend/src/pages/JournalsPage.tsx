@@ -948,6 +948,9 @@ export default function JournalsPage() {
   const [selectedUid, setSelectedUid] = useState<string | null>(null);
   const [pendingSelectUid, setPendingSelectUid] = useState<string | null>(null);
   const [creatingNew, setCreatingNew] = useState(false);
+  // Identity of the open new-journal draft; see emptyJournalJson. Re-minted only
+  // when a draft is opened, so page re-renders don't reset what the user has typed.
+  const [draftUid, setDraftUid] = useState(() => crypto.randomUUID());
 
   useEffect(() => {
     const uid = (location.state as { selectUid?: string } | null)?.selectUid;
@@ -1469,6 +1472,7 @@ export default function JournalsPage() {
   const handleCalendarDateClick = useCallback(
     (dateStr: string) => {
       setNewJournalDefaultDate(dateStr);
+      setDraftUid(crypto.randomUUID());
       setCreatingNew(true);
       setSelectedUid(null);
       clearSelection();
@@ -1507,6 +1511,7 @@ export default function JournalsPage() {
       <div className="flex items-center gap-2 px-4 py-2 border-b border-border shrink-0 flex-wrap">
         <button
           onClick={() => {
+            setDraftUid(crypto.randomUUID());
             setCreatingNew(true);
             setSelectedUid(null);
             clearSelection();
@@ -1803,6 +1808,7 @@ export default function JournalsPage() {
                 <VJournalEditForm
                   initial={emptyJournalJson(
                     defaultCollectionUrl,
+                    draftUid,
                     newJournalDefaultDate ?? undefined,
                   )}
                   calendars={vjournalCalendars}
@@ -1854,7 +1860,7 @@ export default function JournalsPage() {
             </button>
             {creatingNew && (
               <VJournalEditForm
-                initial={emptyJournalJson(defaultCollectionUrl, newJournalDefaultDate ?? undefined)}
+                initial={emptyJournalJson(defaultCollectionUrl, draftUid, newJournalDefaultDate ?? undefined)}
                 calendars={vjournalCalendars}
                 mode="journal"
                 isNew
