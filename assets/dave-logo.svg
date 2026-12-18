@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="blue" gradientUnits="userSpaceOnUse" x1="133" y1="188" x2="897" y2="914">
+      <stop offset="0" stop-color="#00CCFF"/>
+      <stop offset="1" stop-color="#2557E3"/>
+    </linearGradient>
+
+    <!-- Cuts the ring gaps and the inner page out of the body -->
+    <mask id="cutouts">
+      <rect width="1024" height="1024" fill="#fff"/>
+      <rect x="255" y="96" width="145" height="205" rx="72.5" fill="#000"/>
+      <rect x="548" y="96" width="145" height="205" rx="72.5" fill="#000"/>
+      <path fill="#000" d="M253 370 H708 C750 415 777 475 777 548 C777 690 670 794 545 794 H283 A30 30 0 0 1 253 764 Z"/>
+    </mask>
+  </defs>
+
+  <!-- D-shaped calendar body -->
+  <path fill="url(#blue)" mask="url(#cutouts)"
+        d="M233 188 H600 C780 188 897 350 897 545 C897 760 740 914 545 914 H233 A100 100 0 0 1 133 814 V290 A102 102 0 0 1 233 188 Z"/>
+
+  <!-- Binder rings -->
+  <rect x="287" y="108" width="80" height="161" rx="40" fill="url(#blue)"/>
+  <rect x="581" y="108" width="80" height="161" rx="40" fill="url(#blue)"/>
+
+  <!-- Day squares -->
+  <rect x="334" y="451" width="121" height="101" fill="url(#blue)"/>
+  <rect x="334" y="612" width="121" height="101" fill="url(#blue)"/>
+  <rect x="515" y="612" width="121" height="101" fill="url(#blue)"/>
+
+  <!-- Checkmark -->
+  <path fill="#FF5A36" stroke="#FF5A36" stroke-width="6" stroke-linejoin="round"
+        d="M503 493 L533 463 L573 503 L657 419 L687 449 L573 563 Z"/>
+</svg>

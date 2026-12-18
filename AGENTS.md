@@ -53,8 +53,11 @@ packages/frontend/src/
   lib/                         gantt.ts (gantt layout math), calendarLayers.ts (task/journal
                                overlay on FullCalendar), utils.ts
 e2e/                           Playwright specs; auth.setup.ts logs in once, specs share the session
+packages/frontend/public/      favicons, home-screen icons, manifest.webmanifest (generated
+                               from assets/dave-logo.svg by `npm run gen:icons`; outputs committed)
+assets/                        Master logo SVG
 scripts/                       seed.sh (dev), seed-test-*.sh (test stacks), gen-test-oidc-cert.sh,
-                               diagnose/timing helpers (see package.json "diagnose:*")
+                               gen-icons.sh, diagnose/timing helpers (see package.json "diagnose:*")
 .github/workflows/             ci.yml (PR checks), docker-publish.yml (gated image publish)
 ```
 

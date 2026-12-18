@@ -29,6 +29,7 @@
     "stack:baikal": "docker compose -f docker-compose.test.baikal.yml up --wait",
     "stack:radicale": "docker compose -f docker-compose.test.radicale.yml up --wait",
     "stack:oidc": "sh scripts/gen-test-oidc-cert.sh && docker compose -f docker-compose.test.radicale-oidc.yml up --wait && docker compose -f docker-compose.test.baikal-oidc.yml up --wait",
+    "gen:icons": "sh scripts/gen-icons.sh",
     "diagnose:collections": "tsx scripts/diagnose-collections.ts",
     "diagnose:sync-timing": "tsx scripts/time-initial-sync.ts",
     "diagnose:discovery": "tsx scripts/check-discovery-scheme.ts",
