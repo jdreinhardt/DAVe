@@ -331,9 +331,9 @@ networks:
 ```
 
 Radicale has no way to check the shared secret, so this setup relies on network isolation alone. To
-add the secret, put an nginx in front of `radicale-dave` that refuses requests without it — the
-`if` block at the top of [`scripts/baikal-oidc-nginx.conf`](scripts/baikal-oidc-nginx.conf) works
-unchanged in a `proxy_pass` server. (DAVe's test suite covers this Radicale setup without the
+add the secret, put an nginx in front of `radicale-dave` that refuses requests without it — a copy of
+[`dave-proxy-secret.conf.example`](docs/examples/baikal-oidc/dave-proxy-secret.conf.example),
+included in a `proxy_pass` server, works unchanged. (DAVe's test suite covers this Radicale setup without the
 secret, and the Baikal one with it.)
 
 Radicale uses the username as the principal path and creates an empty principal for any new name
@@ -364,7 +364,8 @@ services:
     volumes:
       - ./baikal-dave/config:/var/www/baikal/config               # its own config (step 1)
       - ./baikal/Specific:/var/www/baikal/Specific                # shared: the database lives here
-      - ./baikal-dave/nginx.conf:/etc/nginx/conf.d/default.conf:ro  # step 2
+      - ./baikal-dave/nginx.conf:/etc/nginx/conf.d/default.conf:ro          # step 2
+      - ./baikal-dave/dave-proxy-secret.conf:/etc/nginx/dave-proxy-secret.conf:ro  # step 2
     networks: [dave-baikal]
 
   dave:
@@ -388,8 +389,11 @@ networks:
 1. **Config.** Copy `baikal/config` to `baikal-dave/config` and in the copy's `baikal.yaml` set
    `dav_auth_type: 'Apache'`. The copy already points at the same database (SQLite file or MySQL).
    Re-copy it after upgrading Baikal — both containers must run the same version.
-2. **nginx.** Start from [`scripts/baikal-oidc-nginx.conf`](scripts/baikal-oidc-nginx.conf) and
-   replace the test secret with the value of your `DAV_REMOTE_USER_SECRET`. That config serves only
+2. **nginx.** Copy both files from [`docs/examples/baikal-oidc/`](docs/examples/baikal-oidc/):
+   `nginx.conf` as is, and `dave-proxy-secret.conf.example` as `dave-proxy-secret.conf` with
+   `CHANGE_ME` replaced by your `DAV_REMOTE_USER_SECRET`. Keep the secret file out of version
+   control. `nginx.conf` is the exact file DAVe's integration suite runs against; if the secret file
+   isn't mounted, nginx refuses to start rather than run without the check. The config serves only
    `/dav.php`; the admin UI stays on your existing instance.
 3. **Accounts.** Create each user in Baikal's admin UI (on the existing instance) with exactly the
    username the provider reports in `OIDC_USERNAME_CLAIM`. The password you set is what their
@@ -586,21 +590,31 @@ packages/
   shared/     TypeScript types shared between frontend and backend
   backend/    Fastify server — session management, DAV proxy, sync cache, sync worker
   frontend/   React SPA (Vite + Tailwind)
+docs/
+  examples/baikal-oidc/    nginx + secret template for a header-trusting Baikal (OIDC sign-in)
 scripts/
   seed.sh                  Populate a dev Baikal with a test user + collections
-  seed-test-baikal.sh      Seed the integration-test Baikals (Basic and OIDC stacks)
-  baikal-oidc-nginx.conf   nginx for a header-trusting Baikal (OIDC test stack + README reference)
-  seed-test-radicale.sh    Seed the integration-test Radicale (testuser/testpass)
   demo-seed.mjs            Fake demo data for README screenshots
   screenshots.mjs          Playwright capture of docs/images (see file headers)
+test/
+  e2e/                     Playwright specs (config: playwright.config.ts at the root)
+  compose/
+    baikal.yml             Integration test stack (Baikal, port 8801)
+    radicale.yml           Integration test stack (Radicale, port 8802)
+    radicale-oidc.yml      OIDC test stack (header-auth Radicale 8803 + mock provider 8443)
+    baikal-oidc.yml        OIDC test stack (Apache-auth Baikal behind nginx, port 8804)
+  stack/
+    seed-baikal.sh         Seed the integration-test Baikals (Basic and OIDC stacks)
+    seed-radicale.sh       Seed the integration-test Radicale (testuser/testpass)
+    seed-radicale-oidc.sh  Seed the header-auth Radicale
+    baikal-oidc-secret.conf The test secret for docs/examples/baikal-oidc/nginx.conf
+    oidc-users.yml         Users for the mock OIDC provider
+    gen-oidc-cert.sh       Self-signed cert for the mock provider (output: test/.oidc-certs/)
+    e2e-oidc-app.sh        Second DAVe in OIDC mode for the e2e OIDC project
 Dockerfile         Production multi-stage build
 Dockerfile.dev     Development image (source bind-mounted)
 docker-compose.yml           Production compose (app only)
 docker-compose.dev.yml       Dev compose (app + hot reload)
-docker-compose.test.baikal.yml   Integration test stack (Baikal, port 8801)
-docker-compose.test.radicale.yml Integration test stack (Radicale, port 8802)
-docker-compose.test.radicale-oidc.yml  OIDC test stack (header-auth Radicale 8803 + mock provider 8443)
-docker-compose.test.baikal-oidc.yml    OIDC test stack (Apache-auth Baikal behind nginx, port 8804)
 ```
 
 ### Backend internals

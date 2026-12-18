@@ -2,7 +2,7 @@
 # stays out of the build context, which matters here because the repo root
 # routinely holds secrets and user data: .env (SESSION_SECRET, DAV settings),
 # .dev-data/ and data/ (sessions.sqlite with encrypted credentials, cache.db
-# with plaintext calendar/contact data) and .test-oidc-certs/ (a private key).
+# with plaintext calendar/contact data) and test/.oidc-certs/ (a private key).
 # A new file the image needs must be re-included below, deliberately.
 *
 !package.json

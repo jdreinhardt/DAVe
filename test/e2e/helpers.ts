@@ -30,7 +30,7 @@ export async function formLogin(page: Page): Promise<void> {
  * Ensures the page is signed in and sitting on /contacts.
  *
  * Normally a no-op beyond the navigation: specs inherit a session from the setup
- * project (e2e/auth.setup.ts), so we only fall back to the form when that state
+ * project (test/e2e/auth.setup.ts), so we only fall back to the form when that state
  * is missing or expired. Logging in per test would trip the login route's
  * rate limit — 10 attempts per 15 minutes per IP.
  */

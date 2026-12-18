@@ -15,8 +15,8 @@ import { classifyDiscoveryError } from '../../routes/auth.js';
 
 /**
  * The DAV half of OIDC sign-in, against a server that really does trust a user
- * header: Radicale (docker-compose.test.radicale-oidc.yml, network isolation
- * only) and Baikal behind nginx (docker-compose.test.baikal-oidc.yml, which also
+ * header: Radicale (test/compose/radicale-oidc.yml, network isolation
+ * only) and Baikal behind nginx (test/compose/baikal-oidc.yml, which also
  * demands DAV_REMOTE_USER_SECRET). The suite runs unchanged against both.
  *
  * The unit and route suites mock both the provider and DAV, so until this file

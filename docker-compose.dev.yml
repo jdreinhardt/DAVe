@@ -39,8 +39,8 @@ services:
 
 # Uncomment one of the backends for a fully local dev stack. Also, uncomment the
 # DAV_BASE_URL in the app service.
-# See scripts/seed-test-<backend>.sh for the config shape
-# Test backend can also be deployed with docker-compose.test.<backend>.yml
+# See test/stack/seed-<backend>.sh for the config shape
+# Test backend can also be deployed with test/compose/<backend>.yml
 
 ## ----- Baikal
   # baikal:

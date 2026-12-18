@@ -1,11 +1,11 @@
 #!/usr/bin/env sh
-# Seed for docker-compose.test.radicale-oidc.yml — a Radicale that identifies users by
+# Seed for test/compose/radicale-oidc.yml — a Radicale that identifies users by
 # a trusted header instead of a password, which is what PR #4's OIDC sign-in
 # needs on the DAV side.
 #
 # Runs inside the tomsquest/docker-radicale container, before Radicale starts.
 #
-# Difference from scripts/seed-test-radicale.sh: `[auth] type = http_x_remote_user`
+# Difference from test/stack/seed-radicale.sh: `[auth] type = http_x_remote_user`
 # replaces htpasswd, so there is no users file and no password. Radicale takes the
 # value of X-Remote-User as the authenticated username, with no further check.
 #

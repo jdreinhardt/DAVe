@@ -1,6 +1,6 @@
 #!/usr/bin/env sh
-# Non-interactive test-stack seed for docker-compose.test.baikal.yml and
-# docker-compose.test.baikal-oidc.yml. Runs inside the ckulka/baikal:*-nginx container.
+# Non-interactive test-stack seed for test/compose/baikal.yml and
+# test/compose/baikal-oidc.yml. Runs inside the ckulka/baikal:*-nginx container.
 #
 # What it does:
 #   1. Writes config/baikal.yaml with the requested auth type
@@ -45,7 +45,7 @@ ADMIN_HASH=$(php -r "echo password_hash('$ADMIN_PASSWORD', PASSWORD_BCRYPT);")
 # Basic (not the default Digest) because tsdav authenticates with Basic. Apache
 # makes Baikal believe the web server's REMOTE_USER instead of checking any
 # password — only safe behind an nginx that sets it, see
-# scripts/baikal-oidc-nginx.conf.
+# docs/examples/baikal-oidc/nginx.conf.
 cat > "$CONFIG_PATH" <<YAML
 system:
     configured_version: '$BAIKAL_VERSION'

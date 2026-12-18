@@ -68,8 +68,8 @@ export const integrationConfig: Config = {
 
 /**
  * Where the header-trusting server lives: Radicale on 8803
- * (docker-compose.test.radicale-oidc.yml) or Baikal on 8804
- * (docker-compose.test.baikal-oidc.yml).
+ * (test/compose/radicale-oidc.yml) or Baikal on 8804
+ * (test/compose/baikal-oidc.yml).
  *
  * Deliberately not a third `DavServer`: that type distinguishes *server shapes*
  * the whole suite must handle identically, and adding a value would make every
