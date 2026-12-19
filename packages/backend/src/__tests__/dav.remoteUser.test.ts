@@ -124,6 +124,32 @@ describe('DAV request authentication', () => {
     });
   });
 
+  it('asks for uncompressed responses in both auth modes', async () => {
+    // undici asserts (`assert(!this.paused)`) while inflating a large gzip
+    // REPORT body, which kills the process on a big address book. The header
+    // has to ride along with the auth headers because tsdav builds its own
+    // requests from them.
+    await deleteContact(base, 'contacts', 'c1', '"e"', testConfig);
+    await deleteContact(
+      { ...base, password: '', authMode: 'remote-user' },
+      'contacts',
+      'c1',
+      '"e"',
+      testConfig,
+    );
+    expect(sentHeaders(0).get('accept-encoding')).toBe('identity');
+    expect(sentHeaders(1).get('accept-encoding')).toBe('identity');
+  });
+
+  it('asks for uncompressed responses during discovery', async () => {
+    fetchMock.mockRejectedValue(new Error('stop after first request'));
+    await expect(discoverWithRemoteUser('alice', testConfig)).rejects.toThrow();
+    expect(fetchMock).toHaveBeenCalled();
+    for (let i = 0; i < fetchMock.mock.calls.length; i++) {
+      expect(sentHeaders(i).get('accept-encoding')).toBe('identity');
+    }
+  });
+
   it('authenticates discovery with the remote-user header', async () => {
     fetchMock.mockRejectedValue(new Error('stop after first request'));
     await expect(discoverWithRemoteUser('alice', testConfig)).rejects.toThrow();
