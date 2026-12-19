@@ -4,6 +4,7 @@ import { X, AlertTriangle, Check } from 'lucide-react';
 import { cn } from '../lib/utils';
 import { createCalendar, updateCalendar, deleteCalendar } from '../api/collections';
 import type { Calendar } from '@dave/shared';
+import { useEscapeToClose } from '../hooks/useEscapeToClose';
 
 interface Props {
   mode: 'create' | 'edit';
@@ -85,6 +86,16 @@ export default function CalendarModal({ mode, calendar, onClose }: Props) {
   });
 
   const canSave = displayName.trim().length > 0 && !saveMutation.isPending;
+
+  // Escape does what the visible Cancel does: leave the form, or step back from
+  // the delete confirmation. Nothing while a request is in flight.
+  useEscapeToClose(
+    () => {
+      if (view === 'form') onClose();
+      else { setError(''); setView('form'); }
+    },
+    !saveMutation.isPending && !deleteMutation.isPending,
+  );
 
   return (
     <div

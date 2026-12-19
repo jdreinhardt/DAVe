@@ -56,6 +56,7 @@ import {
   ToolbarFilterGroup,
   ToolbarPrimaryEnd,
 } from '../components/ToolbarFilters';
+import { EscapeToClose } from '../hooks/useEscapeToClose';
 
 // CalDAV servers store colors as #RRGGBBAA. Strip alpha so we can append our own opacity suffix.
 function hex6(color: string): string {
@@ -2833,6 +2834,13 @@ export default function TasksPage() {
       {/* Create task modal */}
       {createMode && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
+          <EscapeToClose
+            onClose={() => {
+              setCreateMode(false);
+              setSubtaskParent(null);
+            }}
+            enabled={!createMutation.isPending}
+          />
           <div className="bg-card rounded-lg shadow-xl w-full max-w-md max-h-[90vh] overflow-y-auto">
             {/* Colour accent bar — matches the calendar's task/event popups. */}
             <div
@@ -2881,6 +2889,7 @@ export default function TasksPage() {
       {/* Restore archived task confirmation dialog */}
       {restoreConfirmOpen && selectedArchived && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
+          <EscapeToClose onClose={() => setRestoreConfirmOpen(false)} enabled={!restoring} />
           <div className="bg-card rounded-lg shadow-xl w-full max-w-sm p-6">
             <h2 className="font-semibold mb-2">Restore task?</h2>
             <p className="text-sm text-muted-foreground mb-4">
@@ -2913,6 +2922,7 @@ export default function TasksPage() {
           const visibleChildren = childrenOf.get(deleteConfirmTask.uid) ?? [];
           return (
             <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
+              <EscapeToClose onClose={() => setDeleteConfirmTask(null)} enabled={!deleteMutation.isPending} />
               <div className="bg-card rounded-lg shadow-xl w-full max-w-sm p-6">
                 <h2 className="font-semibold mb-2">Delete task?</h2>
                 <p className="text-sm text-muted-foreground mb-2">
@@ -2974,6 +2984,7 @@ export default function TasksPage() {
       {/* Move-with-children confirmation dialog */}
       {pendingMoveWithChildren && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
+          <EscapeToClose onClose={() => setPendingMoveWithChildren(null)} enabled={!updateMutation.isPending} />
           <div className="bg-card rounded-lg shadow-xl w-full max-w-sm p-6">
             <h2 className="font-semibold mb-2">Move subtasks too?</h2>
             <p className="text-sm text-muted-foreground mb-4">
@@ -3002,6 +3013,8 @@ export default function TasksPage() {
       {/* ETag conflict dialog */}
       {conflictMessage && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
+          {/* Escape takes the choice that loses nothing. */}
+          <EscapeToClose onClose={() => setConflictMessage(null)} />
           <div className="bg-card rounded-lg shadow-xl w-full max-w-sm p-6">
             <h2 className="font-semibold mb-2">Conflict</h2>
             <p className="text-sm text-muted-foreground mb-4">{conflictMessage}</p>

@@ -553,7 +553,7 @@ export default function ContactsPage() {
   useHotkey('n', handleNewContact);
 
   // Esc: collapse the right pane back to empty when not in a modal.
-  // Modals (delete dialog, bulk ops) handle their own Esc via useEffect.
+  // Modals (delete dialog, bulk ops) take Esc first via useEscapeToClose.
   useHotkey('Escape', () => {
     if (panel.mode === 'create' || panel.mode === 'edit') {
       setPanel(panel.mode === 'edit' ? { mode: 'detail', contact: panel.contact } : { mode: 'empty' });

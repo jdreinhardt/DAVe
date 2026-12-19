@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { NoteJson } from '@dave/shared';
 import TagInput from './TagInput';
+import { useEscapeToClose } from '../hooks/useEscapeToClose';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -46,6 +47,7 @@ export default function NoteBulkEditModal({
   onCancel,
   applying,
 }: Props) {
+  useEscapeToClose(onCancel, !applying);
   const [fieldId, setFieldId] = useState<NoteBulkEditFieldId>(initialField ?? 'categories_add');
   const [addCategories, setAddCategories] = useState<string[]>([]);
   const [removeCategories, setRemoveCategories] = useState<string[]>([]);

@@ -4,6 +4,7 @@ import type { Area } from 'react-easy-crop';
 import Pica from 'pica';
 import { RotateCw, X, Check, AlertTriangle } from 'lucide-react';
 import { cn } from '../lib/utils';
+import { useEscapeToClose } from '../hooks/useEscapeToClose';
 
 interface PhotoCropModalProps {
   imageSrc: string; // data URI of the original image
@@ -94,6 +95,7 @@ export default function PhotoCropModal({ imageSrc, onSave, onCancel }: PhotoCrop
   const [preview, setPreview] = useState<string | null>(null);
   const [previewBytes, setPreviewBytes] = useState<number>(0);
   const [processing, setProcessing] = useState(false);
+  useEscapeToClose(onCancel, !processing);
   const [step, setStep] = useState<'crop' | 'preview'>('crop');
 
   const onCropComplete = useCallback((_: Area, pixels: Area) => {

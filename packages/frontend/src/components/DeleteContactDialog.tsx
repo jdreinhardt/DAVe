@@ -1,5 +1,6 @@
 import { AlertTriangle } from 'lucide-react';
 import type { Contact } from '@dave/shared';
+import { useEscapeToClose } from '../hooks/useEscapeToClose';
 
 interface DeleteContactDialogProps {
   contact: Contact;
@@ -14,6 +15,7 @@ export default function DeleteContactDialog({
   onCancel,
   deleting,
 }: DeleteContactDialogProps) {
+  useEscapeToClose(onCancel, !deleting);
   const name =
     contact.data.fullName ||
     [contact.data.name.given, contact.data.name.family].filter(Boolean).join(' ') ||

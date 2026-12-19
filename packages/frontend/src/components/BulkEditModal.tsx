@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { ContactJson, VCardPhone, VCardEmail } from '@dave/shared';
 import { cn } from '../lib/utils';
+import { useEscapeToClose } from '../hooks/useEscapeToClose';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -89,6 +90,7 @@ interface Props {
 }
 
 export default function BulkEditModal({ count, onApply, onCancel, applying }: Props) {
+  useEscapeToClose(onCancel, !applying);
   const [fieldId, setFieldId] = useState<FieldId>('organization');
   const [op, setOp] = useState<Op>('clear');
   const [textValue, setTextValue] = useState('');
