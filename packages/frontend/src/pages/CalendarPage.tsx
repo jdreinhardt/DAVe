@@ -28,6 +28,8 @@ import EventEditForm, { emptyEventJson } from '../components/EventEditForm';
 import TaskEditForm from '../components/TaskEditForm';
 import { taskToFcEvent, journalToFcEvent, computeTaskDrop, computeJournalDrop } from '../lib/calendarLayers';
 import { useHotkey } from '../hooks/useHotkey';
+import { calendarFormat, fcTimeFormats, formatEventTime, formatShortDate } from '../lib/calendarFormat';
+import type { CalendarFormat } from '../lib/calendarFormat';
 
 // Small localStorage helpers for persisting the calendar's current view + date.
 function readLs(key: string, fallback: string): string {
@@ -82,28 +84,15 @@ function formatAlarmTrigger(trigger: string): string {
   return negative ? `${label} before` : `${label} after`;
 }
 
+/** The week-start and time-format settings in the shape the calendar consumes. */
+function useCalendarFormat(): CalendarFormat {
+  const { weekStart, timeFormat } = useSettings();
+  return useMemo(() => calendarFormat(weekStart, timeFormat), [weekStart, timeFormat]);
+}
+
 // ── Timezone helpers ──────────────────────────────────────────────────────────
 
 const BROWSER_TZ = Intl.DateTimeFormat().resolvedOptions().timeZone;
-
-function formatEventTime(isoStr: string, allDay: boolean): string {
-  if (allDay) {
-    return new Intl.DateTimeFormat('en-US', {
-      weekday: 'long',
-      month: 'long',
-      day: 'numeric',
-      year: 'numeric',
-    }).format(new Date(isoStr + 'T00:00:00'));
-  }
-  return new Intl.DateTimeFormat('en-US', {
-    weekday: 'short',
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  }).format(new Date(isoStr));
-}
 
 function formatOriginalTime(isoStr: string, tzid: string): string {
   const time = new Intl.DateTimeFormat('en-US', {
@@ -126,7 +115,7 @@ function dayLabel(byday: string): string {
   return DAY_NAMES[code] ?? byday;
 }
 
-function formatRecurrence(rule: RecurrenceRule): string {
+function formatRecurrence(rule: RecurrenceRule, fmt: CalendarFormat): string {
   const interval = rule.interval ?? 1;
 
   const freqWord: Record<RecurrenceRule['freq'], [string, string]> = {
@@ -144,10 +133,7 @@ function formatRecurrence(rule: RecurrenceRule): string {
   }
 
   if (rule.until) {
-    const until = new Intl.DateTimeFormat('en-US', {
-      month: 'short', day: 'numeric', year: 'numeric',
-    }).format(new Date(rule.until + 'T00:00:00'));
-    base += `, until ${until}`;
+    base += `, until ${formatShortDate(rule.until, fmt)}`;
   } else if (rule.count != null) {
     base += `, ${rule.count} time${rule.count === 1 ? '' : 's'}`;
   }
@@ -228,6 +214,8 @@ function errorMessage(e: unknown, is412Special = false): string {
 export default function CalendarPage() {
   const { hiddenCalendars, hiddenCalendarTasks, hiddenCalendarJournals } = useCollectionVisibility();
   const { calendarTaskDate, calendarShowTasks, calendarShowJournals, calendarDefaultView } = useSettings();
+  const fmt = useCalendarFormat();
+  const timeFormats = useMemo(() => fcTimeFormats(fmt.hour12), [fmt.hour12]);
   const queryClient = useQueryClient();
   const isMobile = useIsMobile();
 
@@ -861,6 +849,10 @@ export default function CalendarPage() {
           plugins={[dayGridPlugin, timeGridPlugin, interactionPlugin]}
           initialView={initialCalView.current}
           initialDate={initialCalDate.current}
+          locale={fmt.locale}
+          firstDay={fmt.firstDay}
+          eventTimeFormat={timeFormats.eventTimeFormat}
+          slotLabelFormat={timeFormats.slotLabelFormat}
           // Mobile gets MobileCalendarToolbar above instead — one row rather than two.
           headerToolbar={isMobile ? false : {
             left: 'prev,today,next',
@@ -1245,6 +1237,7 @@ function EventPopup({
   onDelete: () => void;
 }) {
   const { mapService } = useSettings();
+  const fmt = useCalendarFormat();
   const event = calendarEvent.data;
   const showOriginalTz =
     !event.allDay && event.tzid !== null && event.tzid !== BROWSER_TZ;
@@ -1307,11 +1300,11 @@ function EventPopup({
           <div className="space-y-0.5">
             <div className="flex items-center gap-2 text-sm">
               <Clock className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-              <span>{formatEventTime(event.start, event.allDay)}</span>
+              <span>{formatEventTime(event.start, event.allDay, fmt)}</span>
             </div>
             {!event.allDay && event.start !== event.end && (
               <div className="pl-6 text-xs text-muted-foreground">
-                → {formatEventTime(event.end, false)}
+                → {formatEventTime(event.end, false, fmt)}
               </div>
             )}
             {showOriginalTz && event.tzid && (
@@ -1325,7 +1318,7 @@ function EventPopup({
           {event.recurrenceRule && (
             <div className="flex items-center gap-2 text-sm">
               <Repeat className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-              <span className="text-muted-foreground">{formatRecurrence(event.recurrenceRule)}</span>
+              <span className="text-muted-foreground">{formatRecurrence(event.recurrenceRule, fmt)}</span>
             </div>
           )}
 
@@ -1392,9 +1385,9 @@ function EventPopup({
 
 // ── Task detail popup ─────────────────────────────────────────────────────────
 
-function formatTaskDate(iso: string): string {
+function formatTaskDate(iso: string, fmt: CalendarFormat): string {
   // Task dates may be date-only ('YYYY-MM-DD') or datetime; treat the former as all-day.
-  return formatEventTime(iso, !iso.includes('T'));
+  return formatEventTime(iso, !iso.includes('T'), fmt);
 }
 
 function priorityLabel(p: number): string {
@@ -1423,6 +1416,7 @@ function TaskPopup({
   onClose: () => void;
   onEdit: () => void;
 }) {
+  const fmt = useCalendarFormat();
   const t = task.data;
   const accent = calendar ? lightenHex(calendar.color) : '#6C757D';
   const status = taskStatusStyle(t.status);
@@ -1481,7 +1475,7 @@ function TaskPopup({
           {t.due && (
             <div className="flex items-center gap-2 text-sm">
               <Clock className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-              <span>Due {formatTaskDate(t.due)}</span>
+              <span>Due {formatTaskDate(t.due, fmt)}</span>
             </div>
           )}
 
@@ -1489,7 +1483,7 @@ function TaskPopup({
           {t.dtstart && (
             <div className="flex items-center gap-2 text-sm">
               <CalendarDays className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-              <span>Starts {formatTaskDate(t.dtstart)}</span>
+              <span>Starts {formatTaskDate(t.dtstart, fmt)}</span>
             </div>
           )}
 

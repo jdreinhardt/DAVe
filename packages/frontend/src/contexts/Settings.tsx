@@ -2,7 +2,7 @@ import { createContext, useContext, useState, useCallback, useEffect } from 'rea
 import {
   SORT_BY, SORT_DIR, CONTACT_SUBTITLE_FIELDS, MAP_SERVICES,
   DARK_MODES, TASK_LAYOUTS, NOTES_VIEWS, JOURNALS_VIEWS, CALENDAR_TASK_DATES,
-  CALENDAR_LAYER_TOGGLE, CALENDAR_DEFAULT_VIEWS, HOME_VIEWS,
+  CALENDAR_LAYER_TOGGLE, CALENDAR_DEFAULT_VIEWS, WEEK_STARTS, TIME_FORMATS, HOME_VIEWS,
 } from '@dave/shared';
 import { fetchServerSettings, pushServerSettings } from '../api/settings.js';
 import type { ServerSettings } from '../api/settings.js';
@@ -13,12 +13,12 @@ import type { ServerSettings } from '../api/settings.js';
 export type {
   SortBy, SortDir, ContactSubtitleField, MapService,
   DarkMode, TaskLayout, NotesView, JournalsView, CalendarTaskDate, CalendarLayerToggle,
-  CalendarDefaultView, HomeView,
+  CalendarDefaultView, WeekStart, TimeFormat, HomeView,
 } from '@dave/shared';
 import type {
   SortBy, SortDir, ContactSubtitleField, MapService,
   DarkMode, TaskLayout, NotesView, JournalsView, CalendarTaskDate, CalendarLayerToggle,
-  CalendarDefaultView, HomeView,
+  CalendarDefaultView, WeekStart, TimeFormat, HomeView,
 } from '@dave/shared';
 
 export interface ContactSortSettings {
@@ -49,6 +49,10 @@ interface SettingsContextValue {
   updateCalendarShowJournals: (v: CalendarLayerToggle) => void;
   calendarDefaultView: CalendarDefaultView;
   updateCalendarDefaultView: (v: CalendarDefaultView) => void;
+  weekStart: WeekStart;
+  updateWeekStart: (v: WeekStart) => void;
+  timeFormat: TimeFormat;
+  updateTimeFormat: (v: TimeFormat) => void;
   homeView: HomeView;
   updateHomeView: (v: HomeView) => void;
   /** False until the mount-time server sync has settled. Gate redirects on this
@@ -67,6 +71,8 @@ const CALENDAR_TASK_DATE_KEY = 'dave:settings:calendarTaskDate';
 const CALENDAR_SHOW_TASKS_KEY = 'dave:settings:calendarShowTasks';
 const CALENDAR_SHOW_JOURNALS_KEY = 'dave:settings:calendarShowJournals';
 const CALENDAR_DEFAULT_VIEW_KEY = 'dave:settings:calendarDefaultView';
+const WEEK_START_KEY   = 'dave:settings:weekStart';
+const TIME_FORMAT_KEY  = 'dave:settings:timeFormat';
 const HOME_VIEW_KEY    = 'dave:settings:homeView';
 const UPDATED_AT_KEY   = 'dave:settings:updatedAt';
 
@@ -181,6 +187,22 @@ function loadCalendarDefaultView(): CalendarDefaultView {
   return 'dayGridMonth';
 }
 
+function loadWeekStart(): WeekStart {
+  try {
+    const raw = localStorage.getItem(WEEK_START_KEY);
+    if (raw !== null && WEEK_STARTS.includes(raw as WeekStart)) return raw as WeekStart;
+  } catch { /* ignore corrupt storage */ }
+  return 'auto';
+}
+
+function loadTimeFormat(): TimeFormat {
+  try {
+    const raw = localStorage.getItem(TIME_FORMAT_KEY);
+    if (raw !== null && TIME_FORMATS.includes(raw as TimeFormat)) return raw as TimeFormat;
+  } catch { /* ignore corrupt storage */ }
+  return 'auto';
+}
+
 function loadHomeView(): HomeView {
   try {
     const raw = localStorage.getItem(HOME_VIEW_KEY);
@@ -218,6 +240,8 @@ function readAllFromStorage(): Omit<ServerSettings, 'updatedAt'> {
     calendarShowTasks: loadCalendarShowTasks(),
     calendarShowJournals: loadCalendarShowJournals(),
     calendarDefaultView: loadCalendarDefaultView(),
+    weekStart:       loadWeekStart(),
+    timeFormat:      loadTimeFormat(),
     homeView:        loadHomeView(),
   };
 }
@@ -256,6 +280,8 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
   const [calendarShowTasks, setCalendarShowTasks] = useState<CalendarLayerToggle>(loadCalendarShowTasks);
   const [calendarShowJournals, setCalendarShowJournals] = useState<CalendarLayerToggle>(loadCalendarShowJournals);
   const [calendarDefaultView, setCalendarDefaultView] = useState<CalendarDefaultView>(loadCalendarDefaultView);
+  const [weekStart, setWeekStart] = useState<WeekStart>(loadWeekStart);
+  const [timeFormat, setTimeFormat] = useState<TimeFormat>(loadTimeFormat);
   const [homeView, setHomeView] = useState<HomeView>(loadHomeView);
   const [ready, setReady] = useState(false);
 
@@ -347,6 +373,20 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
     debouncedPush();
   }, []);
 
+  const updateWeekStart = useCallback((v: WeekStart) => {
+    setWeekStart(v);
+    try { localStorage.setItem(WEEK_START_KEY, v); } catch { /* ignore */ }
+    saveUpdatedAt(Date.now());
+    debouncedPush();
+  }, []);
+
+  const updateTimeFormat = useCallback((v: TimeFormat) => {
+    setTimeFormat(v);
+    try { localStorage.setItem(TIME_FORMAT_KEY, v); } catch { /* ignore */ }
+    saveUpdatedAt(Date.now());
+    debouncedPush();
+  }, []);
+
   const updateHomeView = useCallback((v: HomeView) => {
     setHomeView(v);
     try { localStorage.setItem(HOME_VIEW_KEY, v); } catch { /* ignore */ }
@@ -404,6 +444,14 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
     setCalendarDefaultView(cdv);
     try { localStorage.setItem(CALENDAR_DEFAULT_VIEW_KEY, cdv); } catch { /* ignore */ }
 
+    const ws = validateOr(server.weekStart, WEEK_STARTS, 'auto');
+    setWeekStart(ws);
+    try { localStorage.setItem(WEEK_START_KEY, ws); } catch { /* ignore */ }
+
+    const tf = validateOr(server.timeFormat, TIME_FORMATS, 'auto');
+    setTimeFormat(tf);
+    try { localStorage.setItem(TIME_FORMAT_KEY, tf); } catch { /* ignore */ }
+
     const hv = validateOr(server.homeView, VALID_HOME_VIEWS, 'contacts');
     setHomeView(hv);
     try { localStorage.setItem(HOME_VIEW_KEY, hv); } catch { /* ignore */ }
@@ -459,7 +507,7 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
   }, [darkMode]);
 
   return (
-    <SettingsContext.Provider value={{ contactSort, updateContactSort, contactSubtitleField, updateContactSubtitleField, mapService, updateMapService, darkMode, updateDarkMode, taskDefaultLayout, updateTaskDefaultLayout, notesDefaultView, updateNotesDefaultView, journalsDefaultView, updateJournalsDefaultView, calendarTaskDate, updateCalendarTaskDate, calendarShowTasks, updateCalendarShowTasks, calendarShowJournals, updateCalendarShowJournals, calendarDefaultView, updateCalendarDefaultView, homeView, updateHomeView, ready }}>
+    <SettingsContext.Provider value={{ contactSort, updateContactSort, contactSubtitleField, updateContactSubtitleField, mapService, updateMapService, darkMode, updateDarkMode, taskDefaultLayout, updateTaskDefaultLayout, notesDefaultView, updateNotesDefaultView, journalsDefaultView, updateJournalsDefaultView, calendarTaskDate, updateCalendarTaskDate, calendarShowTasks, updateCalendarShowTasks, calendarShowJournals, updateCalendarShowJournals, calendarDefaultView, updateCalendarDefaultView, weekStart, updateWeekStart, timeFormat, updateTimeFormat, homeView, updateHomeView, ready }}>
       {children}
     </SettingsContext.Provider>
   );
