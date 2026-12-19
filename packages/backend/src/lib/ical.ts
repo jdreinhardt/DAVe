@@ -1371,7 +1371,7 @@ export function serializeIcalJournal(entry: NoteJson, rawIcs?: string): string {
       vcal = new ICAL.Component(jcal);
       vjournal = vcal.getFirstSubcomponent('vjournal');
     } catch {
-      rawIcs = undefined;
+      // Unparseable: vjournal stays unset, so the create path below builds a fresh one.
     }
   }
 
