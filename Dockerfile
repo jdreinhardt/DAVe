@@ -1,6 +1,6 @@
 # ── Stage 1: build ────────────────────────────────────────────────────────────
-# node:22-alpine — LTS; node:sqlite is stable in 22.12+, no extra flag needed.
-FROM node:22-alpine AS builder
+# node:26-alpine — the active LTS line; node:sqlite needs no extra flag.
+FROM node:26-alpine AS builder
 WORKDIR /app
 
 COPY package.json package-lock.json tsconfig.json ./
@@ -21,7 +21,7 @@ RUN npm run build
 RUN npm prune --omit=dev
 
 # ── Stage 2: runtime ──────────────────────────────────────────────────────────
-FROM node:22-alpine AS runner
+FROM node:26-alpine AS runner
 ENV NODE_ENV=production
 WORKDIR /app
 

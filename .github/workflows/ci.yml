@@ -33,9 +33,9 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          # Matches the Dockerfile's node:22-alpine. Vitest 5 needs >=22.12, so
-          # do not drop below 22 here without checking its engines field.
-          node-version: '22'
+          # Matches the Dockerfile's node:26-alpine. Keep the two in step, and check
+          # the dev tooling's engines fields (vitest, jsdom, tsup) before changing it.
+          node-version: '26'
           cache: npm
 
       # Not `npm install`: ci fails on a package.json/package-lock.json mismatch

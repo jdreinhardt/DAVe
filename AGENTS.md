@@ -78,7 +78,7 @@ Settings are persisted server-side (`user_settings` table) via `/api/settings` a
 
 ## Common commands
 
-Requires Node 22.22.2+ for development (the project uses the built-in `node:sqlite`; jsdom, the frontend test environment, needs ≥22.22.2, and tsup ≥22.18). CI and the Docker image use Node 22. Integration and e2e suites also need Docker + Docker Compose.
+Requires Node 26 (the project uses the built-in `node:sqlite`). CI and the Docker images use Node 26, and `engines` in the root `package.json` says so; it's the only version the suites run on. Integration and e2e suites also need Docker + Docker Compose.
 
 ```
 npm ci                            # install all workspaces exactly as locked (use this to verify)
