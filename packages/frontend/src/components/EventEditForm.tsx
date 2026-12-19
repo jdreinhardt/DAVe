@@ -468,6 +468,8 @@ export default function EventEditForm({
                   )}
                   {alarms.map((alarm, i) => (
                     <AlarmRow
+                      // Index key: stateless controlled rows; no id, may repeat.
+                      // eslint-disable-next-line @eslint-react/no-array-index-key
                       key={i}
                       alarm={alarm}
                       onChange={(patch) => updateAlarm(i, patch)}

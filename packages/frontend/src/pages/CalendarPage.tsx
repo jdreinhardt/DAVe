@@ -237,12 +237,12 @@ export default function CalendarPage() {
   // Restore the view type + date the user last had, so leaving and returning to
   // the Calendar tab doesn't reset to the current month. Read once on mount.
   // With nothing remembered, fall back to the configured default view.
-  const initialCalView = useRef<string>(readLs('calendar.view', calendarDefaultView));
-  const initialCalDate = useRef<string | undefined>(readLs('calendar.date', '') || undefined);
+  const initialCalViewRef = useRef<string>(readLs('calendar.view', calendarDefaultView));
+  const initialCalDateRef = useRef<string | undefined>(readLs('calendar.date', '') || undefined);
   const [pendingSelectEventId, setPendingSelectEventId] = useState<string | null>(null);
   // Mirrors of FullCalendar's own view state, kept in sync from datesSet. The mobile
   // toolbar is ours rather than FullCalendar's, so it needs these to render.
-  const [viewType, setViewType] = useState<string>(initialCalView.current);
+  const [viewType, setViewType] = useState<string>(initialCalViewRef.current);
   const [viewTitle, setViewTitle] = useState('');
   const [todayEnabled, setTodayEnabled] = useState(false);
 
@@ -859,8 +859,8 @@ export default function CalendarPage() {
         <FullCalendar
           ref={calRef}
           plugins={[dayGridPlugin, timeGridPlugin, interactionPlugin]}
-          initialView={initialCalView.current}
-          initialDate={initialCalDate.current}
+          initialView={initialCalViewRef.current}
+          initialDate={initialCalDateRef.current}
           // Mobile gets MobileCalendarToolbar above instead — one row rather than two.
           headerToolbar={isMobile ? false : {
             left: 'prev,today,next',
@@ -1335,6 +1335,8 @@ function EventPopup({
               <Bell className="h-3.5 w-3.5 shrink-0 mt-0.5 text-muted-foreground" />
               <div className="space-y-0.5">
                 {event.alarms.map((alarm, i) => (
+                  // Index key: read-only popover list, never reordered.
+                  // eslint-disable-next-line @eslint-react/no-array-index-key
                   <div key={i} className="text-muted-foreground">
                     {formatAlarmTrigger(alarm.trigger)}
                   </div>
@@ -1374,6 +1376,8 @@ function EventPopup({
               <Users className="h-3.5 w-3.5 shrink-0 mt-0.5 text-muted-foreground" />
               <div className="flex-1 space-y-1.5 min-w-0">
                 {event.attendees.slice(0, MAX_ATTENDEES_VISIBLE).map((a, i) => (
+                  // Index key: read-only popover list, never reordered.
+                  // eslint-disable-next-line @eslint-react/no-array-index-key
                   <AttendeeRow key={i} attendee={a} />
                 ))}
                 {event.attendees.length > MAX_ATTENDEES_VISIBLE && (

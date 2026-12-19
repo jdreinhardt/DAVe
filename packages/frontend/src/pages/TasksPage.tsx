@@ -1515,7 +1515,7 @@ export default function TasksPage() {
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
   // ── Multi-select state ────────────────────────────────────────────────────
-  const [selectedUids, setSelectedUids] = useState<Set<string>>(new Set());
+  const [selectedUids, setSelectedUids] = useState<Set<string>>(() => new Set());
   const [showBulkDelete, setShowBulkDelete] = useState(false);
   const [showBulkEdit, setShowBulkEdit] = useState(false);
   const [bulkEditInitialField, setBulkEditInitialField] = useState<TaskBulkEditFieldId>('status');
