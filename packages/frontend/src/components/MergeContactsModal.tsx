@@ -245,6 +245,8 @@ export default function MergeContactsModal({ contacts, onConfirm, onCancel, merg
                       <div className="grid grid-cols-2 gap-2">
                         {([v0, v1] as const).map((val, vIdx) => (
                           <button
+                            // Index key: fixed two-item pair.
+                            // eslint-disable-next-line @eslint-react/no-array-index-key
                             key={vIdx}
                             type="button"
                             onClick={() =>

@@ -72,12 +72,12 @@ export default function VJournalEditForm({
   const [categoryStr, setCategoryStr] = useState(initial.categories.join(', '));
   const [collectionUrl, setCollectionUrl] = useState(initial.collectionUrl);
   const [dtstart, setDtstart] = useState<string>(
-    initial.dtstart?.substring(0, 10) ?? new Date().toISOString().substring(0, 10),
+    () => initial.dtstart?.substring(0, 10) ?? new Date().toISOString().substring(0, 10),
   );
   const [mobileTab, setMobileTab] = useState<'edit' | 'preview'>('edit');
   const [showPreview, setShowPreview] = useState(false);
   const [showConvertPicker, setShowConvertPicker] = useState(false);
-  const [convertDate, setConvertDate] = useState(new Date().toISOString().substring(0, 10));
+  const [convertDate, setConvertDate] = useState(() => new Date().toISOString().substring(0, 10));
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   // Intentionally depend only on uid — changing uid means a new entry, not a mid-edit refresh.

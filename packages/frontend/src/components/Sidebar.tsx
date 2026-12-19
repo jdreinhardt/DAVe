@@ -467,7 +467,7 @@ function CollectionSection({
   const [editingItem, setEditingItem] = useState<AddressBook | CalendarType | null>(null);
   // Which calendars have their tasks/journals sub-items expanded in the sidebar.
   // Collapsed by default so the sidebar stays tidy; expand per calendar as needed.
-  const [expandedCals, setExpandedCals] = useState<Set<string>>(new Set());
+  const [expandedCals, setExpandedCals] = useState<Set<string>>(() => new Set());
   const toggleExpanded = (id: string) =>
     setExpandedCals((prev) => {
       const next = new Set(prev);

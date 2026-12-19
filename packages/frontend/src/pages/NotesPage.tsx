@@ -333,7 +333,7 @@ export default function NotesPage() {
     navigate(location.pathname + location.search, { replace: true, state: null });
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [location]);
-  const [selectedUids, setSelectedUids] = useState<Set<string>>(new Set());
+  const [selectedUids, setSelectedUids] = useState<Set<string>>(() => new Set());
   const [showBulkDelete, setShowBulkDelete] = useState(false);
   const [showBulkEdit, setShowBulkEdit] = useState(false);
   const [bulkEditInitialField, setBulkEditInitialField] = useState<NoteBulkEditFieldId | undefined>(

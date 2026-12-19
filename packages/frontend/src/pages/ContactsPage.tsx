@@ -91,7 +91,7 @@ export default function ContactsPage() {
   const navigate = useNavigate();
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [pendingSelectId, setPendingSelectId] = useState<string | null>(null);
-  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [search, setSearch] = useState('');
   // Mobile-only: collapses the new/import/export row. Resets on remount.
   const [actionsOpen, setActionsOpen] = useState(false);
@@ -1067,6 +1067,8 @@ function LoadingSkeleton() {
   return (
     <div className="space-y-px py-1">
       {Array.from({ length: 8 }).map((_, i) => (
+        // Index key: static skeleton placeholders.
+        // eslint-disable-next-line @eslint-react/no-array-index-key
         <div key={i} className="flex items-center gap-3 px-3 py-2.5">
           <div className="h-8 w-8 rounded-full bg-muted animate-pulse shrink-0" />
           <div className="space-y-1.5 flex-1">
