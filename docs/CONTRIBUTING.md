@@ -2,7 +2,7 @@
 
 ## Prerequisites
 
-- Node.js 22+ (project uses `node:sqlite` built-in)
+- Node.js 22.22.2+ (project uses the `node:sqlite` built-in; the frontend test environment, jsdom, needs ≥22.22.2)
 - Docker + Docker Compose (integration tests and dev stack)
 - `npm` (workspaces)
 
