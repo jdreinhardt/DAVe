@@ -32,6 +32,7 @@ import { useCollectionVisibility } from '../contexts/CollectionVisibility';
 import { useNoteDrag } from '../contexts/NoteDrag';
 import { useIsMobile } from '../hooks/useIsMobile';
 import { cn } from '../lib/utils';
+import { dateOnly } from '../lib/calendarLayers';
 import VJournalDetail from '../components/VJournalDetail';
 import VJournalEditForm, { emptyJournalJson } from '../components/VJournalEditForm';
 import BulkDeleteDialog from '../components/BulkDeleteDialog';
@@ -112,7 +113,7 @@ function groupByMonthDay(journals: Note[]): MonthGroup[] {
   for (const j of journals) {
     const dtstart = j.data.dtstart;
     if (!dtstart) continue;
-    const dateKey = dtstart.substring(0, 10);
+    const dateKey = dateOnly(dtstart);
     const yearMonth = dateKey.substring(0, 7);
     if (!monthMap.has(yearMonth)) monthMap.set(yearMonth, new Map());
     const dayMap = monthMap.get(yearMonth)!;
@@ -846,7 +847,7 @@ function JournalCalendarView({
         return {
           id: j.uid,
           title: j.data.summary || '(Untitled)',
-          start: j.data.dtstart?.substring(0, 10) ?? '',
+          start: j.data.dtstart ? dateOnly(j.data.dtstart) : '',
           allDay: true,
           backgroundColor: color,
           borderColor: color,

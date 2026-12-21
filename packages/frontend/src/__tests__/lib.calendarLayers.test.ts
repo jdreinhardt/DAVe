@@ -73,6 +73,13 @@ describe('dateOnly', () => {
     expect(dateOnly('2024-01-15T09:30:00')).toBe('2024-01-15');
     expect(dateOnly('2024-01-15T09:30:00Z')).toBe('2024-01-15');
   });
+  // The suite runs in America/New_York (see vitest.config.ts).
+  it('uses the local day, not the UTC day, for an instant', () => {
+    expect(dateOnly('2024-01-16T01:00:00.000Z')).toBe('2024-01-15'); // 20:00 EST
+    expect(dateOnly('2024-07-16T03:59:00.000Z')).toBe('2024-07-15'); // 23:59 EDT
+    expect(dateOnly('2024-07-16T04:00:00.000Z')).toBe('2024-07-16'); // 00:00 EDT
+    expect(dateOnly('2024-01-15T09:30:00+05:00')).toBe('2024-01-14'); // 23:30 EST
+  });
 });
 
 describe('applyNewDate', () => {
@@ -82,9 +89,16 @@ describe('applyNewDate', () => {
   it('preserves the time component of a datetime', () => {
     expect(applyNewDate('2024-01-15T09:30:00', '2024-02-20')).toBe('2024-02-20T09:30:00');
   });
-  it('preserves a trailing zone designator', () => {
-    expect(applyNewDate('2024-01-15T09:30:00Z', '2024-02-20')).toBe('2024-02-20T09:30:00Z');
-    expect(applyNewDate('2024-01-15T09:30:00+05:00', '2024-02-20')).toBe('2024-02-20T09:30:00+05:00');
+  it('moves an instant to the new local day', () => {
+    expect(applyNewDate('2024-01-15T09:30:00Z', '2024-02-20')).toBe('2024-02-20T09:30:00.000Z');
+    // 20:00 EST on the 15th, already the 16th in UTC, stays 20:00 on the 20th.
+    expect(applyNewDate('2024-01-16T01:00:00.000Z', '2024-02-20')).toBe('2024-02-21T01:00:00.000Z');
+    // 23:30 EST on the 14th.
+    expect(applyNewDate('2024-01-15T09:30:00+05:00', '2024-02-20')).toBe('2024-02-21T04:30:00.000Z');
+  });
+  it('keeps the local time of day across a DST change', () => {
+    // 20:00 EST (UTC-5) before the change, 20:00 EDT (UTC-4) after it.
+    expect(applyNewDate('2024-03-09T01:00:00.000Z', '2024-03-12')).toBe('2024-03-13T00:00:00.000Z');
   });
 });
 
@@ -169,6 +183,16 @@ describe('taskToFcEvent', () => {
     });
   });
 
+  it('places an evening task on its local day, not the UTC one', () => {
+    // 09:00 EST on the 10th until 20:00 EST on the 15th.
+    const task = makeTask({ dtstart: '2024-01-10T14:00:00.000Z', due: '2024-01-16T01:00:00.000Z' });
+    expect(taskToFcEvent(task, '#abc', 'due')?.start).toBe('2024-01-15');
+    expect(taskToFcEvent(task, '#abc', 'span')).toMatchObject({
+      start: '2024-01-10',
+      end: '2024-01-16',
+    });
+  });
+
   it('falls back to a placeholder title', () => {
     const ev = taskToFcEvent(makeTask({ summary: '', due: '2024-01-15' }), '#abc', 'due');
     expect(ev?.title).toBe('(No title)');
@@ -182,6 +206,10 @@ describe('journalToFcEvent', () => {
     const ev = journalToFcEvent(makeNote({ dtstart: '2024-01-15T08:00:00' }), '#123');
     expect(ev).toMatchObject({ id: 'journal::journal-1', start: '2024-01-15', allDay: true });
     expect(ev?.extendedProps?.componentType).toBe('journal');
+  });
+  it('places an evening journal on its local day', () => {
+    const ev = journalToFcEvent(makeNote({ dtstart: '2024-01-16T01:00:00.000Z' }), '#123');
+    expect(ev?.start).toBe('2024-01-15');
   });
   it('omits an undated (note) entry', () => {
     expect(journalToFcEvent(makeNote({ dtstart: null }), '#123')).toBeNull();
@@ -215,6 +243,13 @@ describe('computeTaskDrop', () => {
     )!;
     expect(out.dtstart).toBe('2024-01-12T09:00:00');
     expect(out.due).toBe('2024-01-17T17:00:00');
+  });
+  it('lands an evening task on the day it was dropped, in every basis', () => {
+    const task = makeTask({ dtstart: '2024-01-11T01:00:00.000Z', due: '2024-01-16T01:00:00.000Z' });
+    for (const basis of ['due', 'dtstart', 'span'] as const) {
+      const data = computeTaskDrop(task.data, basis, '2024-02-20')!;
+      expect(taskToFcEvent({ ...task, data }, '#abc', basis)?.start).toBe('2024-02-20');
+    }
   });
   it("basis 'span' shifts a single-date task", () => {
     expect(computeTaskDrop(makeTaskData({ dtstart: '2024-01-10', due: null }), 'span', '2024-01-14')!.dtstart)

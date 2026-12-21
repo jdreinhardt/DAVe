@@ -5,13 +5,40 @@
 import type { EventInput } from '@fullcalendar/core';
 import type { Task, TaskJson, Note, NoteJson, CalendarTaskDate } from '@dave/shared';
 
-/** The date portion ('YYYY-MM-DD') of an ISO date or datetime string. */
-export const dateOnly = (iso: string): string => iso.substring(0, 10);
+/** The calendar day a Date falls on in the browser's timezone, as 'YYYY-MM-DD'. */
+export function localDateStr(date: Date): string {
+  const y = String(date.getFullYear()).padStart(4, '0');
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
 
-/** Replace the date portion of an ISO string, preserving any time component. */
+/**
+ * The day ('YYYY-MM-DD') an ISO date or datetime falls on, as the user sees it.
+ *
+ * An all-day value names its day outright. A datetime arrives from the backend as
+ * a UTC instant, whose first ten characters are the *UTC* day: tomorrow for a
+ * task due this evening in the Americas, yesterday for one this morning in Asia.
+ */
+export function dateOnly(iso: string): string {
+  return iso.includes('T') ? localDateStr(new Date(iso)) : iso.substring(0, 10);
+}
+
+/**
+ * Move an ISO value to another day, preserving any time of day. The day and time
+ * are both the local ones, matching dateOnly: 20:00 stays 20:00, including across
+ * a DST change.
+ */
 export function applyNewDate(iso: string, newDateStr: string): string {
   const tIdx = iso.indexOf('T');
-  return tIdx === -1 ? newDateStr : newDateStr + iso.substring(tIdx);
+  if (tIdx === -1) return newDateStr;
+  const time = iso.substring(tIdx);
+  // No zone designator means the string is already local wall-clock time.
+  if (!/(Z|[+-]\d{2}:?\d{2})$/.test(time)) return newDateStr + time;
+  const date = new Date(iso);
+  const day = new Date(dateStrToUtc(newDateStr));
+  date.setFullYear(day.getUTCFullYear(), day.getUTCMonth(), day.getUTCDate());
+  return date.toISOString();
 }
 
 /** Parse a 'YYYY-MM-DD' string to a UTC epoch (midnight), timezone-independent. */
