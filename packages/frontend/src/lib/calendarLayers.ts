@@ -64,6 +64,22 @@ export function daysBetween(fromDateStr: string, toDateStr: string): number {
 }
 
 /**
+ * The `from`/`to` of a journals query that covers a calendar grid, given its
+ * local first day and exclusive end day.
+ *
+ * The API reads both as whole UTC days. East of UTC the grid's first local
+ * morning is still the previous UTC day, so start one day early; FullCalendar
+ * ignores anything outside the grid. `to` needs nothing: the exclusive end day
+ * already reaches past the last local evening west of UTC.
+ */
+export function journalQueryRange(
+  gridStart: string,
+  gridEnd: string,
+): { from: string; to: string } {
+  return { from: addDaysToDateStr(dateOnly(gridStart), -1), to: dateOnly(gridEnd) };
+}
+
+/**
  * Map a task to a FullCalendar all-day input per the configured date basis, or
  * null when the task lacks the anchor date(s). CANCELLED tasks are dropped.
  */

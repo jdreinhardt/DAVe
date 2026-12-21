@@ -32,7 +32,7 @@ import { useCollectionVisibility } from '../contexts/CollectionVisibility';
 import { useNoteDrag } from '../contexts/NoteDrag';
 import { useIsMobile } from '../hooks/useIsMobile';
 import { cn } from '../lib/utils';
-import { dateOnly } from '../lib/calendarLayers';
+import { dateOnly, journalQueryRange } from '../lib/calendarLayers';
 import VJournalDetail from '../components/VJournalDetail';
 import VJournalEditForm, { emptyJournalJson } from '../components/VJournalEditForm';
 import BulkDeleteDialog from '../components/BulkDeleteDialog';
@@ -868,7 +868,10 @@ function JournalCalendarView({
   );
 
   const handleDatesSet = useCallback(
-    (arg: DatesSetArg) => onDatesSet(arg.startStr.substring(0, 10), arg.endStr.substring(0, 10)),
+    (arg: DatesSetArg) => {
+      const { from, to } = journalQueryRange(arg.startStr, arg.endStr);
+      onDatesSet(from, to);
+    },
     [onDatesSet],
   );
 

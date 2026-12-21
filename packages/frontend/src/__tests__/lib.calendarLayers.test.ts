@@ -6,6 +6,7 @@ import {
   dateStrToUtc,
   addDaysToDateStr,
   daysBetween,
+  journalQueryRange,
   taskToFcEvent,
   journalToFcEvent,
   computeTaskDrop,
@@ -134,6 +135,20 @@ describe('daysBetween', () => {
   });
   it('round-trips with dateStrToUtc', () => {
     expect(dateStrToUtc('2024-01-02') - dateStrToUtc('2024-01-01')).toBe(86_400_000);
+  });
+});
+
+describe('journalQueryRange', () => {
+  // The API's bounds: from 00:00:00.000Z to 23:59:59.999Z, both inclusive.
+  const covers = (range: { from: string; to: string }, instant: string) =>
+    Date.parse(`${range.from}T00:00:00.000Z`) <= Date.parse(instant) &&
+    Date.parse(instant) <= Date.parse(`${range.to}T23:59:59.999Z`);
+
+  it('covers the whole grid from the easternmost to the westernmost zone', () => {
+    // A grid showing 29 November to 9 January; the end day is exclusive.
+    const range = journalQueryRange('2026-11-29', '2027-01-10');
+    expect(covers(range, '2026-11-29T00:00:00+14:00')).toBe(true);
+    expect(covers(range, '2027-01-09T23:59:59-12:00')).toBe(true);
   });
 });
 
