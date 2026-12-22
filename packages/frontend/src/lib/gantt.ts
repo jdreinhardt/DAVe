@@ -71,13 +71,16 @@ export function localTodayStr(now: Date = new Date()): string {
   return localDateStr(now);
 }
 
-/** Floor a date string back to the preceding Monday / 1st of the month. */
-export function snapBackToBoundary(dateStr: string, snap: BoundarySnap): string {
+/**
+ * Floor a date string back to the start of its week / 1st of the month.
+ * `firstDay` is the week-start setting (0 = Sunday); Monday by default.
+ */
+export function snapBackToBoundary(dateStr: string, snap: BoundarySnap, firstDay = 1): string {
   if (snap === 'none') return dateStr;
   if (snap === 'month') return `${dateStr.substring(0, 7)}-01`;
-  // getUTCDay: 0 = Sunday. Shift so Monday is the week start.
+  // getUTCDay: 0 = Sunday.
   const dow = new Date(dateStrToUtc(dateStr)).getUTCDay();
-  return addDaysToDateStr(dateStr, -((dow + 6) % 7));
+  return addDaysToDateStr(dateStr, -((dow - firstDay + 7) % 7));
 }
 
 /**
@@ -86,11 +89,16 @@ export function snapBackToBoundary(dateStr: string, snap: BoundarySnap): string 
  * moves the start earlier and carries the end with it), so the chart never
  * changes width as the user pages.
  */
-export function computeWindow(todayStr: string, zoom: GanttZoom, page: number): GanttWindow {
+export function computeWindow(
+  todayStr: string,
+  zoom: GanttZoom,
+  page: number,
+  firstDay = 1,
+): GanttWindow {
   const cfg = ZOOM_CONFIG[zoom];
   const totalDays = cfg.beforeDays + cfg.afterDays + 1;
   const anchor = addDaysToDateStr(todayStr, page * cfg.pageStepDays);
-  const startStr = snapBackToBoundary(addDaysToDateStr(anchor, -cfg.beforeDays), cfg.snap);
+  const startStr = snapBackToBoundary(addDaysToDateStr(anchor, -cfg.beforeDays), cfg.snap, firstDay);
   return {
     zoom,
     startStr,

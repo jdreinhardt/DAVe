@@ -50,7 +50,7 @@ import {
   ToolbarPrimaryEnd,
 } from '../components/ToolbarFilters';
 import { useSettings } from '../contexts/Settings';
-import { calendarFormat } from '../lib/calendarFormat';
+import { useDateFormat } from '../hooks/useDateFormat';
 
 // ── localStorage helpers ──────────────────────────────────────────────────────
 
@@ -840,8 +840,7 @@ function JournalCalendarView({
   onDatesSet: (from: string, to: string) => void;
   calendarRef: React.RefObject<FullCalendar | null>;
 }) {
-  const { weekStart, timeFormat } = useSettings();
-  const fmt = calendarFormat(weekStart, timeFormat);
+  const fmt = useDateFormat();
 
   const events: EventInput[] = useMemo(
     () =>
