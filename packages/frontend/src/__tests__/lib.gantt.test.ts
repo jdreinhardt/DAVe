@@ -243,6 +243,14 @@ describe('taskGanttShape', () => {
     );
     expect(shape).toMatchObject({ startStr: '2026-06-15', endStr: '2026-06-17' });
   });
+
+  it('draws an evening due date on its local day, and keeps it there after a drag', () => {
+    // 20:00 EDT on the 15th, already the 16th in UTC.
+    const data = makeTaskData({ due: '2026-06-16T00:00:00.000Z' });
+    expect(taskGanttShape(data)).toMatchObject({ dateStr: '2026-06-15' });
+    const dragged = computeBarDrag(data, 'milestone', 3)!;
+    expect(taskGanttShape(dragged)).toMatchObject({ dateStr: '2026-06-18' });
+  });
 });
 
 // ── layoutBar ─────────────────────────────────────────────────────────────────
@@ -382,7 +390,7 @@ describe('computeBarDrag', () => {
     // The backend writes a DATE when the string has no time and a DATE-TIME when it
     // does, so dropping the time here would silently convert the task to all-day.
     const data = makeTaskData({ dtstart: '2026-06-15', due: '2026-06-18T17:00:00Z' });
-    expect(computeBarDrag(data, 'move', 3)!.due).toBe('2026-06-21T17:00:00Z');
+    expect(computeBarDrag(data, 'move', 3)!.due).toBe('2026-06-21T17:00:00.000Z');
   });
 
   it('keeps all-day dates bare', () => {
