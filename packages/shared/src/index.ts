@@ -58,8 +58,9 @@ export const CALENDAR_TASK_DATES = ['due', 'dtstart', 'span'] as const;
 // Whether the Calendar view shows the tasks / journals overlay layer at all.
 export const CALENDAR_LAYER_TOGGLE = ['on', 'off'] as const;
 // FullCalendar view names the Calendar page opens in. Must stay in sync with the
-// views CalendarPage registers in its toolbar.
-export const CALENDAR_DEFAULT_VIEWS = ['dayGridMonth', 'timeGridWeek', 'timeGridDay'] as const;
+// views CalendarPage registers in its toolbar. 'listAgenda' is a custom view
+// (frontend lib/calendarViews.ts): a two-week list starting today.
+export const CALENDAR_DEFAULT_VIEWS = ['dayGridMonth', 'timeGridWeek', 'timeGridDay', 'listAgenda'] as const;
 // First column of the calendar grids, and the clock used in the calendar views.
 // 'auto' follows the browser's language, like date formatting does everywhere
 // in the app.

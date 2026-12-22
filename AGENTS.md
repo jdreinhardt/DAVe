@@ -58,7 +58,8 @@ packages/frontend/src/
                                useDateFormat (week-start, clock + time zone settings, resolved)
   lib/                         gantt.ts (gantt layout math), calendarLayers.ts (task/journal
                                overlay on FullCalendar), dateFormat.ts (date/time formatting
-                               and parsing), timeZone.ts (display zone, luxon), utils.ts
+                               and parsing), timeZone.ts (display zone, luxon), calendarViews.ts
+                               (custom FullCalendar views: the Agenda), utils.ts
 packages/frontend/public/      favicons, home-screen icons, manifest.webmanifest (generated
                                from assets/dave-logo.svg by `npm run gen:icons`; outputs committed)
 assets/                        Master logo SVG

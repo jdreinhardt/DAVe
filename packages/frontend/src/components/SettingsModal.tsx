@@ -250,6 +250,7 @@ export default function SettingsModal({ onClose }: SettingsModalProps) {
                       { value: 'dayGridMonth', label: 'Month', icon: <CalendarDays className="h-3.5 w-3.5" /> },
                       { value: 'timeGridWeek', label: 'Week',  icon: <CalendarRange className="h-3.5 w-3.5" /> },
                       { value: 'timeGridDay',  label: 'Day',   icon: <CalendarClock className="h-3.5 w-3.5" /> },
+                      { value: 'listAgenda',   label: 'Agenda', icon: <List className="h-3.5 w-3.5" /> },
                     ]}
                   />
                 </SettingRow>

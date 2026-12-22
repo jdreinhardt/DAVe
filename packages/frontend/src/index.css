@@ -70,6 +70,8 @@
      follow light/dark mode instead of FullCalendar's hardcoded white. */
   --fc-page-bg-color: var(--background);
   --fc-neutral-bg-color: var(--muted);
+  /* Agenda (list view) rows: hover follows the theme instead of a fixed light grey. */
+  --fc-list-event-hover-bg-color: var(--muted);
 
   /* Button colours — replaces FullCalendar's default dark navy palette. */
   --fc-button-text-color: var(--foreground);
@@ -135,6 +137,13 @@
   mask: var(--dave-icon-calendar-search) center / 0.875rem 0.875rem no-repeat;
 }
 
+/* The Agenda's "Nothing scheduled" page: plain text on the page background,
+   rather than FullCalendar's grey panel filling the whole view. */
+.fc .fc-list-empty {
+  background-color: transparent;
+  color: var(--muted-foreground);
+}
+
 /* The "+N more" popover is portaled to <body> (outside .fc), so it needs its own
    theme-aware text colour on top of the --fc-*-bg-color variables above. */
 .fc-popover {
@@ -142,27 +151,32 @@
   border-color: var(--border);
 }
 
-/* Task tiles on the calendar's synthetic tasks layer. A checkbox glyph prefixes
+/* Task tiles on the calendar's synthetic tasks layer (and their rows in the
+   Agenda list, whose title cell is .fc-list-event-title). A checkbox glyph prefixes
    the title so tasks read distinctly from events; completed tasks show a checked
    box and are dimmed + struck through. Rendering stays on FullCalendar's default
    (no eventContent override), so real events keep their normal block height. */
-.fc .dave-task-tile .fc-event-title::before {
+.fc .dave-task-tile .fc-event-title::before,
+.fc .dave-task-tile .fc-list-event-title a::before {
   content: '\2610'; /* ☐ empty checkbox */
   margin-right: 0.25em;
 }
-.fc .dave-task-done .fc-event-title::before {
+.fc .dave-task-done .fc-event-title::before,
+.fc .dave-task-done .fc-list-event-title a::before {
   content: '\2611'; /* ☑ checked box */
 }
 .fc .dave-task-done {
   opacity: 0.55;
 }
-.fc .dave-task-done .fc-event-title {
+.fc .dave-task-done .fc-event-title,
+.fc .dave-task-done .fc-list-event-title {
   text-decoration: line-through;
 }
 
 /* Journal tiles on the calendar's synthetic journals layer — a book glyph
    prefixes the title so journals read distinctly from events and tasks. */
-.fc .dave-journal-tile .fc-event-title::before {
+.fc .dave-journal-tile .fc-event-title::before,
+.fc .dave-journal-tile .fc-list-event-title a::before {
   content: '\1F4D6'; /* 📖 open book */
   margin-right: 0.25em;
   font-size: 0.9em;
