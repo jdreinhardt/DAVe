@@ -29,7 +29,8 @@ test.describe('Calendar events', () => {
     // Desktop opens DAVe's own picker (phones get the native one; see mobile-nav.spec).
     await page.getByRole('button', { name: 'Jump to date' }).click();
     const picker = page.getByRole('dialog', { name: 'Jump to date' });
-    await picker.getByLabel('Year', { exact: true }).selectOption('2027');
+    await picker.getByRole('combobox', { name: 'Year' }).click();
+    await picker.getByRole('option', { name: '2027' }).click();
     await picker.getByLabel('Month', { exact: true }).selectOption({ label: 'March' });
     await picker.getByRole('button', { name: 'Monday, March 15, 2027' }).click();
 

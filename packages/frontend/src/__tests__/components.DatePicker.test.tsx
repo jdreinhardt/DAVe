@@ -168,6 +168,50 @@ describe('DateInput', () => {
     expect(screen.getByRole('button', { name: 'Choose start date' })).toHaveFocus();
   });
 
+  it('picks a year from a short list, not a window-tall native menu', () => {
+    render(<Harness kind="date" initial="2026-12-22" onChange={vi.fn()} />);
+    const dialog = openPicker();
+    expect(within(dialog).queryByRole('listbox', { name: 'Year' })).not.toBeInTheDocument();
+    const year = within(dialog).getByRole('combobox', { name: 'Year' });
+    expect(year.tagName).toBe('BUTTON');
+    expect(year).toHaveTextContent('2026');
+
+    fireEvent.click(year);
+    const list = within(dialog).getByRole('listbox', { name: 'Year' });
+    expect(within(list).getByRole('option', { name: '2026' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    fireEvent.click(within(list).getByRole('option', { name: '1985' }));
+
+    expect(within(dialog).queryByRole('listbox')).not.toBeInTheDocument();
+    expect(year).toHaveTextContent('1985');
+    expect(within(dialog).getByRole('grid')).toHaveAccessibleName('December 1985');
+  });
+
+  it('jumps to a typed year and picks it by keyboard', () => {
+    render(<Harness kind="date" initial="2026-12-22" onChange={vi.fn()} />);
+    const dialog = openPicker();
+    const year = within(dialog).getByRole('combobox', { name: 'Year' });
+    for (const key of '1985') fireEvent.keyDown(year, { key });
+    expect(year).toHaveAttribute('aria-expanded', 'true');
+    fireEvent.keyDown(year, { key: 'PageDown' }); // a decade on
+    fireEvent.keyDown(year, { key: 'Enter' });
+    expect(year).toHaveTextContent('1995');
+    expect(year).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  it('Escape closes the year list and leaves the picker open', () => {
+    render(<Harness kind="date" initial="2026-12-22" onChange={vi.fn()} />);
+    const dialog = openPicker();
+    const year = within(dialog).getByRole('combobox', { name: 'Year' });
+    fireEvent.keyDown(year, { key: 'ArrowDown' });
+    expect(within(dialog).getByRole('listbox')).toBeInTheDocument();
+    fireEvent.keyDown(year, { key: 'Escape' });
+    expect(within(dialog).queryByRole('listbox')).not.toBeInTheDocument();
+    expect(screen.getByRole('dialog', { name: 'Choose start date' })).toBeInTheDocument();
+  });
+
   it('does not offer days before min', () => {
     const onChange = vi.fn();
     render(<DateInput aria-label="Start" value="" min="2026-12-10" onChange={onChange} />);

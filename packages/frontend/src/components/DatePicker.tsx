@@ -9,7 +9,7 @@ import {
 } from 'react';
 import type { RefObject } from 'react';
 import { createPortal } from 'react-dom';
-import { CalendarDays, ChevronLeft, ChevronRight } from 'lucide-react';
+import { CalendarDays, ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react';
 import { cn } from '../lib/utils';
 import { useIsMobile } from '../hooks/useIsMobile';
 import { useDateFormat } from '../hooks/useDateFormat';
@@ -291,20 +291,12 @@ export function CalendarPopover({
             </option>
           ))}
         </select>
-        <select
-          aria-label="Year"
+        <YearMenu
+          year={year}
+          years={years}
           className={menu}
-          value={year}
-          onChange={(e) =>
-            go(addMonthsToDateStr(focused, (Number(e.target.value) - year) * 12), false)
-          }
-        >
-          {years.map((y) => (
-            <option key={y} value={y}>
-              {y}
-            </option>
-          ))}
-        </select>
+          onChange={(y) => go(addMonthsToDateStr(focused, (y - year) * 12), false)}
+        />
         <button
           type="button"
           className={navBtn}
@@ -402,6 +394,153 @@ export function CalendarPopover({
       </div>
     </div>,
     document.body,
+  );
+}
+
+/**
+ * The year menu: a button and a short scrolling list, centred on the current
+ * year. Not a native <select>: browsers size a select's list to the window, and
+ * a century and a half of years fills it top to bottom. Rendered inside the
+ * popover rather than portalled, so a click in the list is a click in the picker.
+ *
+ * Keys follow the select-only combobox pattern: arrows, Page Up/Down by a
+ * decade, Home/End, Enter or Space to pick, Escape to close the list (and only
+ * the list). Typing digits jumps to the first year that starts with them, so
+ * "1985" gets there from anywhere.
+ */
+function YearMenu({
+  year,
+  years,
+  onChange,
+  className,
+}: {
+  year: number;
+  years: number[];
+  onChange: (year: number) => void;
+  className?: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const [active, setActive] = useState(0);
+  const listId = useId();
+  const optionId = (i: number) => `${listId}-y${i}`;
+  const scrollBlockRef = useRef<ScrollLogicalPosition>('center');
+  const typedRef = useRef({ text: '', at: 0 });
+
+  const openList = () => {
+    scrollBlockRef.current = 'center';
+    setActive(Math.max(0, years.indexOf(year)));
+    setOpen(true);
+  };
+
+  const pick = (i: number) => {
+    setOpen(false);
+    const y = years[i];
+    if (y !== undefined && y !== year) onChange(y);
+  };
+
+  useEffect(() => {
+    if (open) {
+      document
+        .getElementById(optionId(active))
+        ?.scrollIntoView?.({ block: scrollBlockRef.current });
+      scrollBlockRef.current = 'nearest';
+    }
+    // optionId is derived from the stable useId value.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, active]);
+
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    const last = years.length - 1;
+    if (/^\d$/.test(e.key)) {
+      // Typeahead: digits typed within a second build up a year.
+      e.preventDefault();
+      const now = Date.now();
+      const typed = now - typedRef.current.at < 1000 ? typedRef.current.text + e.key : e.key;
+      typedRef.current = { text: typed, at: now };
+      const match = years.findIndex((y) => String(y).startsWith(typed));
+      if (match >= 0) {
+        if (!open) {
+          scrollBlockRef.current = 'center';
+          setOpen(true);
+        }
+        setActive(match);
+      }
+      return;
+    }
+    if (!open) {
+      if (['ArrowDown', 'ArrowUp', 'Enter', ' '].includes(e.key)) {
+        e.preventDefault();
+        openList();
+      }
+      return;
+    }
+    const step: Record<string, number> = { ArrowDown: 1, ArrowUp: -1, PageDown: 10, PageUp: -10 };
+    if (e.key in step) {
+      e.preventDefault();
+      setActive((a) => Math.max(0, Math.min(last, a + step[e.key]!)));
+    } else if (e.key === 'Home' || e.key === 'End') {
+      e.preventDefault();
+      setActive(e.key === 'Home' ? 0 : last);
+    } else if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      pick(active);
+    } else if (e.key === 'Escape') {
+      // Close the list, not the picker.
+      e.preventDefault();
+      e.stopPropagation();
+      setOpen(false);
+    }
+  };
+
+  return (
+    <div className="relative">
+      <button
+        type="button"
+        role="combobox"
+        aria-label="Year"
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        aria-controls={listId}
+        aria-activedescendant={open ? optionId(active) : undefined}
+        onClick={() => (open ? setOpen(false) : openList())}
+        onBlur={() => setOpen(false)}
+        onKeyDown={onKeyDown}
+        // Space activates a button on key-up; onKeyDown already handled it.
+        onKeyUp={(e) => e.key === ' ' && e.preventDefault()}
+        className={cn(className, 'flex items-center gap-0.5 tabular-nums')}
+      >
+        {year}
+        <ChevronDown aria-hidden="true" className="h-3.5 w-3.5 opacity-60" />
+      </button>
+      {open && (
+        <ul
+          id={listId}
+          role="listbox"
+          aria-label="Year"
+          className="absolute right-0 top-full z-10 mt-1 max-h-56 w-20 overflow-y-auto rounded-md border border-border bg-card py-1 text-sm text-card-foreground shadow-lg"
+          // Keep focus on the button: the list is driven from there.
+          onMouseDown={(e) => e.preventDefault()}
+        >
+          {years.map((y, i) => (
+            <li
+              key={y}
+              id={optionId(i)}
+              role="option"
+              aria-selected={y === year}
+              onClick={() => pick(i)}
+              onMouseEnter={() => setActive(i)}
+              className={cn(
+                'cursor-pointer px-3 py-1 text-center tabular-nums',
+                i === active && 'bg-muted',
+                y === year && 'font-semibold text-primary',
+              )}
+            >
+              {y}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
   );
 }
 
@@ -628,7 +767,9 @@ function TimePart({
 
   useEffect(() => {
     if (open && active >= 0) {
-      document.getElementById(optionId(active))?.scrollIntoView?.({ block: scrollBlockRef.current });
+      document
+        .getElementById(optionId(active))
+        ?.scrollIntoView?.({ block: scrollBlockRef.current });
       scrollBlockRef.current = 'nearest';
     }
     // optionId is derived from the stable useId value.
