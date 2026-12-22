@@ -35,6 +35,7 @@ import {
   ToolbarPrimaryEnd,
 } from '../components/ToolbarFilters';
 import { useSettings } from '../contexts/Settings';
+import { useEscapeToClose } from '../hooks/useEscapeToClose';
 
 // ── localStorage helpers ──────────────────────────────────────────────────────
 
@@ -1215,6 +1216,7 @@ function ConvertToJournalDialog({
 }) {
   const today = new Date().toISOString().slice(0, 10);
   const [date, setDate] = useState(today);
+  useEscapeToClose(onCancel, !converting);
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
@@ -1271,6 +1273,7 @@ function EditTagsDialog({
   onCancel: () => void;
 }) {
   const [categories, setCategories] = useState<string[]>(note.data.categories);
+  useEscapeToClose(onCancel, !saving);
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40">

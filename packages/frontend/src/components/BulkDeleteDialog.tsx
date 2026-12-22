@@ -1,4 +1,5 @@
 import { Trash2 } from 'lucide-react';
+import { useEscapeToClose } from '../hooks/useEscapeToClose';
 
 interface Props {
   count: number;
@@ -9,6 +10,7 @@ interface Props {
 }
 
 export default function BulkDeleteDialog({ count, noun = 'contact', onConfirm, onCancel, deleting }: Props) {
+  useEscapeToClose(onCancel, !deleting);
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
       <div className="bg-background border border-border rounded-lg shadow-xl p-6 w-full max-w-sm">

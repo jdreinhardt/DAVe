@@ -3,6 +3,7 @@ import { GitMerge } from 'lucide-react';
 import type { Contact, ContactJson } from '@dave/shared';
 import { Avatar } from './ContactDetail';
 import { cn } from '../lib/utils';
+import { useEscapeToClose } from '../hooks/useEscapeToClose';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -122,6 +123,7 @@ interface Props {
 }
 
 export default function MergeContactsModal({ contacts, onConfirm, onCancel, merging }: Props) {
+  useEscapeToClose(onCancel, !merging);
   const [primaryIdx, setPrimaryIdx] = useState<0 | 1>(0);
   const [choices, setChoices] = useState<Partial<Record<ScalarField, 0 | 1>>>({});
 

@@ -8,6 +8,7 @@ import {
 import { cn } from '../lib/utils';
 import { useSettings } from '../contexts/Settings';
 import { useIsMobile } from '../hooks/useIsMobile';
+import { useEscapeToClose } from '../hooks/useEscapeToClose';
 import { VIEW_NAV_ITEMS, useViewCapabilities, isViewSupported } from '../hooks/useViewNavItems';
 import SegmentedControl from './SegmentedControl';
 import type { SortBy, SortDir, ContactSubtitleField, MapService, DarkMode, TaskLayout, NotesView, JournalsView, CalendarTaskDate, CalendarLayerToggle, CalendarDefaultView, HomeView } from '../contexts/Settings';
@@ -55,6 +56,7 @@ export default function SettingsModal({ onClose }: SettingsModalProps) {
     useSettings();
   const isMobile = useIsMobile();
   const caps = useViewCapabilities();
+  useEscapeToClose(onClose);
 
   const [activeTab, setActiveTab] = useState<TabId>('contacts');
   const [sortBy, setSortBy] = useState<SortBy>(contactSort.sortBy);

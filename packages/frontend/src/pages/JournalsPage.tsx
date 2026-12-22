@@ -31,6 +31,7 @@ import { getCalendars } from '../api/collections';
 import { useCollectionVisibility } from '../contexts/CollectionVisibility';
 import { useNoteDrag } from '../contexts/NoteDrag';
 import { useIsMobile } from '../hooks/useIsMobile';
+import { useEscapeToClose } from '../hooks/useEscapeToClose';
 import { cn } from '../lib/utils';
 import VJournalDetail from '../components/VJournalDetail';
 import VJournalEditForm, { emptyJournalJson } from '../components/VJournalEditForm';
@@ -1982,6 +1983,7 @@ function EditTagsDialog({
   onCancel: () => void;
 }) {
   const [categories, setCategories] = useState<string[]>(journal.data.categories);
+  useEscapeToClose(onCancel, !saving);
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40">

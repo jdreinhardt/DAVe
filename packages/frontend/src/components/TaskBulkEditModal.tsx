@@ -2,6 +2,7 @@ import { useState } from 'react';
 import type { TaskJson } from '@dave/shared';
 import { cn } from '../lib/utils';
 import TagInput from './TagInput';
+import { useEscapeToClose } from '../hooks/useEscapeToClose';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -75,6 +76,7 @@ interface Props {
 }
 
 export default function TaskBulkEditModal({ count, initialField, onApply, onCancel, applying }: Props) {
+  useEscapeToClose(onCancel, !applying);
   const [fieldId, setFieldId]         = useState<TaskBulkEditFieldId>(initialField ?? 'status');
   const [statusValue, setStatusValue] = useState('NEEDS-ACTION');
   const [priorityValue, setPriorityValue] = useState<number | 'clear'>(1);

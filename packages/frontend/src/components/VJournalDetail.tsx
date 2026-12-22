@@ -5,6 +5,7 @@ import { Edit2, Calendar, Tag, Trash2, X } from 'lucide-react';
 import type { Note, NoteJson, Calendar as CalendarType } from '@dave/shared';
 import VJournalEditForm from './VJournalEditForm.js';
 import { parseFloatingDate } from '../lib/utils';
+import { EscapeToClose } from '../hooks/useEscapeToClose';
 
 interface VJournalDetailProps {
   note: Note;
@@ -56,6 +57,7 @@ export default function VJournalDetail({
           aria-label={`Delete this ${mode}?`}
           className="absolute inset-0 z-20 flex items-center justify-center bg-background/80 backdrop-blur-sm"
         >
+          <EscapeToClose onClose={() => setShowDeleteConfirm(false)} />
           <div className="bg-card border border-border rounded-lg shadow-lg p-5 mx-4 max-w-sm w-full">
             <p className="text-sm font-medium text-foreground mb-1">Delete this {mode}?</p>
             <p className="text-xs text-muted-foreground mb-4">This action cannot be undone.</p>
