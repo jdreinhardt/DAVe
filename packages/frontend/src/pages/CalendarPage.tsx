@@ -7,8 +7,9 @@ import dayGridPlugin from '@fullcalendar/daygrid';
 import timeGridPlugin from '@fullcalendar/timegrid';
 import interactionPlugin from '@fullcalendar/interaction';
 import luxonPlugin from '@fullcalendar/luxon3';
+import listPlugin from '@fullcalendar/list';
 import type { EventInput, DatesSetArg, EventClickArg, EventContentArg } from '@fullcalendar/core';
-import { X, MapPin, AlignLeft, Clock, Repeat, Users, Bell, Pencil, Trash2, CalendarDays, Flag, Tag, ChevronLeft, ChevronRight, ChevronDown, CalendarRange, CalendarClock } from 'lucide-react';
+import { X, MapPin, AlignLeft, Clock, Repeat, Users, Bell, Pencil, Trash2, CalendarDays, Flag, Tag, ChevronLeft, ChevronRight, ChevronDown, CalendarRange, CalendarClock, List } from 'lucide-react';
 import type { Calendar, CalendarEvent, EventJson, RecurrenceRule, AttendeeJson, RecurrenceScope, Task, TaskJson, TasksQueryParams, Note, NoteJson, JournalsQueryParams } from '@dave/shared';
 import {
   getCalendars,
@@ -29,6 +30,7 @@ import EventEditForm, { emptyEventJson } from '../components/EventEditForm';
 import TaskEditForm from '../components/TaskEditForm';
 import { taskToFcEvent, journalToFcEvent, computeTaskDrop, computeJournalDrop } from '../lib/calendarLayers';
 import { dateInZone } from '../lib/timeZone';
+import { AGENDA_VIEW, CUSTOM_VIEWS, restoredCalendarDate } from '../lib/calendarViews';
 import { useHotkey } from '../hooks/useHotkey';
 import { fcTimeFormats, formatDateTime, formatEventTime, formatShortDate, formatTime } from '../lib/dateFormat';
 import type { DateFormat } from '../lib/dateFormat';
@@ -48,6 +50,7 @@ const CALENDAR_VIEWS = [
   { type: 'dayGridMonth', label: 'Month', Icon: CalendarDays },
   { type: 'timeGridWeek', label: 'Week', Icon: CalendarRange },
   { type: 'timeGridDay', label: 'Day', Icon: CalendarClock },
+  { type: AGENDA_VIEW, label: 'Agenda', Icon: List },
 ] as const;
 
 function formatAlarmTrigger(trigger: string, fmt: DateFormat): string {
@@ -227,7 +230,9 @@ export default function CalendarPage() {
   // the Calendar tab doesn't reset to the current month. Read once on mount.
   // With nothing remembered, fall back to the configured default view.
   const initialCalViewRef = useRef<string>(readLs('calendar.view', calendarDefaultView));
-  const initialCalDateRef = useRef<string | undefined>(readLs('calendar.date', '') || undefined);
+  const initialCalDateRef = useRef<string | undefined>(
+    restoredCalendarDate(readLs('calendar.view', calendarDefaultView), readLs('calendar.date', '')),
+  );
   const [pendingSelectEventId, setPendingSelectEventId] = useState<string | null>(null);
   // Mirrors of FullCalendar's own view state, kept in sync from datesSet. The mobile
   // toolbar is ours rather than FullCalendar's, so it needs these to render.
@@ -630,7 +635,10 @@ export default function CalendarPage() {
     setTodayEnabled(now < arg.view.currentStart || now >= arg.view.currentEnd);
     // Remember where the user is so we can restore it after navigating away.
     writeLs('calendar.view', arg.view.type);
-    writeLs('calendar.date', arg.view.currentStart.toISOString());
+    // The calendar's current date rather than the view's first day: a month
+    // remembered as its 1st would reopen Week or Agenda on the 1st, not on the
+    // day the user was looking at.
+    writeLs('calendar.date', arg.view.calendar.getDate().toISOString());
   };
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -849,7 +857,8 @@ export default function CalendarPage() {
           ref={calRef}
           // luxon: FullCalendar can only place events in a named zone with a
           // zone plugin; without one it shows that zone's times as UTC.
-          plugins={[dayGridPlugin, timeGridPlugin, interactionPlugin, luxonPlugin]}
+          plugins={[dayGridPlugin, timeGridPlugin, listPlugin, interactionPlugin, luxonPlugin]}
+          views={CUSTOM_VIEWS}
           timeZone={fmt.timeZone}
           initialView={initialCalViewRef.current}
           initialDate={initialCalDateRef.current}
