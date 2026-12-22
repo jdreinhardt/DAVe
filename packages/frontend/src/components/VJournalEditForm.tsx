@@ -5,6 +5,7 @@ import { ArrowRightLeft, Bold, Code, Edit2, Eye, EyeOff, Italic, Link, List, Tab
 import type { Calendar, NoteJson, TaskRelation } from '@dave/shared';
 import { cn } from '../lib/utils';
 import { dateOnly } from '../lib/calendarLayers';
+import { DateInput } from './DatePicker';
 
 interface VJournalEditFormProps {
   initial: NoteJson;
@@ -202,11 +203,11 @@ export default function VJournalEditForm({
           {mode === 'journal' && (
             <div className="shrink-0">
               <label className="block text-xs font-medium text-muted-foreground mb-1">Date</label>
-              <input
-                type="date"
+              <DateInput
+                aria-label="Date"
                 value={dtstart}
-                onChange={(e) => setDtstart(e.target.value)}
-                className="text-sm rounded-md border border-input bg-background px-2 py-1 text-foreground outline-none focus:ring-2 focus:ring-ring"
+                onChange={setDtstart}
+                className="text-sm rounded-md border border-input bg-background px-2 py-1 text-foreground"
                 required
               />
             </div>
@@ -218,11 +219,11 @@ export default function VJournalEditForm({
           <div className="mt-2">
             {showConvertPicker ? (
               <div className="flex items-center gap-2">
-                <input
-                  type="date"
+                <DateInput
+                  aria-label="Journal date"
                   value={convertDate}
-                  onChange={(e) => setConvertDate(e.target.value)}
-                  className="text-xs rounded border border-input bg-background px-2 py-1 text-foreground outline-none focus:ring-2 focus:ring-ring"
+                  onChange={setConvertDate}
+                  className="text-xs rounded border border-input bg-background px-2 py-1 text-foreground"
                 />
                 <button
                   type="button"

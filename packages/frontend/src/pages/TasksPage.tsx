@@ -48,6 +48,9 @@ import TaskGantt from '../components/TaskGantt';
 import { computeUnschedule } from '../lib/gantt';
 import type { GanttZoom } from '../lib/gantt';
 import { useHotkey } from '../hooks/useHotkey';
+import { useDateFormat } from '../hooks/useDateFormat';
+import { formatDateTime, formatTime } from '../lib/dateFormat';
+import type { DateFormat } from '../lib/dateFormat';
 import BulkDeleteDialog from '../components/BulkDeleteDialog';
 import TaskBulkEditModal, { applyTaskBulkEdit } from '../components/TaskBulkEditModal';
 import type { TaskBulkEditConfig, TaskBulkEditFieldId } from '../components/TaskBulkEditModal';
@@ -100,7 +103,10 @@ function priorityColor(p: number | null): string {
 
 // ── Due date helpers ──────────────────────────────────────────────────────────
 
-function dueDateDisplay(due: string | null): { label: string; className: string } | null {
+function dueDateDisplay(
+  due: string | null,
+  fmt: DateFormat,
+): { label: string; className: string } | null {
   if (!due) return null;
   const isDateOnly = /^\d{4}-\d{2}-\d{2}$/.test(due);
   // Parse date-only as local midnight (appending T00:00:00 avoids UTC-offset
@@ -117,7 +123,7 @@ function dueDateDisplay(due: string | null): { label: string; className: string 
   if (isDateOnly) {
     label = isToday ? 'Today' : d.toLocaleDateString();
   } else {
-    const timeStr = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    const timeStr = formatTime(d, fmt);
     if (isToday) {
       label = timeStr;
     } else {
@@ -265,6 +271,7 @@ function TaskRow({
   onEdit: (task: Task) => void;
   onDelete: (task: Task) => void;
 }) {
+  const dateFmt = useDateFormat();
   const [expanded, setExpanded] = useState(true);
   const [menuOpen, setMenuOpen] = useState(false);
   const children = childrenOf.get(task.uid) ?? [];
@@ -273,7 +280,7 @@ function TaskRow({
   const [deepExpanded, setDeepExpanded] = useState(false);
   const isSelected = selectedUid === task.uid;
   const isChecked = isSelectedFn(task.uid);
-  const due = dueDateDisplay(task.data.due);
+  const due = dueDateDisplay(task.data.due, dateFmt);
 
   return (
     <>
@@ -591,6 +598,7 @@ function KanbanColumn({
   parentOf: Map<string, Task>;
   className?: string;
 }) {
+  const dateFmt = useDateFormat();
   const [isDragOver, setIsDragOver] = useState(false);
   // Counter-based approach avoids false negatives from child enter/leave events.
   const dragCounterRef = useRef(0);
@@ -655,7 +663,7 @@ function KanbanColumn({
           </p>
         )}
         {tasks.map((task) => {
-          const due = dueDateDisplay(task.data.due);
+          const due = dueDateDisplay(task.data.due, dateFmt);
           const calColor = collectionColorMap.get(task.collectionUrl);
           const hasAlarms = task.data.alarms.length > 0;
           const pct = task.data.percentComplete ?? 0;
@@ -864,7 +872,8 @@ function ArchivedTaskDetailPanel({
   restoring: boolean;
   fullscreen?: boolean;
 }) {
-  const due = dueDateDisplay(task.data.due);
+  const dateFmt = useDateFormat();
+  const due = dueDateDisplay(task.data.due, dateFmt);
   const rows: { label: string; value: React.ReactNode }[] = [];
 
   if (task.data.status)
@@ -882,7 +891,7 @@ function ArchivedTaskDetailPanel({
   if (task.data.categories.length > 0)
     rows.push({ label: 'Categories', value: <CategoryChips categories={task.data.categories} /> });
   if (task.data.lastModified)
-    rows.push({ label: 'Modified', value: new Date(task.data.lastModified).toLocaleString() });
+    rows.push({ label: 'Modified', value: formatDateTime(new Date(task.data.lastModified), dateFmt) });
 
   const panel = (
     <div
@@ -978,7 +987,8 @@ function TaskDetailPanel({
   fullscreen?: boolean;
   calendarColor?: string;
 }) {
-  const due = dueDateDisplay(task.data.due);
+  const dateFmt = useDateFormat();
+  const due = dueDateDisplay(task.data.due, dateFmt);
   const rows: { label: string; value: React.ReactNode }[] = [];
 
   if (task.data.status)
@@ -1010,7 +1020,7 @@ function TaskDetailPanel({
       ),
     });
   if (task.data.lastModified)
-    rows.push({ label: 'Modified', value: new Date(task.data.lastModified).toLocaleString() });
+    rows.push({ label: 'Modified', value: formatDateTime(new Date(task.data.lastModified), dateFmt) });
 
   const panel = (
     <div
@@ -1219,6 +1229,7 @@ function MultiTaskPanel({
   onClickTask: (uid: string) => void;
   onBack: () => void;
 }) {
+  const dateFmt = useDateFormat();
   const [moveOpen, setMoveOpen] = useState(false);
   const busy = deleting || editing || moving;
   const { sharedStatus, sharedPriority, sharedCategories } = computeSharedValues(tasks);
@@ -1384,7 +1395,7 @@ function MultiTaskPanel({
       <div className="flex-1 overflow-y-auto p-4">
         <div className="grid grid-cols-2 gap-2 xl:grid-cols-3">
           {tasks.map((task) => {
-            const due = dueDateDisplay(task.data.due);
+            const due = dueDateDisplay(task.data.due, dateFmt);
             return (
               <button
                 key={task.uid}

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   X, ArrowUpAZ, ArrowDownAZ, Sun, Moon, Monitor, List, LayoutGrid, Columns3, Grid, GanttChartSquare,
   AlignLeft, CalendarDays, CalendarClock, CalendarRange,
@@ -10,12 +10,17 @@ import { useSettings } from '../contexts/Settings';
 import { useIsMobile } from '../hooks/useIsMobile';
 import { VIEW_NAV_ITEMS, useViewCapabilities, isViewSupported } from '../hooks/useViewNavItems';
 import SegmentedControl from './SegmentedControl';
+import Switch from './Switch';
+import { resolveDateFormat, weekStartForDay } from '../lib/dateFormat';
 import type { SortBy, SortDir, ContactSubtitleField, MapService, DarkMode, TaskLayout, NotesView, JournalsView, CalendarTaskDate, CalendarLayerToggle, CalendarDefaultView, WeekStart, TimeFormat, HomeView } from '../contexts/Settings';
 
 const LAYER_TOGGLE_OPTIONS = [
   { value: 'on'  as CalendarLayerToggle, label: 'On',  icon: <Eye className="h-3.5 w-3.5" /> },
   { value: 'off' as CalendarLayerToggle, label: 'Off', icon: <EyeOff className="h-3.5 w-3.5" /> },
 ];
+
+// English names to match the rest of the UI; translation is its own piece of work.
+const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
 interface SettingsModalProps {
   onClose: () => void;
@@ -55,6 +60,8 @@ export default function SettingsModal({ onClose }: SettingsModalProps) {
     useSettings();
   const isMobile = useIsMobile();
   const caps = useViewCapabilities();
+  // What each 'Follow the browser' switch resolves to, shown next to it.
+  const browserFormat = useMemo(() => resolveDateFormat('auto', 'auto'), []);
 
   const [activeTab, setActiveTab] = useState<TabId>('contacts');
   const [sortBy, setSortBy] = useState<SortBy>(contactSort.sortBy);
@@ -242,31 +249,6 @@ export default function SettingsModal({ onClose }: SettingsModalProps) {
                   />
                 </SettingRow>
 
-                <SettingRow label="Week starts on">
-                  <SegmentedControl<WeekStart>
-                    value={weekStartDay}
-                    onChange={setWeekStartDay}
-                    options={[
-                      { value: 'auto',     label: 'Auto', title: "Follow the browser's language" },
-                      { value: 'saturday', label: 'Saturday' },
-                      { value: 'sunday',   label: 'Sunday' },
-                      { value: 'monday',   label: 'Monday' },
-                    ]}
-                  />
-                </SettingRow>
-
-                <SettingRow label="Time format">
-                  <SegmentedControl<TimeFormat>
-                    value={timeFmt}
-                    onChange={setTimeFmt}
-                    options={[
-                      { value: 'auto', label: 'Auto', title: "Follow the browser's language" },
-                      { value: '12h', label: '12-hour', title: 'For example 3:30 PM' },
-                      { value: '24h', label: '24-hour', title: 'For example 15:30' },
-                    ]}
-                  />
-                </SettingRow>
-
                 <SettingRow label="Map service" htmlFor="map-service">
                   <select
                     id="map-service"
@@ -379,6 +361,53 @@ export default function SettingsModal({ onClose }: SettingsModalProps) {
                       <option key={item.to} value={item.to.slice(1)}>{item.label}</option>
                     ))}
                   </select>
+                </SettingRow>
+
+                <SettingRow label="Week starts on">
+                  <div className="flex-1 space-y-2">
+                    <Switch
+                      id="week-start-auto"
+                      checked={weekStartDay === 'auto'}
+                      onChange={(on) =>
+                        setWeekStartDay(on ? 'auto' : weekStartForDay(browserFormat.firstDay))
+                      }
+                      label={`Follow the browser (${DAY_NAMES[browserFormat.firstDay]})`}
+                    />
+                    {weekStartDay !== 'auto' && (
+                      <SegmentedControl<WeekStart>
+                        value={weekStartDay}
+                        onChange={setWeekStartDay}
+                        options={[
+                          { value: 'saturday', label: 'Saturday' },
+                          { value: 'sunday',   label: 'Sunday' },
+                          { value: 'monday',   label: 'Monday' },
+                        ]}
+                      />
+                    )}
+                  </div>
+                </SettingRow>
+
+                <SettingRow label="Time format">
+                  <div className="flex-1 space-y-2">
+                    <Switch
+                      id="time-format-auto"
+                      checked={timeFmt === 'auto'}
+                      onChange={(on) =>
+                        setTimeFmt(on ? 'auto' : browserFormat.hour12 ? '12h' : '24h')
+                      }
+                      label={`Follow the browser (${browserFormat.hour12 ? '12-hour' : '24-hour'})`}
+                    />
+                    {timeFmt !== 'auto' && (
+                      <SegmentedControl<TimeFormat>
+                        value={timeFmt}
+                        onChange={setTimeFmt}
+                        options={[
+                          { value: '12h', label: '12-hour (3:30 PM)' },
+                          { value: '24h', label: '24-hour (15:30)' },
+                        ]}
+                      />
+                    )}
+                  </div>
                 </SettingRow>
               </>
             )}

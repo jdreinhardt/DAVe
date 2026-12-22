@@ -3,6 +3,10 @@ import { Plus, Trash2, ChevronDown, ChevronUp } from 'lucide-react';
 import type { Calendar, EventJson, AlarmJson, RecurrenceRule } from '@dave/shared';
 import { RecurrenceEditor } from './RecurrenceEditor.js';
 import { cn } from '../lib/utils';
+import { formatDateTime } from '../lib/dateFormat';
+import type { DateFormat } from '../lib/dateFormat';
+import { useDateFormat } from '../hooks/useDateFormat';
+import { DateInput, DateTimeInput } from './DatePicker';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -120,8 +124,9 @@ function parseDuration(trigger: string): { n: number; unit: TriggerUnit; before:
   return null;
 }
 
-function formatAbsoluteTrigger(isoStr: string): string {
-  try { return new Date(isoStr).toLocaleString(); } catch { return isoStr; }
+function formatAbsoluteTrigger(isoStr: string, fmt: DateFormat): string {
+  const at = new Date(isoStr);
+  return Number.isNaN(at.getTime()) ? isoStr : formatDateTime(at, fmt);
 }
 
 // ── Date/time helpers ─────────────────────────────────────────────────────────
@@ -361,24 +366,19 @@ export default function EventEditForm({
               <div className="grid grid-cols-2 gap-3 mt-1">
                 <div>
                   <label className={labelCls}>Start</label>
-                  <input
-                    type={allDay ? 'date' : 'datetime-local'}
-                    value={startStr}
-                    onChange={(e) => setStartStr(e.target.value)}
-                    className={inputCls}
-                    required
-                  />
+                  {allDay ? (
+                    <DateInput aria-label="Start" value={startStr} onChange={setStartStr} className={inputCls} required />
+                  ) : (
+                    <DateTimeInput aria-label="Start" value={startStr} onChange={setStartStr} className={inputCls} required />
+                  )}
                 </div>
                 <div>
                   <label className={labelCls}>End{allDay ? ' (inclusive)' : ''}</label>
-                  <input
-                    type={allDay ? 'date' : 'datetime-local'}
-                    value={endStr}
-                    onChange={(e) => setEndStr(e.target.value)}
-                    min={startStr}
-                    className={inputCls}
-                    required
-                  />
+                  {allDay ? (
+                    <DateInput aria-label="End" value={endStr} onChange={setEndStr} min={startStr} className={inputCls} required />
+                  ) : (
+                    <DateTimeInput aria-label="End" value={endStr} onChange={setEndStr} min={startStr} className={inputCls} required />
+                  )}
                 </div>
               </div>
             </FormSection>
@@ -529,12 +529,13 @@ function AlarmRow({
   onChange: (patch: Partial<AlarmDraft>) => void;
   onRemove: () => void;
 }) {
+  const fmt = useDateFormat();
   // Absolute triggers (from existing events) are displayed read-only.
   if (alarm.triggerType === 'absolute') {
     return (
       <div className="flex items-center justify-between gap-2 rounded-md border border-border px-3 py-2">
         <span className="text-xs text-muted-foreground">
-          {alarm.action === 'EMAIL' ? 'Email' : 'Notification'} at {formatAbsoluteTrigger(alarm.absoluteStr)}
+          {alarm.action === 'EMAIL' ? 'Email' : 'Notification'} at {formatAbsoluteTrigger(alarm.absoluteStr, fmt)}
         </span>
         <button
           type="button"

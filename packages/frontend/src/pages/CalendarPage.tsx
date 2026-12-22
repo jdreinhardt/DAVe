@@ -28,8 +28,9 @@ import EventEditForm, { emptyEventJson } from '../components/EventEditForm';
 import TaskEditForm from '../components/TaskEditForm';
 import { taskToFcEvent, journalToFcEvent, computeTaskDrop, computeJournalDrop } from '../lib/calendarLayers';
 import { useHotkey } from '../hooks/useHotkey';
-import { calendarFormat, fcTimeFormats, formatEventTime, formatShortDate } from '../lib/calendarFormat';
-import type { CalendarFormat } from '../lib/calendarFormat';
+import { fcTimeFormats, formatDateTime, formatEventTime, formatShortDate, formatTime } from '../lib/dateFormat';
+import type { DateFormat } from '../lib/dateFormat';
+import { useDateFormat } from '../hooks/useDateFormat';
 
 // Small localStorage helpers for persisting the calendar's current view + date.
 function readLs(key: string, fallback: string): string {
@@ -47,12 +48,13 @@ const CALENDAR_VIEWS = [
   { type: 'timeGridDay', label: 'Day', Icon: CalendarClock },
 ] as const;
 
-function formatAlarmTrigger(trigger: string): string {
+function formatAlarmTrigger(trigger: string, fmt: DateFormat): string {
   const negative = trigger.startsWith('-');
   const raw = negative ? trigger.slice(1) : trigger.startsWith('+') ? trigger.slice(1) : trigger;
 
   if (!raw.startsWith('P')) {
-    try { return new Date(trigger).toLocaleString(); } catch { return trigger; }
+    const at = new Date(trigger);
+    return Number.isNaN(at.getTime()) ? trigger : formatDateTime(at, fmt);
   }
 
   const match = raw.match(/^P(?:(\d+)W)?(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$/);
@@ -84,23 +86,27 @@ function formatAlarmTrigger(trigger: string): string {
   return negative ? `${label} before` : `${label} after`;
 }
 
-/** The week-start and time-format settings in the shape the calendar consumes. */
-function useCalendarFormat(): CalendarFormat {
-  const { weekStart, timeFormat } = useSettings();
-  return useMemo(() => calendarFormat(weekStart, timeFormat), [weekStart, timeFormat]);
-}
-
 // ── Timezone helpers ──────────────────────────────────────────────────────────
 
 const BROWSER_TZ = Intl.DateTimeFormat().resolvedOptions().timeZone;
 
-function formatOriginalTime(isoStr: string, tzid: string): string {
-  const time = new Intl.DateTimeFormat('en-US', {
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-    timeZone: tzid,
-  }).format(new Date(isoStr));
+/** Calendar date of an instant in a zone, as 'YYYY-MM-DD' (en-CA writes ISO order). */
+function dateInZone(date: Date, timeZone?: string): string {
+  return new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(date);
+}
+
+/**
+ * The start time in the zone the event was written in. Names the day too when
+ * that zone is already on another date ("Originally: Sat 1:00 AM Asia/Tokyo"),
+ * since the time alone would read as the same day.
+ */
+function formatOriginalTime(isoStr: string, tzid: string, fmt: DateFormat): string {
+  const date = new Date(isoStr);
+  let time = formatTime(date, fmt, tzid);
+  if (dateInZone(date, tzid) !== dateInZone(date)) {
+    const day = new Intl.DateTimeFormat(fmt.locale, { weekday: 'short', timeZone: tzid }).format(date);
+    time = `${day} ${time}`;
+  }
   return `Originally: ${time} ${tzid}`;
 }
 
@@ -115,7 +121,7 @@ function dayLabel(byday: string): string {
   return DAY_NAMES[code] ?? byday;
 }
 
-function formatRecurrence(rule: RecurrenceRule, fmt: CalendarFormat): string {
+function formatRecurrence(rule: RecurrenceRule, fmt: DateFormat): string {
   const interval = rule.interval ?? 1;
 
   const freqWord: Record<RecurrenceRule['freq'], [string, string]> = {
@@ -214,7 +220,7 @@ function errorMessage(e: unknown, is412Special = false): string {
 export default function CalendarPage() {
   const { hiddenCalendars, hiddenCalendarTasks, hiddenCalendarJournals } = useCollectionVisibility();
   const { calendarTaskDate, calendarShowTasks, calendarShowJournals, calendarDefaultView } = useSettings();
-  const fmt = useCalendarFormat();
+  const fmt = useDateFormat();
   const timeFormats = useMemo(() => fcTimeFormats(fmt.hour12), [fmt.hour12]);
   const queryClient = useQueryClient();
   const isMobile = useIsMobile();
@@ -1237,7 +1243,7 @@ function EventPopup({
   onDelete: () => void;
 }) {
   const { mapService } = useSettings();
-  const fmt = useCalendarFormat();
+  const fmt = useDateFormat();
   const event = calendarEvent.data;
   const showOriginalTz =
     !event.allDay && event.tzid !== null && event.tzid !== BROWSER_TZ;
@@ -1309,7 +1315,7 @@ function EventPopup({
             )}
             {showOriginalTz && event.tzid && (
               <div className="pl-6 text-xs text-muted-foreground italic">
-                {formatOriginalTime(event.start, event.tzid)}
+                {formatOriginalTime(event.start, event.tzid, fmt)}
               </div>
             )}
           </div>
@@ -1331,7 +1337,7 @@ function EventPopup({
                   // Index key: read-only popover list, never reordered.
                   // eslint-disable-next-line @eslint-react/no-array-index-key
                   <div key={i} className="text-muted-foreground">
-                    {formatAlarmTrigger(alarm.trigger)}
+                    {formatAlarmTrigger(alarm.trigger, fmt)}
                   </div>
                 ))}
               </div>
@@ -1389,7 +1395,7 @@ function EventPopup({
 
 // ── Task detail popup ─────────────────────────────────────────────────────────
 
-function formatTaskDate(iso: string, fmt: CalendarFormat): string {
+function formatTaskDate(iso: string, fmt: DateFormat): string {
   // Task dates may be date-only ('YYYY-MM-DD') or datetime; treat the former as all-day.
   return formatEventTime(iso, !iso.includes('T'), fmt);
 }
@@ -1420,7 +1426,7 @@ function TaskPopup({
   onClose: () => void;
   onEdit: () => void;
 }) {
-  const fmt = useCalendarFormat();
+  const fmt = useDateFormat();
   const t = task.data;
   const accent = calendar ? lightenHex(calendar.color) : '#6C757D';
   const status = taskStatusStyle(t.status);

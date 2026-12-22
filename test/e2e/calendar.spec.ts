@@ -26,11 +26,15 @@ test.describe('Calendar events', () => {
   });
 
   test('jump to date moves the calendar', async ({ page }) => {
-    // The button opens the native picker, which we can't drive; setting the hidden
-    // input directly exercises the same change handler.
-    await expect(page.getByRole('button', { name: 'Jump to date' })).toBeVisible();
-    await page.locator('input[type="date"]').fill('2027-03-15');
+    // Desktop opens DAVe's own picker (phones get the native one; see mobile-nav.spec).
+    await page.getByRole('button', { name: 'Jump to date' }).click();
+    const picker = page.getByRole('dialog', { name: 'Jump to date' });
+    await picker.getByRole('combobox', { name: 'Year' }).click();
+    await picker.getByRole('option', { name: '2027' }).click();
+    await picker.getByLabel('Month', { exact: true }).selectOption({ label: 'March' });
+    await picker.getByRole('button', { name: 'Monday, March 15, 2027' }).click();
 
+    await expect(picker).toBeHidden();
     await expect(page.locator('.fc-toolbar-title')).toHaveText(/March 2027/);
   });
 

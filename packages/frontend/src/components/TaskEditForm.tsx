@@ -2,8 +2,11 @@ import { useState, useEffect, useRef } from 'react';
 import { Plus, Trash2, ChevronDown, ChevronUp } from 'lucide-react';
 import type { Calendar, Task, TaskJson, AlarmJson, RecurrenceRule } from '@dave/shared';
 import { cn } from '../lib/utils';
+import { formatDateTime } from '../lib/dateFormat';
+import { useDateFormat } from '../hooks/useDateFormat';
 import { dateOnly } from '../lib/calendarLayers';
 import { RecurrenceEditor } from './RecurrenceEditor.js';
+import { DateInput, DateTimeInput } from './DatePicker';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -352,17 +355,17 @@ export default function TaskEditForm({
           </label>
         </div>
         {dueAllDay ? (
-          <input
-            type="date"
+          <DateInput
+            aria-label="Due"
             value={dueDateStr}
-            onChange={(e) => setDueDateStr(e.target.value)}
+            onChange={setDueDateStr}
             className="w-full rounded-md border border-input px-3 py-2 text-sm bg-background"
           />
         ) : (
-          <input
-            type="datetime-local"
+          <DateTimeInput
+            aria-label="Due"
             value={dueDatetimeStr}
-            onChange={(e) => setDueDatetimeStr(e.target.value)}
+            onChange={setDueDatetimeStr}
             className="w-full rounded-md border border-input px-3 py-2 text-sm bg-background"
           />
         )}
@@ -437,10 +440,10 @@ export default function TaskEditForm({
           {/* Start date */}
           <div>
             <label className="block text-sm font-medium mb-1">Start date</label>
-            <input
-              type="date"
+            <DateInput
+              aria-label="Start date"
               value={dtstartStr}
-              onChange={(e) => setDtstartStr(e.target.value)}
+              onChange={setDtstartStr}
               className="w-full rounded-md border border-input px-3 py-2 text-sm bg-background"
             />
           </div>
@@ -545,10 +548,11 @@ function AlarmRow({
   onChange: (patch: Partial<AlarmDraft>) => void;
   onRemove: () => void;
 }) {
+  const fmt = useDateFormat();
   if (alarm.triggerType === 'absolute') {
     return (
       <div className="flex items-center gap-2 mb-2 text-sm text-muted-foreground">
-        <span className="flex-1">At {new Date(alarm.absoluteStr).toLocaleString()} (fixed time)</span>
+        <span className="flex-1">At {formatDateTime(new Date(alarm.absoluteStr), fmt)} (fixed time)</span>
         <button type="button" onClick={onRemove} className="text-destructive hover:text-destructive/80">
           <Trash2 size={14} />
         </button>

@@ -11,6 +11,7 @@ import {
 import type { Task, TaskJson } from '@dave/shared';
 import { cn } from '../lib/utils';
 import { useIsMobile } from '../hooks/useIsMobile';
+import { useDateFormat } from '../hooks/useDateFormat';
 import {
   GANTT_ZOOMS,
   ROW_H,
@@ -471,7 +472,8 @@ export default function TaskGantt({
   // The chart anchors on the date the user sees; recomputing per render would
   // re-anchor the window if the tab is left open across midnight, which is fine.
   const todayStr = useMemo(() => localTodayStr(), []);
-  const win = useMemo(() => computeWindow(todayStr, zoom, page), [todayStr, zoom, page]);
+  const { firstDay } = useDateFormat();
+  const win = useMemo(() => computeWindow(todayStr, zoom, page, firstDay), [todayStr, zoom, page, firstDay]);
   const rows = useMemo(() => flattenGanttRows(roots, childrenOf, collapsed), [roots, childrenOf, collapsed]);
 
   const sidebarW = sidebarOpen ? SIDEBAR_W : 0;
@@ -511,7 +513,7 @@ export default function TaskGantt({
   const prevZoomRef = useRef(zoom);
   if (prevZoomRef.current !== zoom) {
     const el = scrollRef.current;
-    anchorDateRef.current = el ? xToDateStr(computeWindow(todayStr, prevZoomRef.current, page), el.scrollLeft) : null;
+    anchorDateRef.current = el ? xToDateStr(computeWindow(todayStr, prevZoomRef.current, page, firstDay), el.scrollLeft) : null;
     prevZoomRef.current = zoom;
   }
   useLayoutEffect(() => {

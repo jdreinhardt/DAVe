@@ -105,6 +105,13 @@ describe('snapBackToBoundary', () => {
     expect(snapBackToBoundary('2026-06-14', 'week')).toBe('2026-06-08'); // Sun → prior Mon
   });
 
+  it('floors to the week-start setting when given one', () => {
+    expect(snapBackToBoundary('2026-06-17', 'week', 0)).toBe('2026-06-14'); // Wed → Sun
+    expect(snapBackToBoundary('2026-06-14', 'week', 0)).toBe('2026-06-14'); // Sun → itself
+    expect(snapBackToBoundary('2026-06-19', 'week', 6)).toBe('2026-06-13'); // Fri → prior Sat
+    expect(snapBackToBoundary('2026-06-20', 'week', 6)).toBe('2026-06-20'); // Sat → itself
+  });
+
   it('floors to the first of the month', () => {
     expect(snapBackToBoundary('2026-06-17', 'month')).toBe('2026-06-01');
     expect(snapBackToBoundary('2026-06-01', 'month')).toBe('2026-06-01');

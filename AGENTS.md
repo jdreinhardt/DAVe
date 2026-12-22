@@ -47,12 +47,15 @@ packages/frontend/src/
   pages/                       One page per view: Contacts, Calendar, Tasks, Notes, Journals,
                                Login, AppLayout (shell: sidebar, topbar, bottom nav)
   components/                  Modals, forms, detail panes; TaskGantt.tsx = gantt view;
-                               HomeRedirect.tsx honors the default-page setting
+                               HomeRedirect.tsx honors the default-page setting;
+                               DatePicker.tsx = date/date-time fields (desktop picker)
   contexts/                    Settings (server-persisted), CollectionVisibility, MobileHeader,
                                ContactDrag, NoteDrag
-  hooks/                       useIsMobile, useHotkey, useSyncCollections, useViewNavItems
+  hooks/                       useIsMobile, useHotkey, useSyncCollections, useViewNavItems,
+                               useDateFormat (week-start + clock settings, resolved)
   lib/                         gantt.ts (gantt layout math), calendarLayers.ts (task/journal
-                               overlay on FullCalendar), utils.ts
+                               overlay on FullCalendar), dateFormat.ts (date/time formatting
+                               and parsing), utils.ts
 packages/frontend/public/      favicons, home-screen icons, manifest.webmanifest (generated
                                from assets/dave-logo.svg by `npm run gen:icons`; outputs committed)
 assets/                        Master logo SVG
@@ -151,6 +154,7 @@ These decisions are made; don't relitigate them mid-task.
 - **ETags everywhere.** Every PUT/DELETE must honor `If-Match`. Treat 412 Precondition Failed as an expected case to handle, not an edge case.
 - **Round-trip fidelity.** Both vCard and iCalendar carry properties this app doesn't render. Read → mutate → write must preserve unknown fields and parameters. Don't drop what you don't recognize.
 - **Timezones.** Store original `TZID` + `VTIMEZONE` unchanged. Display in browser TZ. If you find yourself rewriting timezone data on save, stop — that's the wrong path.
+- **Week start and clock are user settings.** Show times through `lib/dateFormat.ts` with the format from `useDateFormat()`, never `toLocaleString()`/`toLocaleTimeString()`, which ignore the 12/24-hour choice; lay out weeks from its `firstDay`. Take dates with `DateInput`/`DateTimeInput` from `components/DatePicker.tsx`, not a raw `<input type="date">`: native pickers follow the OS and can't be told otherwise. Phones keep the native inputs, by design.
 - **CORS / proxy.** All DAV traffic goes through the backend. The browser never talks to the DAV server directly. If you're tempted to add a CORS workaround, reconsider; the architecture exists specifically to avoid that.
 - **No server-specific branches.** The integration and e2e suites run unchanged against Baikal and Radicale. If a test (or the app) needs to know which server it's talking to, that's a portability regression to fix, not accommodate. The known shape differences (path-served vs root-served base URL, shared vs distinct home sets, sync-token pruning, redirect/trailing-slash behavior) are handled generically in `lib/dav.ts` and `services/cacheSync.ts`.
 - **Sync tokens expire.** Radicale prunes tokens after ~30 days; `cacheSync` handles `SyncTokenInvalidError` by clearing the collection's cache rows and re-syncing from scratch. Preserve that rebuild path when touching sync.
