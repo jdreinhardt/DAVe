@@ -3,8 +3,10 @@ import {
   X, ArrowUpAZ, ArrowDownAZ, Sun, Moon, Monitor, List, LayoutGrid, Columns3, Grid, GanttChartSquare,
   AlignLeft, CalendarDays, CalendarClock, CalendarRange,
   BookUser, Calendar, CheckSquare, NotebookPen, ScrollText,
-  Info, Eye, EyeOff,
+  Info, Eye, EyeOff, ChevronLeft, ChevronRight, Scale,
 } from 'lucide-react';
+import { useLocation } from 'react-router-dom';
+import AboutPane from './AboutPane';
 import { cn } from '../lib/utils';
 import { useSettings } from '../contexts/Settings';
 import { useIsMobile } from '../hooks/useIsMobile';
@@ -28,7 +30,7 @@ interface SettingsModalProps {
   onClose: () => void;
 }
 
-type TabId = 'general' | 'contacts' | 'calendar' | 'tasks' | 'notes' | 'journals';
+type TabId = 'general' | 'contacts' | 'calendar' | 'tasks' | 'notes' | 'journals' | 'about';
 
 const TABS: { id: TabId; label: string; icon: React.ReactNode }[] = [
   { id: 'general',    label: 'General',    icon: <Info className="h-4 w-4" /> },
@@ -38,6 +40,20 @@ const TABS: { id: TabId; label: string; icon: React.ReactNode }[] = [
   { id: 'notes',      label: 'Notes',      icon: <NotebookPen className="h-4 w-4" /> },
   { id: 'journals',   label: 'Journals',   icon: <ScrollText className="h-4 w-4" /> },
 ];
+
+// Kept apart from the settings tabs: pinned to the bottom of the rail on
+// desktop, last and set off in the section list on phones.
+const ABOUT_TAB: { id: TabId; label: string; icon: React.ReactNode } = {
+  id: 'about', label: 'About', icon: <Scale className="h-4 w-4" />,
+};
+
+const ALL_TABS = [...TABS, ABOUT_TAB];
+
+/** The section for the view the user is on ("/calendar" → Calendar), else General. */
+function tabForPath(pathname: string): TabId {
+  const first = pathname.split('/')[1] ?? '';
+  return TABS.some((t) => t.id === first) ? (first as TabId) : 'general';
+}
 
 // A labelled settings row: label on its own line, the control in a div beneath it
 // so every control shares the same left edge regardless of label width.
@@ -65,7 +81,12 @@ export default function SettingsModal({ onClose }: SettingsModalProps) {
   // What each 'Follow the browser' switch resolves to, shown next to it.
   const browserFormat = useMemo(() => resolveDateFormat('auto', 'auto'), []);
 
-  const [activeTab, setActiveTab] = useState<TabId>('contacts');
+  const location = useLocation();
+  const [activeTab, setActiveTab] = useState<TabId>(() => tabForPath(location.pathname));
+  // Phones show one thing at a time: the list of sections, or one section.
+  // It opens on the current view's section; Back goes to the list.
+  const [showSectionList, setShowSectionList] = useState(false);
+  const activeLabel = ALL_TABS.find((t) => t.id === activeTab)?.label ?? 'Settings';
   const [sortBy, setSortBy] = useState<SortBy>(contactSort.sortBy);
   const [sortDir, setSortDir] = useState<SortDir>(contactSort.sortDir);
   const [subtitleField, setSubtitleField] = useState<ContactSubtitleField>(contactSubtitleField);
@@ -126,62 +147,8 @@ export default function SettingsModal({ onClose }: SettingsModalProps) {
     tz !== timeZone ||
     home !== homeView;
 
-  return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-    >
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="settings-title"
-        className="flex flex-col w-full max-w-2xl h-[30rem] max-h-[90vh] mx-4 rounded-lg border border-border bg-card shadow-lg"
-      >
-        {/* Header */}
-        <div className="flex items-center justify-between border-b border-border px-4 py-3 shrink-0">
-          <h2 id="settings-title" className="text-sm font-semibold">Settings</h2>
-          <button
-            onClick={onClose}
-            className="text-muted-foreground hover:text-foreground transition-colors"
-            aria-label="Close"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-
-        {/* Body: tab rail + content */}
-        <div className={cn('flex-1 min-h-0 flex', isMobile ? 'flex-col' : 'flex-row')}>
-          {/* Tab rail — vertical on desktop, horizontal scroll row on mobile */}
-          <div
-            className={cn(
-              'shrink-0',
-              isMobile
-                ? 'flex flex-row gap-1 overflow-x-auto border-b border-border px-2 py-2'
-                : 'flex flex-col gap-0.5 w-44 border-r border-border p-2',
-            )}
-          >
-            {TABS.map((tab) => (
-              <button
-                key={tab.id}
-                onClick={() => setActiveTab(tab.id)}
-                className={cn(
-                  'flex items-center gap-2 rounded-md px-3 py-2 text-sm font-medium transition-colors shrink-0',
-                  isMobile ? 'whitespace-nowrap' : 'w-full',
-                  activeTab === tab.id
-                    ? 'bg-primary/10 text-primary'
-                    : 'text-muted-foreground hover:bg-muted hover:text-foreground',
-                )}
-              >
-                {tab.icon}
-                {tab.label}
-              </button>
-            ))}
-          </div>
-
-          {/* Content pane */}
-          <div className="flex-1 min-w-0 overflow-y-auto px-4 py-4 space-y-6">
+  const panes = (
+    <>
             {activeTab === 'contacts' && (
               <>
                 <SettingRow label="Sort order" htmlFor="contact-sort-by">
@@ -441,11 +408,151 @@ export default function SettingsModal({ onClose }: SettingsModalProps) {
                 </SettingRow>
               </>
             )}
-          </div>
+      {activeTab === 'about' && <AboutPane />}
+    </>
+  );
+
+  const tabButton = (tab: { id: TabId; label: string; icon: React.ReactNode }) => (
+    <button
+      key={tab.id}
+      onClick={() => setActiveTab(tab.id)}
+      aria-current={activeTab === tab.id ? 'page' : undefined}
+      className={cn(
+        'flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm font-medium transition-colors',
+        activeTab === tab.id
+          ? 'bg-primary/10 text-primary'
+          : 'text-muted-foreground hover:bg-muted hover:text-foreground',
+      )}
+    >
+      {tab.icon}
+      {tab.label}
+    </button>
+  );
+
+  const closeButton = (
+    <button
+      onClick={onClose}
+      className="text-muted-foreground hover:text-foreground transition-colors"
+      aria-label="Close"
+    >
+      <X className="h-4 w-4" />
+    </button>
+  );
+
+  // ── Phone: a full-screen sheet, one level at a time ─────────────────────────
+  if (isMobile) {
+    const sectionRow = (tab: { id: TabId; label: string; icon: React.ReactNode }) => (
+      <button
+        key={tab.id}
+        onClick={() => {
+          setActiveTab(tab.id);
+          setShowSectionList(false);
+        }}
+        className="flex w-full items-center gap-3 px-4 py-3 text-sm text-foreground hover:bg-muted"
+      >
+        <span className="text-muted-foreground">{tab.icon}</span>
+        <span className="flex-1 text-left">{tab.label}</span>
+        <ChevronRight className="h-4 w-4 text-muted-foreground" />
+      </button>
+    );
+    return (
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="settings-title"
+        className="fixed inset-0 z-50 flex h-dvh flex-col bg-card pt-[env(safe-area-inset-top)]"
+      >
+        <div className="flex items-center gap-2 border-b border-border px-4 py-3 shrink-0">
+          {!showSectionList && (
+            <button
+              onClick={() => setShowSectionList(true)}
+              className="-ml-1 text-muted-foreground hover:text-foreground transition-colors"
+              aria-label="All settings"
+            >
+              <ChevronLeft className="h-5 w-5" />
+            </button>
+          )}
+          <h2 id="settings-title" className="flex-1 text-sm font-semibold">
+            {showSectionList ? 'Settings' : activeLabel}
+          </h2>
+          {closeButton}
+        </div>
+
+        {showSectionList ? (
+          <nav aria-label="Settings sections" className="flex-1 min-h-0 overflow-y-auto pb-2">
+            {/* No top border: the header's own bottom border closes the first row. */}
+            <div className="divide-y divide-border border-b border-border">{TABS.map(sectionRow)}</div>
+            <div className="mt-6 border-y border-border">{sectionRow(ABOUT_TAB)}</div>
+          </nav>
+        ) : (
+          <div className="flex-1 min-h-0 overflow-y-auto px-4 py-4 space-y-6">{panes}</div>
+        )}
+
+        {/* Footer */}
+        <div
+          className={cn(
+            'flex justify-end gap-2 border-t border-border px-4 pt-3 shrink-0',
+            // Clear of the home indicator on phones.
+            isMobile ? 'pb-[max(0.75rem,env(safe-area-inset-bottom))]' : 'pb-3',
+          )}
+        >
+          <button
+            onClick={onClose}
+            className="rounded-md border border-input bg-background px-3 py-1.5 text-sm hover:bg-muted"
+          >
+            Cancel
+          </button>
+          <button
+            onClick={handleSave}
+            disabled={!isDirty}
+            className={cn(
+              'rounded-md px-3 py-1.5 text-sm text-primary-foreground transition-colors',
+              isDirty ? 'bg-primary hover:bg-primary/90' : 'bg-primary/40 cursor-not-allowed',
+            )}
+          >
+            Save
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  // ── Desktop: a dialog with the section rail on the left ─────────────────────
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="settings-title"
+        className="flex flex-col w-full max-w-2xl h-[38rem] max-h-[85vh] mx-4 rounded-lg border border-border bg-card shadow-lg"
+      >
+        <div className="flex items-center justify-between border-b border-border px-4 py-3 shrink-0">
+          <h2 id="settings-title" className="text-sm font-semibold">Settings</h2>
+          {closeButton}
+        </div>
+
+        <div className="flex-1 min-h-0 flex flex-row">
+          <nav aria-label="Settings sections" className="flex w-44 shrink-0 flex-col border-r border-border p-2">
+            <div className="flex flex-col gap-0.5">{TABS.map(tabButton)}</div>
+            <div className="mt-auto border-t border-border pt-2">{tabButton(ABOUT_TAB)}</div>
+          </nav>
+
+          <div className="flex-1 min-w-0 overflow-y-auto px-4 py-4 space-y-6">{panes}</div>
         </div>
 
         {/* Footer */}
-        <div className="flex justify-end gap-2 border-t border-border px-4 py-3 shrink-0">
+        <div
+          className={cn(
+            'flex justify-end gap-2 border-t border-border px-4 pt-3 shrink-0',
+            // Clear of the home indicator on phones.
+            isMobile ? 'pb-[max(0.75rem,env(safe-area-inset-bottom))]' : 'pb-3',
+          )}
+        >
           <button
             onClick={onClose}
             className="rounded-md border border-input bg-background px-3 py-1.5 text-sm hover:bg-muted"
