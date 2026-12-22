@@ -26,6 +26,16 @@ const isFixture = (name: string | undefined): boolean => {
 
 const isFixtureUid = (uid: string): boolean => uid.startsWith('e2e-gantt-');
 
+/**
+ * GET a list, failing with the status when it isn't one. Without this a 429 or
+ * 401 surfaces as "books is not iterable", which hides what actually went wrong.
+ */
+async function getJson(api: APIRequestContext, url: string) {
+  const res = await api.get(url);
+  expect(res.ok(), `cleanup: GET ${url} -> ${res.status()}`).toBeTruthy();
+  return res.json();
+}
+
 /** DELETE, tolerating a 404/412 — a concurrent worker may have removed it. */
 async function tryDelete(api: APIRequestContext, url: string, label: string): Promise<boolean> {
   const res = await api.delete(url);
@@ -53,11 +63,9 @@ teardown('remove fixtures created by the suite', async ({ playwright, baseURL })
   let removed = 0;
 
   // ── Contacts ──────────────────────────────────────────────────────────────
-  const books = await (await api.get('/api/addressbooks')).json();
+  const books = await getJson(api, '/api/addressbooks');
   for (const ab of books) {
-    const contacts = await (
-      await api.get(`/api/addressbooks/${encodeURIComponent(ab.id)}/contacts`)
-    ).json();
+    const contacts = await getJson(api, `/api/addressbooks/${encodeURIComponent(ab.id)}/contacts`);
     for (const c of contacts) {
       const name =
         c.data?.fullName ||
@@ -72,16 +80,15 @@ teardown('remove fixtures created by the suite', async ({ playwright, baseURL })
 
   // ── Events ────────────────────────────────────────────────────────────────
   // No unbounded list endpoint, so sweep a window wide enough for any fixture.
-  const cals = await (await api.get('/api/calendars')).json();
+  const cals = await getJson(api, '/api/calendars');
   const start = '2000-01-01T00:00:00.000Z';
   const end = '2100-01-01T00:00:00.000Z';
   for (const cal of cals) {
-    const events = await (
-      await api.get(
-        `/api/calendars/${encodeURIComponent(cal.id)}/events` +
-          `?start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}`,
-      )
-    ).json();
+    const events = await getJson(
+      api,
+      `/api/calendars/${encodeURIComponent(cal.id)}/events` +
+        `?start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}`,
+    );
     for (const ev of events) {
       if (!isFixture(ev.data?.summary)) continue;
       const url =
@@ -94,7 +101,7 @@ teardown('remove fixtures created by the suite', async ({ playwright, baseURL })
   // ── Tasks, notes, journals ────────────────────────────────────────────────
   // All three are cache-backed and share the uid+etag delete shape.
   for (const kind of ['tasks', 'notes', 'journals'] as const) {
-    const body = await (await api.get(`/api/${kind}`)).json();
+    const body = await getJson(api, `/api/${kind}`);
     for (const item of body[kind] ?? []) {
       if (!isFixture(item.data?.summary) && !isFixtureUid(item.uid)) continue;
       // deleteChildren so a parent sweep doesn't strand its subtasks.

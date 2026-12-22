@@ -103,7 +103,8 @@ npm run stack:radicale            # Radicale test stack on :8802 (seeded)
 npm run stack:oidc                # trusted-header Radicale :8803 + Baikal :8804 (generates a test cert)
 npm run test:integration:all      # integration suite against both servers, plus OIDC/remote-user
 npm run test:integration:oidc     # remote-user integration only (needs stack:oidc)
-npm run test:e2e                  # Playwright (app must be running); test:e2e:all for both servers
+npm run test:e2e                  # Playwright (app must be running, with RATE_LIMIT_MAX=10000);
+                                  # test:e2e:all for both servers
 npm run stack:down                # tear down all test stacks
 ```
 
