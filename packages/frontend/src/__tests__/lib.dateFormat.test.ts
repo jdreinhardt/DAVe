@@ -6,6 +6,7 @@ import {
   formatShortDate,
   formatTime,
   formatDateTime,
+  formatDate,
   weekStartForDay,
   startOfWeek,
   addMonthsToDateStr,
@@ -300,5 +301,32 @@ describe('typed times', () => {
     expect(half[0]).toBe('00:00');
     expect(half[1]).toBe('00:30');
     expect(half[47]).toBe('23:30');
+  });
+});
+
+describe('time zone', () => {
+  it('resolves the setting, falling back to the browser zone', () => {
+    expect(resolveDateFormat('auto', 'auto', 'en-US').timeZone).toBe('America/New_York');
+    expect(resolveDateFormat('auto', 'auto', 'en-US', 'Asia/Tokyo').timeZone).toBe('Asia/Tokyo');
+    expect(resolveDateFormat('auto', 'auto', 'en-US', 'Nowhere/Special').timeZone).toBe(
+      'America/New_York',
+    );
+  });
+
+  const tokyo = resolveDateFormat('auto', '24h', 'en-US', 'Asia/Tokyo');
+  const instant = '2026-12-22T20:00:00.000Z';
+
+  it('shows instants in the chosen zone', () => {
+    expect(formatTime(new Date(instant), tokyo)).toBe('05:00');
+    expect(formatDateTime(new Date(instant), tokyo)).toBe('Dec 23, 2026, 05:00');
+    expect(formatEventTime(instant, false, tokyo)).toMatch(/^Wed, Dec 23, 2026.*05:00$/);
+    expect(formatDate(instant, tokyo)).toBe('Dec 23, 2026');
+  });
+
+  it('leaves floating times and plain dates as written', () => {
+    expect(formatEventTime('2026-12-22T09:30:00', false, tokyo)).toMatch(/Dec 22, 2026.*09:30$/);
+    expect(formatEventTime('2026-12-22', true, tokyo)).toBe('Tuesday, December 22, 2026');
+    expect(formatDate('2026-12-22', tokyo)).toBe('Dec 22, 2026');
+    expect(formatShortDate('2026-12-22', tokyo)).toBe('Dec 22, 2026');
   });
 });

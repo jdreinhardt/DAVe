@@ -28,6 +28,7 @@ import type { BulkEditConfig } from '../components/BulkEditModal';
 import MergeContactsModal, { mergeContactData } from '../components/MergeContactsModal';
 import { useHotkey } from '../hooks/useHotkey';
 import { useIsMobile } from '../hooks/useIsMobile';
+import { todayInZone } from '../lib/timeZone';
 
 // ── Sort / group helpers ──────────────────────────────────────────────────────
 
@@ -738,7 +739,7 @@ export default function ContactsPage() {
                 if (!byAb.has(c.addressBookId)) byAb.set(c.addressBookId, []);
                 byAb.get(c.addressBookId)!.push(c.id);
               }
-              const date = new Date().toISOString().slice(0, 10);
+              const date = todayInZone();
               const filename = `dave-export-${date}.vcf`;
               for (const [abId, ids] of byAb) {
                 const ab = addressBooks.find((a) => a.id === abId);

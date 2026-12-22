@@ -5,6 +5,7 @@ import { ArrowRightLeft, Bold, Code, Edit2, Eye, EyeOff, Italic, Link, List, Tab
 import type { Calendar, NoteJson, TaskRelation } from '@dave/shared';
 import { cn } from '../lib/utils';
 import { dateOnly } from '../lib/calendarLayers';
+import { todayInZone } from '../lib/timeZone';
 import { DateInput } from './DatePicker';
 
 interface VJournalEditFormProps {
@@ -42,7 +43,7 @@ export function emptyJournalJson(collectionUrl: string, uid: string, dtstart?: s
     uid,
     summary: '',
     description: '',
-    dtstart: dtstart ?? new Date().toISOString().substring(0, 10),
+    dtstart: dtstart ?? todayInZone(),
     lastModified: null,
     categories: [],
     relations: [] as TaskRelation[],
@@ -74,12 +75,12 @@ export default function VJournalEditForm({
   const [categoryStr, setCategoryStr] = useState(initial.categories.join(', '));
   const [collectionUrl, setCollectionUrl] = useState(initial.collectionUrl);
   const [dtstart, setDtstart] = useState<string>(() =>
-    initial.dtstart ? dateOnly(initial.dtstart) : new Date().toISOString().substring(0, 10),
+    initial.dtstart ? dateOnly(initial.dtstart) : todayInZone(),
   );
   const [mobileTab, setMobileTab] = useState<'edit' | 'preview'>('edit');
   const [showPreview, setShowPreview] = useState(false);
   const [showConvertPicker, setShowConvertPicker] = useState(false);
-  const [convertDate, setConvertDate] = useState(() => new Date().toISOString().substring(0, 10));
+  const [convertDate, setConvertDate] = useState(() => todayInZone());
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   // Intentionally depend only on uid — changing uid means a new entry, not a mid-edit refresh.
@@ -89,7 +90,7 @@ export default function VJournalEditForm({
     setCategoryStr(initial.categories.join(', '));
     setCollectionUrl(initial.collectionUrl);
     setDtstart(
-      initial.dtstart ? dateOnly(initial.dtstart) : new Date().toISOString().substring(0, 10),
+      initial.dtstart ? dateOnly(initial.dtstart) : todayInZone(),
     );
     setShowPreview(false);
   }, [initial.uid]); // eslint-disable-line react-hooks/exhaustive-deps

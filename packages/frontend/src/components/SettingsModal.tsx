@@ -12,7 +12,9 @@ import { VIEW_NAV_ITEMS, useViewCapabilities, isViewSupported } from '../hooks/u
 import SegmentedControl from './SegmentedControl';
 import Switch from './Switch';
 import { resolveDateFormat, weekStartForDay } from '../lib/dateFormat';
-import type { SortBy, SortDir, ContactSubtitleField, MapService, DarkMode, TaskLayout, NotesView, JournalsView, CalendarTaskDate, CalendarLayerToggle, CalendarDefaultView, WeekStart, TimeFormat, HomeView } from '../contexts/Settings';
+import { BROWSER_ZONE, zoneLabel } from '../lib/timeZone';
+import { TimeZonePicker } from './TimeZonePicker';
+import type { SortBy, SortDir, ContactSubtitleField, MapService, DarkMode, TaskLayout, NotesView, JournalsView, CalendarTaskDate, CalendarLayerToggle, CalendarDefaultView, WeekStart, TimeFormat, TimeZoneSetting, HomeView } from '../contexts/Settings';
 
 const LAYER_TOGGLE_OPTIONS = [
   { value: 'on'  as CalendarLayerToggle, label: 'On',  icon: <Eye className="h-3.5 w-3.5" /> },
@@ -56,7 +58,7 @@ const SELECT_CLASS =
   'flex-1 rounded-md border border-input bg-background px-2 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-ring';
 
 export default function SettingsModal({ onClose }: SettingsModalProps) {
-  const { contactSort, updateContactSort, contactSubtitleField, updateContactSubtitleField, mapService, updateMapService, darkMode, updateDarkMode, taskDefaultLayout, updateTaskDefaultLayout, notesDefaultView, updateNotesDefaultView, journalsDefaultView, updateJournalsDefaultView, calendarTaskDate, updateCalendarTaskDate, calendarShowTasks, updateCalendarShowTasks, calendarShowJournals, updateCalendarShowJournals, calendarDefaultView, updateCalendarDefaultView, weekStart, updateWeekStart, timeFormat, updateTimeFormat, homeView, updateHomeView } =
+  const { contactSort, updateContactSort, contactSubtitleField, updateContactSubtitleField, mapService, updateMapService, darkMode, updateDarkMode, taskDefaultLayout, updateTaskDefaultLayout, notesDefaultView, updateNotesDefaultView, journalsDefaultView, updateJournalsDefaultView, calendarTaskDate, updateCalendarTaskDate, calendarShowTasks, updateCalendarShowTasks, calendarShowJournals, updateCalendarShowJournals, calendarDefaultView, updateCalendarDefaultView, weekStart, updateWeekStart, timeFormat, updateTimeFormat, timeZone, updateTimeZone, homeView, updateHomeView } =
     useSettings();
   const isMobile = useIsMobile();
   const caps = useViewCapabilities();
@@ -78,6 +80,7 @@ export default function SettingsModal({ onClose }: SettingsModalProps) {
   const [calView, setCalView] = useState<CalendarDefaultView>(calendarDefaultView);
   const [weekStartDay, setWeekStartDay] = useState<WeekStart>(weekStart);
   const [timeFmt, setTimeFmt] = useState<TimeFormat>(timeFormat);
+  const [tz, setTz] = useState<TimeZoneSetting>(timeZone);
   const [home, setHome] = useState<HomeView>(homeView);
 
   // Only offer views the account can actually reach. The saved value stays in the
@@ -100,6 +103,7 @@ export default function SettingsModal({ onClose }: SettingsModalProps) {
     updateCalendarDefaultView(calView);
     updateWeekStart(weekStartDay);
     updateTimeFormat(timeFmt);
+    updateTimeZone(tz);
     updateHomeView(home);
     onClose();
   };
@@ -119,6 +123,7 @@ export default function SettingsModal({ onClose }: SettingsModalProps) {
     calView !== calendarDefaultView ||
     weekStartDay !== weekStart ||
     timeFmt !== timeFormat ||
+    tz !== timeZone ||
     home !== homeView;
 
   return (
@@ -406,6 +411,30 @@ export default function SettingsModal({ onClose }: SettingsModalProps) {
                           { value: '24h', label: '24-hour (15:30)' },
                         ]}
                       />
+                    )}
+                  </div>
+                </SettingRow>
+
+                <SettingRow label="Time zone">
+                  <div className="flex-1 min-w-0 space-y-2">
+                    <Switch
+                      id="time-zone-auto"
+                      checked={tz === 'auto'}
+                      onChange={(on) => setTz(on ? 'auto' : BROWSER_ZONE)}
+                      label={`Follow the browser (${zoneLabel(BROWSER_ZONE)})`}
+                    />
+                    {tz !== 'auto' && (
+                      <>
+                        <TimeZonePicker
+                          value={tz}
+                          onChange={setTz}
+                          ariaLabel="Time zone"
+                          className="w-full rounded-md border border-input bg-background px-2 py-1.5 text-sm"
+                        />
+                        <p className="text-xs text-muted-foreground">
+                          Times show in this zone. Events keep the zone they were created in.
+                        </p>
+                      </>
                     )}
                   </div>
                 </SettingRow>

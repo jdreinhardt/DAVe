@@ -5,7 +5,7 @@ import type { DateFormat } from '../lib/dateFormat';
 import { useHotkey } from '../hooks/useHotkey';
 
 // The settings the picker sees; each test sets what it needs.
-let fmt: DateFormat = { locale: 'en-US', firstDay: 0, hour12: true };
+let fmt: DateFormat = { locale: 'en-US', firstDay: 0, hour12: true, timeZone: 'America/New_York' };
 let mobile = false;
 vi.mock('../hooks/useDateFormat.js', () => ({ useDateFormat: () => fmt }));
 vi.mock('../hooks/useIsMobile.js', () => ({ useIsMobile: () => mobile }));
@@ -45,7 +45,7 @@ function openPicker() {
 }
 
 beforeEach(() => {
-  fmt = { locale: 'en-US', firstDay: 0, hour12: true };
+  fmt = { locale: 'en-US', firstDay: 0, hour12: true, timeZone: 'America/New_York' };
   mobile = false;
 });
 afterEach(cleanup);
@@ -93,7 +93,7 @@ describe('DateInput', () => {
   });
 
   it('starts the grid on the chosen first day', () => {
-    fmt = { locale: 'en-US', firstDay: 1, hour12: true };
+    fmt = { locale: 'en-US', firstDay: 1, hour12: true, timeZone: 'America/New_York' };
     render(<Harness kind="date" initial="2026-12-22" onChange={vi.fn()} />);
     const dialog = openPicker();
     const headers = within(dialog)
@@ -112,7 +112,7 @@ describe('DateInput', () => {
       [0, 'Sun'],
       [6, 'Sat'],
     ] as const) {
-      fmt = { locale: 'en-US', firstDay, hour12: true };
+      fmt = { locale: 'en-US', firstDay, hour12: true, timeZone: 'America/New_York' };
       render(<Harness kind="date" initial="2026-12-22" onChange={vi.fn()} />);
       const dialog = openPicker();
       expect(within(dialog).getAllByRole('columnheader')[0]).toHaveTextContent(first);
@@ -142,7 +142,7 @@ describe('DateInput', () => {
   });
 
   it('Home and End follow the chosen first day', () => {
-    fmt = { locale: 'en-US', firstDay: 1, hour12: true };
+    fmt = { locale: 'en-US', firstDay: 1, hour12: true, timeZone: 'America/New_York' };
     render(<Harness kind="date" initial="2026-12-23" onChange={vi.fn()} />);
     const dialog = openPicker();
     const wed = within(dialog).getByRole('button', { name: 'Wednesday, December 23, 2026' });
@@ -239,7 +239,7 @@ describe('DateTimeInput', () => {
     expect(screen.getByRole('combobox', { name: 'Start time' })).toHaveValue('3:30 PM');
     cleanup();
 
-    fmt = { locale: 'en-US', firstDay: 0, hour12: false };
+    fmt = { locale: 'en-US', firstDay: 0, hour12: false, timeZone: 'America/New_York' };
     render(<Harness kind="datetime" initial="2026-12-22T15:30" onChange={vi.fn()} />);
     expect(screen.getByRole('combobox', { name: 'Start time' })).toHaveValue('15:30');
   });

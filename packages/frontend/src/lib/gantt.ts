@@ -63,12 +63,12 @@ export interface GanttWindow {
 }
 
 /**
- * Today as 'YYYY-MM-DD' in the *browser's* timezone. Deliberately not
+ * Today as 'YYYY-MM-DD' in the user's display zone. Deliberately not
  * `toISOString().slice(0, 10)` — that yields UTC-today, which is a day ahead
  * east of UTC once local time passes midnight-UTC.
  */
-export function localTodayStr(now: Date = new Date()): string {
-  return localDateStr(now);
+export function localTodayStr(now: Date = new Date(), zone?: string): string {
+  return localDateStr(now, zone);
 }
 
 /**

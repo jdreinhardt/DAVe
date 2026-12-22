@@ -15,6 +15,7 @@ export interface ServerSettings {
   calendarDefaultView: string;
   weekStart: string;
   timeFormat: string;
+  timeZone: string;
   homeView: string;
   updatedAt: number;
 }

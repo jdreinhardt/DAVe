@@ -14,6 +14,8 @@ import {
 import type { Contact, AddressBook, GlobalSearchResult } from '@dave/shared';
 import { searchGlobal } from '../api/search';
 import { cn } from '../lib/utils';
+import { formatDate } from '../lib/dateFormat';
+import { useDateFormat } from '../hooks/useDateFormat';
 
 // ── Contact client-side search ────────────────────────────────────────────────
 
@@ -88,6 +90,7 @@ function ResultSection({
   onSelect: (r: UnifiedResult) => void;
   itemsRef: React.RefObject<(HTMLButtonElement | null)[]>;
 }) {
+  const fmt = useDateFormat();
   if (results.length === 0) return null;
   return (
     <div>
@@ -134,7 +137,7 @@ function ResultSection({
             </span>
             {r.date && (
               <span className="shrink-0 text-xs text-muted-foreground mt-0.5">
-                {new Date(r.date).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}
+                {formatDate(r.date, fmt, { month: 'short', day: 'numeric' })}
               </span>
             )}
           </button>

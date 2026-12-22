@@ -5,6 +5,7 @@ import { cn } from '../lib/utils';
 import { formatDateTime } from '../lib/dateFormat';
 import { useDateFormat } from '../hooks/useDateFormat';
 import { dateOnly } from '../lib/calendarLayers';
+import { todayInZone, wallTimeInZone, wallTimeToIso } from '../lib/timeZone';
 import { RecurrenceEditor } from './RecurrenceEditor.js';
 import { DateInput, DateTimeInput } from './DatePicker';
 
@@ -131,18 +132,13 @@ function isoToDateInput(iso: string | null): string {
   return dateOnly(iso);
 }
 
+// Date-time fields show and take wall time in the display zone.
 function isoToDatetimeInput(iso: string | null): string {
-  if (!iso) return '';
-  const d = new Date(iso);
-  // Format as YYYY-MM-DDTHH:MM in local time for datetime-local input.
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  return iso ? wallTimeInZone(iso) : '';
 }
 
 function datetimeInputToIso(localStr: string): string | null {
-  if (!localStr) return null;
-  // datetime-local gives "YYYY-MM-DDTHH:MM"; new Date() parses as local time.
-  return new Date(localStr).toISOString();
+  return localStr ? wallTimeToIso(localStr) : null;
 }
 
 // ── Recurrence helpers ────────────────────────────────────────────────────────
@@ -470,7 +466,7 @@ export default function TaskEditForm({
             <RecurrenceEditor
               value={rruleState}
               onChange={setRruleState}
-              dtstart={dtstartStr || dueDateStr || new Date().toISOString().substring(0, 10)}
+              dtstart={dtstartStr || dueDateStr || todayInZone()}
             />
           </div>
 

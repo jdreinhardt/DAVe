@@ -49,7 +49,9 @@ import { computeUnschedule } from '../lib/gantt';
 import type { GanttZoom } from '../lib/gantt';
 import { useHotkey } from '../hooks/useHotkey';
 import { useDateFormat } from '../hooks/useDateFormat';
-import { formatDateTime, formatTime } from '../lib/dateFormat';
+import { formatDate, formatDateTime, formatTime } from '../lib/dateFormat';
+import { dateOnly } from '../lib/calendarLayers';
+import { hasZoneDesignator, todayInZone, wallTimeToIso } from '../lib/timeZone';
 import type { DateFormat } from '../lib/dateFormat';
 import BulkDeleteDialog from '../components/BulkDeleteDialog';
 import TaskBulkEditModal, { applyTaskBulkEdit } from '../components/TaskBulkEditModal';
@@ -103,31 +105,37 @@ function priorityColor(p: number | null): string {
 
 // ── Due date helpers ──────────────────────────────────────────────────────────
 
+const NUMERIC_DATE: Intl.DateTimeFormatOptions = {
+  year: 'numeric',
+  month: 'numeric',
+  day: 'numeric',
+};
+
 function dueDateDisplay(
   due: string | null,
   fmt: DateFormat,
 ): { label: string; className: string } | null {
   if (!due) return null;
-  const isDateOnly = /^\d{4}-\d{2}-\d{2}$/.test(due);
-  // Parse date-only as local midnight (appending T00:00:00 avoids UTC-offset
-  // issues where new Date("2024-01-01") would be Dec 31 in UTC-N zones).
-  const d = isDateOnly ? new Date(due + 'T00:00:00') : new Date(due);
-  const now = new Date();
-  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  const todayEnd = new Date(todayStart.getTime() + 86_400_000);
+  const isDateOnly = !due.includes('T');
+  // "Today" is the display zone's today. A date-only DUE names its day outright;
+  // a timed one is placed on a day by that zone (dateOnly).
+  const today = todayInZone(fmt.timeZone);
+  const dueDay = dateOnly(due, fmt.timeZone);
+  // A floating time (no zone designator) is wall time in the display zone.
+  const d = new Date(hasZoneDesignator(due) ? due : wallTimeToIso(due.substring(0, 16), fmt.timeZone));
 
-  const overdue = isDateOnly ? d < todayStart : d < now;
-  const isToday = !overdue && d < todayEnd;
+  const overdue = isDateOnly ? dueDay < today : d.getTime() < Date.now();
+  const isToday = !overdue && dueDay === today;
 
   let label: string;
   if (isDateOnly) {
-    label = isToday ? 'Today' : d.toLocaleDateString();
+    label = isToday ? 'Today' : formatDate(due, fmt, NUMERIC_DATE);
   } else {
     const timeStr = formatTime(d, fmt);
     if (isToday) {
       label = timeStr;
     } else {
-      const dateStr = d.toLocaleDateString([], { month: 'short', day: 'numeric' });
+      const dateStr = formatDate(d, fmt, { month: 'short', day: 'numeric' });
       label = `${dateStr} ${timeStr}`;
     }
   }
@@ -885,9 +893,9 @@ function ArchivedTaskDetailPanel({
     });
   if (due) rows.push({ label: 'Due', value: <span className={due.className}>{due.label}</span> });
   if (task.data.dtstart)
-    rows.push({ label: 'Start', value: new Date(task.data.dtstart).toLocaleDateString() });
+    rows.push({ label: 'Start', value: formatDate(task.data.dtstart, dateFmt, NUMERIC_DATE) });
   if (task.data.completed)
-    rows.push({ label: 'Completed', value: new Date(task.data.completed).toLocaleDateString() });
+    rows.push({ label: 'Completed', value: formatDate(task.data.completed, dateFmt, NUMERIC_DATE) });
   if (task.data.categories.length > 0)
     rows.push({ label: 'Categories', value: <CategoryChips categories={task.data.categories} /> });
   if (task.data.lastModified)
@@ -1000,9 +1008,9 @@ function TaskDetailPanel({
     });
   if (due) rows.push({ label: 'Due', value: <span className={due.className}>{due.label}</span> });
   if (task.data.dtstart)
-    rows.push({ label: 'Start', value: new Date(task.data.dtstart).toLocaleDateString() });
+    rows.push({ label: 'Start', value: formatDate(task.data.dtstart, dateFmt, NUMERIC_DATE) });
   if (task.data.completed)
-    rows.push({ label: 'Completed', value: new Date(task.data.completed).toLocaleDateString() });
+    rows.push({ label: 'Completed', value: formatDate(task.data.completed, dateFmt, NUMERIC_DATE) });
   if (task.data.percentComplete !== null)
     rows.push({ label: 'Progress', value: `${task.data.percentComplete}%` });
   if (task.data.categories.length > 0)
@@ -1457,6 +1465,7 @@ const KANBAN_COLUMNS: { status: string; title: string; headerColor: string }[] =
 export default function TasksPage() {
   const queryClient = useQueryClient();
   const { taskDefaultLayout } = useSettings();
+  const dateFmt = useDateFormat();
 
   // ── Persisted UI state ────────────────────────────────────────────────────
   const [layout, setLayout] = useState<TaskLayout>(() =>
@@ -1676,7 +1685,7 @@ export default function TasksPage() {
         if (d.status !== 'COMPLETED') {
           const nextDate = d.due ?? d.dtstart;
           const label = nextDate
-            ? new Date(nextDate).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
+            ? formatDate(nextDate, dateFmt, { month: 'short', day: 'numeric' })
             : 'next occurrence';
           showToast(`Task advanced to ${label}`);
         } else {
@@ -1934,8 +1943,10 @@ export default function TasksPage() {
       sort: sort ?? undefined,
       order,
       collections: visibleCollectionUrls.length > 0 ? visibleCollectionUrls.join(',') : undefined,
+      // The server measures "today" and "this week" in this zone.
+      tz: filterDue ? dateFmt.timeZone : undefined,
     }),
-    [filterStatus, filterDue, filterPriority, search, sort, order, visibleCollectionUrls],
+    [filterStatus, filterDue, filterPriority, search, sort, order, visibleCollectionUrls, dateFmt.timeZone],
   );
 
   const tasksQuery = useQuery({
@@ -2470,7 +2481,7 @@ export default function TasksPage() {
                       <div className="flex items-center gap-3 mt-0.5 text-xs text-muted-foreground flex-wrap">
                         {task.data.completed && (
                           <span>
-                            Completed {new Date(task.data.completed).toLocaleDateString()}
+                            Completed {formatDate(task.data.completed, dateFmt, NUMERIC_DATE)}
                           </span>
                         )}
                         {task.data.categories.length > 0 && (
