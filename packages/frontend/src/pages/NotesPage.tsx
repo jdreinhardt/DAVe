@@ -36,6 +36,7 @@ import {
 } from '../components/ToolbarFilters';
 import { useSettings } from '../contexts/Settings';
 import { DateInput } from '../components/DatePicker';
+import { displayZone, todayInZone } from '../lib/timeZone';
 
 // ── localStorage helpers ──────────────────────────────────────────────────────
 
@@ -79,6 +80,7 @@ function formatRelative(iso: string | null | undefined): string {
     month: 'short',
     day: 'numeric',
     year: diffDays > 365 ? 'numeric' : undefined,
+    timeZone: displayZone(),
   });
 }
 
@@ -1214,8 +1216,7 @@ function ConvertToJournalDialog({
   onConfirm: (dtstart: string) => void;
   onCancel: () => void;
 }) {
-  const today = new Date().toISOString().slice(0, 10);
-  const [date, setDate] = useState(today);
+  const [date, setDate] = useState(() => todayInZone());
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40">

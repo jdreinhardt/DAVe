@@ -471,8 +471,8 @@ export default function TaskGantt({
 
   // The chart anchors on the date the user sees; recomputing per render would
   // re-anchor the window if the tab is left open across midnight, which is fine.
-  const todayStr = useMemo(() => localTodayStr(), []);
-  const { firstDay } = useDateFormat();
+  const { firstDay, timeZone } = useDateFormat();
+  const todayStr = useMemo(() => localTodayStr(new Date(), timeZone), [timeZone]);
   const win = useMemo(() => computeWindow(todayStr, zoom, page, firstDay), [todayStr, zoom, page, firstDay]);
   const rows = useMemo(() => flattenGanttRows(roots, childrenOf, collapsed), [roots, childrenOf, collapsed]);
 

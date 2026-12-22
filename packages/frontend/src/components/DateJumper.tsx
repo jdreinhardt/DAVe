@@ -1,7 +1,7 @@
 import { useCallback, useRef, useState } from 'react';
 import { CalendarSearch } from 'lucide-react';
 import { cn } from '../lib/utils';
-import { localDateStr } from '../lib/calendarLayers';
+import { todayInZone } from '../lib/timeZone';
 import { useIsMobile } from '../hooks/useIsMobile';
 import { CalendarPopover } from './DatePicker';
 
@@ -26,7 +26,7 @@ export function useDateJumper(onPick: (date: string) => void) {
   const anchorRef = useRef<HTMLElement | null>(null);
   // Local today, not toISOString(): that is UTC's date, a day off in the evening
   // east of UTC.
-  const [value, setValue] = useState(() => localDateStr(new Date()));
+  const [value, setValue] = useState(() => todayInZone());
   const [popoverOpen, setPopoverOpen] = useState(false);
 
   /**

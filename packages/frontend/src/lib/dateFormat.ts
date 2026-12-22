@@ -1,6 +1,7 @@
 import type { FormatterInput } from '@fullcalendar/core';
-import type { WeekStart, TimeFormat } from '@dave/shared';
+import type { WeekStart, TimeFormat, TimeZoneSetting } from '@dave/shared';
 import { addDaysToDateStr, dateStrToUtc } from './calendarLayers';
+import { hasZoneDesignator, resolveTimeZone } from './timeZone';
 
 /**
  * How the app writes and picks dates and times.
@@ -12,9 +13,11 @@ import { addDaysToDateStr, dateStrToUtc } from './calendarLayers';
  * Monday-first weeks in an English UI), and not every browser reports a
  * locale's first day of the week.
  *
+ * Times are shown in the user's time zone setting (the browser's by default).
+ *
  * Anything that shows a time of day or lays out a week should take a
  * `DateFormat` (see `useDateFormat`) rather than call `toLocaleString()`, which
- * would ignore the user's clock choice.
+ * would ignore the user's clock and zone choices.
  */
 
 const WEEK_START_DAY: Record<Exclude<WeekStart, 'auto'>, number> = {
@@ -67,6 +70,8 @@ export interface DateFormat {
   /** First column of a week, 0 = Sunday (FullCalendar's `firstDay`). */
   firstDay: number;
   hour12: boolean;
+  /** IANA zone times are shown in, and "today" is measured in. */
+  timeZone: string;
 }
 
 // Every task row and popup resolves a format; the inputs have a handful of
@@ -77,14 +82,16 @@ export function resolveDateFormat(
   weekStart: WeekStart,
   timeFormat: TimeFormat,
   locale: string = navigator.language,
+  timeZone: TimeZoneSetting = 'auto',
 ): DateFormat {
-  const key = `${weekStart}|${timeFormat}|${locale}`;
+  const key = `${weekStart}|${timeFormat}|${locale}|${timeZone}`;
   let fmt = resolved.get(key);
   if (!fmt) {
     fmt = {
       locale,
       firstDay: weekStart === 'auto' ? localeFirstDay(locale) : WEEK_START_DAY[weekStart],
       hour12: timeFormat === 'auto' ? localeUses12Hour(locale) : timeFormat === '12h',
+      timeZone: resolveTimeZone(timeZone),
     };
     resolved.set(key, fmt);
   }
@@ -137,8 +144,18 @@ export function fcTimeFormats(hour12: boolean): {
   };
 }
 
-/** A time of day, e.g. "3:30 PM" / "15:30". `timeZone` defaults to the browser's. */
-export function formatTime(date: Date, fmt: DateFormat, timeZone?: string): string {
+/**
+ * The instant to format for an ISO datetime, and the zone to format it in. A
+ * floating time (no 'Z' or offset) is wall-clock time in every zone, so it is
+ * read and written as UTC to come out unchanged.
+ */
+function instantIn(isoStr: string, fmt: DateFormat): { date: Date; timeZone: string } {
+  if (hasZoneDesignator(isoStr)) return { date: new Date(isoStr), timeZone: fmt.timeZone };
+  return { date: new Date(`${isoStr}Z`), timeZone: 'UTC' };
+}
+
+/** A time of day, e.g. "3:30 PM" / "15:30". `timeZone` defaults to the display zone. */
+export function formatTime(date: Date, fmt: DateFormat, timeZone: string = fmt.timeZone): string {
   return new Intl.DateTimeFormat(fmt.locale, { ...hourOpts(fmt), timeZone }).format(date);
 }
 
@@ -149,35 +166,52 @@ export function formatDateTime(date: Date, fmt: DateFormat): string {
     day: 'numeric',
     year: 'numeric',
     ...hourOpts(fmt),
+    timeZone: fmt.timeZone,
   }).format(date);
+}
+
+/** A calendar date, e.g. "Dec 31, 2026"; an instant is dated in the display zone. */
+export function formatDate(
+  value: string | Date,
+  fmt: DateFormat,
+  opts: Intl.DateTimeFormatOptions = { month: 'short', day: 'numeric', year: 'numeric' },
+): string {
+  if (typeof value === 'string' && !value.includes('T')) {
+    return fmtDateStr(value.substring(0, 10), fmt.locale, opts);
+  }
+  const { date, timeZone } =
+    typeof value === 'string' ? instantIn(value, fmt) : { date: value, timeZone: fmt.timeZone };
+  return new Intl.DateTimeFormat(fmt.locale, { ...opts, timeZone }).format(date);
 }
 
 /** Full date for an all-day item, date plus time otherwise. */
 export function formatEventTime(isoStr: string, allDay: boolean, fmt: DateFormat): string {
   if (allDay) {
-    return new Intl.DateTimeFormat(fmt.locale, {
+    return fmtDateStr(isoStr.substring(0, 10), fmt.locale, {
       weekday: 'long',
       month: 'long',
       day: 'numeric',
       year: 'numeric',
-    }).format(new Date(isoStr + 'T00:00:00'));
+    });
   }
+  const { date, timeZone } = instantIn(isoStr, fmt);
   return new Intl.DateTimeFormat(fmt.locale, {
     weekday: 'short',
     month: 'short',
     day: 'numeric',
     year: 'numeric',
     ...hourOpts(fmt),
-  }).format(new Date(isoStr));
+    timeZone,
+  }).format(date);
 }
 
 /** Short date without a time, e.g. the end date of a recurrence. */
 export function formatShortDate(dateStr: string, fmt: DateFormat): string {
-  return new Intl.DateTimeFormat(fmt.locale, {
+  return fmtDateStr(dateStr.substring(0, 10), fmt.locale, {
     month: 'short',
     day: 'numeric',
     year: 'numeric',
-  }).format(new Date(dateStr + 'T00:00:00'));
+  });
 }
 
 // ── Date picker support ───────────────────────────────────────────────────────

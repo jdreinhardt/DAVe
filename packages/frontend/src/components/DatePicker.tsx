@@ -1,8 +1,6 @@
 import {
   useEffect,
-  useEffectEvent,
   useId,
-  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -13,7 +11,9 @@ import { CalendarDays, ChevronDown, ChevronLeft, ChevronRight } from 'lucide-rea
 import { cn } from '../lib/utils';
 import { useIsMobile } from '../hooks/useIsMobile';
 import { useDateFormat } from '../hooks/useDateFormat';
-import { addDaysToDateStr, localDateStr } from '../lib/calendarLayers';
+import { addDaysToDateStr } from '../lib/calendarLayers';
+import { todayInZone } from '../lib/timeZone';
+import { FLOATING_Z, stopBubbling, useAnchoredPosition, useOutsidePress } from './floating';
 import {
   addMonthsToDateStr,
   dateTextPlaceholder,
@@ -59,82 +59,13 @@ interface FieldProps {
 /** A timed value's default time when only a date has been chosen. */
 const DEFAULT_TIME = '09:00';
 
-// Above every modal (the highest in use is z-[70]).
-const FLOATING_Z = 'z-[100]';
-
 const FIELD_CLASS =
   'flex items-center gap-1.5 focus-within:ring-2 focus-within:ring-ring focus-within:ring-offset-0';
 const BARE_INPUT_CLASS =
   'min-w-0 bg-transparent outline-none placeholder:text-muted-foreground disabled:cursor-not-allowed';
 
 function todayStr(): string {
-  return localDateStr(new Date());
-}
-
-// ── Floating layer ────────────────────────────────────────────────────────────
-
-/**
- * Places `popRef` under `anchorRef` (above it when there's no room below),
- * kept on screen. Writes the position straight to the element before paint
- * rather than through state, so the popover never renders at a wrong spot.
- * Fixed and portalled, so a modal's `overflow: auto` can't clip it.
- */
-function useAnchoredPosition(
-  anchorRef: RefObject<HTMLElement | null>,
-  popRef: RefObject<HTMLElement | null>,
-) {
-  useLayoutEffect(() => {
-    const place = () => {
-      const anchor = anchorRef.current;
-      const pop = popRef.current;
-      if (!anchor || !pop) return;
-      const r = anchor.getBoundingClientRect();
-      const gap = 4;
-      const margin = 8;
-      let top = r.bottom + gap;
-      if (
-        top + pop.offsetHeight > window.innerHeight - margin &&
-        r.top - gap - pop.offsetHeight >= margin
-      ) {
-        top = r.top - gap - pop.offsetHeight;
-      }
-      const left = Math.max(margin, Math.min(r.left, window.innerWidth - pop.offsetWidth - margin));
-      pop.style.top = `${top}px`;
-      pop.style.left = `${left}px`;
-      pop.style.visibility = 'visible';
-    };
-    place();
-    window.addEventListener('resize', place);
-    // Capture: a scroll in any container (the modal body) moves the anchor.
-    window.addEventListener('scroll', place, true);
-    return () => {
-      window.removeEventListener('resize', place);
-      window.removeEventListener('scroll', place, true);
-    };
-  }, [anchorRef, popRef]);
-}
-
-/** Calls `onOutside` for a pointer press outside every element in `refs`. */
-function useOutsidePress(refs: RefObject<HTMLElement | null>[], onOutside: () => void) {
-  const handle = useEffectEvent((e: PointerEvent) => {
-    const target = e.target as Node;
-    if (refs.some((r) => r.current?.contains(target))) return;
-    onOutside();
-  });
-  useEffect(() => {
-    document.addEventListener('pointerdown', handle, true);
-    return () => document.removeEventListener('pointerdown', handle, true);
-  }, []);
-}
-
-/**
- * Keeps the popover's events to itself. It is portalled to <body>, but React
- * still bubbles its events through the component tree, into whatever form or
- * modal the field sits in; a key or click meant for the picker must not
- * submit, close or select anything there.
- */
-function stopBubbling(e: React.SyntheticEvent) {
-  e.stopPropagation();
+  return todayInZone();
 }
 
 // ── Month grid ────────────────────────────────────────────────────────────────

@@ -33,6 +33,7 @@ packages/backend/src/
   lib/entryParser.ts           Raw ICS → cache-row shape for tasks/notes/journals
   lib/routeUtils.ts            Cache-row → API JSON helpers shared by task/note/journal routes
   lib/crypto.ts                AES-256-GCM credential encryption
+  lib/timeZone.ts              Day boundaries in a user's zone (task "today"/"this week" filters)
   lib/oidc.ts                  OIDC relying party (openid-client); routes/oidc.ts = login + callback
   db/index.ts                  sessions.sqlite: sessions, user_settings, address_book_colors
   db/cache.ts + cacheOps.ts    cache.db: entries, entry_categories, entry_relations, collection_sync
@@ -48,14 +49,16 @@ packages/frontend/src/
                                Login, AppLayout (shell: sidebar, topbar, bottom nav)
   components/                  Modals, forms, detail panes; TaskGantt.tsx = gantt view;
                                HomeRedirect.tsx honors the default-page setting;
-                               DatePicker.tsx = date/date-time fields (desktop picker)
+                               DatePicker.tsx = date/date-time fields (desktop picker);
+                               TimeZonePicker.tsx = searchable zone field; floating.ts =
+                               shared popover positioning
   contexts/                    Settings (server-persisted), CollectionVisibility, MobileHeader,
                                ContactDrag, NoteDrag
   hooks/                       useIsMobile, useHotkey, useSyncCollections, useViewNavItems,
-                               useDateFormat (week-start + clock settings, resolved)
+                               useDateFormat (week-start, clock + time zone settings, resolved)
   lib/                         gantt.ts (gantt layout math), calendarLayers.ts (task/journal
                                overlay on FullCalendar), dateFormat.ts (date/time formatting
-                               and parsing), utils.ts
+                               and parsing), timeZone.ts (display zone, luxon), utils.ts
 packages/frontend/public/      favicons, home-screen icons, manifest.webmanifest (generated
                                from assets/dave-logo.svg by `npm run gen:icons`; outputs committed)
 assets/                        Master logo SVG
@@ -153,8 +156,9 @@ These decisions are made; don't relitigate them mid-task.
 
 - **ETags everywhere.** Every PUT/DELETE must honor `If-Match`. Treat 412 Precondition Failed as an expected case to handle, not an edge case.
 - **Round-trip fidelity.** Both vCard and iCalendar carry properties this app doesn't render. Read → mutate → write must preserve unknown fields and parameters. Don't drop what you don't recognize.
-- **Timezones.** Store original `TZID` + `VTIMEZONE` unchanged. Display in browser TZ. If you find yourself rewriting timezone data on save, stop — that's the wrong path.
-- **Week start and clock are user settings.** Show times through `lib/dateFormat.ts` with the format from `useDateFormat()`, never `toLocaleString()`/`toLocaleTimeString()`, which ignore the 12/24-hour choice; lay out weeks from its `firstDay`. Take dates with `DateInput`/`DateTimeInput` from `components/DatePicker.tsx`, not a raw `<input type="date">`: native pickers follow the OS and can't be told otherwise. Phones keep the native inputs, by design.
+- **Timezones.** Store original `TZID` + `VTIMEZONE` unchanged. Display in the user's zone: the time zone setting, which defaults to the browser's. If you find yourself rewriting timezone data on save, stop — that's the wrong path.
+- **"Today" and day boundaries come from the display zone, not the browser.** Use `lib/timeZone.ts` (`todayInZone`, `dateInZone`, `wallTimeInZone`/`wallTimeToIso`) or `calendarLayers.ts` (`dateOnly`, `applyNewDate`), never `new Date().toISOString().slice(0, 10)` (UTC's today) or `getDate()`/`getHours()` (the browser's zone). FullCalendar gets the zone through its `timeZone` prop and the `@fullcalendar/luxon3` plugin; without the plugin it shows a named zone's times as UTC. The backend has no zone of its own for a user: anything date-relative (the tasks `due` filters) takes the zone from the client's `tz` param.
+- **Week start, clock and time zone are user settings.** Show times through `lib/dateFormat.ts` with the format from `useDateFormat()`, never `toLocaleString()`/`toLocaleTimeString()`, which ignore the 12/24-hour and zone choices; lay out weeks from its `firstDay`. Take dates with `DateInput`/`DateTimeInput` from `components/DatePicker.tsx`, not a raw `<input type="date">`: native pickers follow the OS and can't be told otherwise. Phones keep the native inputs, by design.
 - **CORS / proxy.** All DAV traffic goes through the backend. The browser never talks to the DAV server directly. If you're tempted to add a CORS workaround, reconsider; the architecture exists specifically to avoid that.
 - **No server-specific branches.** The integration and e2e suites run unchanged against Baikal and Radicale. If a test (or the app) needs to know which server it's talking to, that's a portability regression to fix, not accommodate. The known shape differences (path-served vs root-served base URL, shared vs distinct home sets, sync-token pruning, redirect/trailing-slash behavior) are handled generically in `lib/dav.ts` and `services/cacheSync.ts`.
 - **Sync tokens expire.** Radicale prunes tokens after ~30 days; `cacheSync` handles `SyncTokenInvalidError` by clearing the collection's cache rows and re-syncing from scratch. Preserve that rebuild path when touching sync.

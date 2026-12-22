@@ -6,6 +6,7 @@ import FullCalendar from '@fullcalendar/react';
 import dayGridPlugin from '@fullcalendar/daygrid';
 import timeGridPlugin from '@fullcalendar/timegrid';
 import interactionPlugin from '@fullcalendar/interaction';
+import luxonPlugin from '@fullcalendar/luxon3';
 import type { EventInput, DatesSetArg, EventClickArg, EventContentArg } from '@fullcalendar/core';
 import { X, MapPin, AlignLeft, Clock, Repeat, Users, Bell, Pencil, Trash2, CalendarDays, Flag, Tag, ChevronLeft, ChevronRight, ChevronDown, CalendarRange, CalendarClock } from 'lucide-react';
 import type { Calendar, CalendarEvent, EventJson, RecurrenceRule, AttendeeJson, RecurrenceScope, Task, TaskJson, TasksQueryParams, Note, NoteJson, JournalsQueryParams } from '@dave/shared';
@@ -27,6 +28,7 @@ import DateJumpButton, { useDateJumper } from '../components/DateJumper';
 import EventEditForm, { emptyEventJson } from '../components/EventEditForm';
 import TaskEditForm from '../components/TaskEditForm';
 import { taskToFcEvent, journalToFcEvent, computeTaskDrop, computeJournalDrop } from '../lib/calendarLayers';
+import { dateInZone } from '../lib/timeZone';
 import { useHotkey } from '../hooks/useHotkey';
 import { fcTimeFormats, formatDateTime, formatEventTime, formatShortDate, formatTime } from '../lib/dateFormat';
 import type { DateFormat } from '../lib/dateFormat';
@@ -88,13 +90,6 @@ function formatAlarmTrigger(trigger: string, fmt: DateFormat): string {
 
 // ── Timezone helpers ──────────────────────────────────────────────────────────
 
-const BROWSER_TZ = Intl.DateTimeFormat().resolvedOptions().timeZone;
-
-/** Calendar date of an instant in a zone, as 'YYYY-MM-DD' (en-CA writes ISO order). */
-function dateInZone(date: Date, timeZone?: string): string {
-  return new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(date);
-}
-
 /**
  * The start time in the zone the event was written in. Names the day too when
  * that zone is already on another date ("Originally: Sat 1:00 AM Asia/Tokyo"),
@@ -103,7 +98,7 @@ function dateInZone(date: Date, timeZone?: string): string {
 function formatOriginalTime(isoStr: string, tzid: string, fmt: DateFormat): string {
   const date = new Date(isoStr);
   let time = formatTime(date, fmt, tzid);
-  if (dateInZone(date, tzid) !== dateInZone(date)) {
+  if (dateInZone(date, tzid) !== dateInZone(date, fmt.timeZone)) {
     const day = new Intl.DateTimeFormat(fmt.locale, { weekday: 'short', timeZone: tzid }).format(date);
     time = `${day} ${time}`;
   }
@@ -562,7 +557,7 @@ export default function CalendarPage() {
       // Tint tasks a slightly lighter shade of their calendar's color so they
       // read as related to that calendar but distinct from its events.
       const color = lightenHex(calendarById.get(task.collectionId)?.color ?? '#6C757D');
-      const input = taskToFcEvent(task, color, calendarTaskDate);
+      const input = taskToFcEvent(task, color, calendarTaskDate, fmt.timeZone);
       return input ? [input] : [];
     });
 
@@ -570,12 +565,12 @@ export default function CalendarPage() {
       // Journals are tinted a shade darker than their calendar (mirror of tasks,
       // which are lighter) so the three layers are easy to tell apart.
       const color = darkenHex(calendarById.get(journal.collectionId)?.color ?? '#6C757D');
-      const input = journalToFcEvent(journal, color);
+      const input = journalToFcEvent(journal, color, fmt.timeZone);
       return input ? [input] : [];
     });
 
     return [...eventInputs, ...taskInputs, ...journalInputs];
-  }, [visibleCalendars, eventQueries, allTasks, allJournals, calendarById, calendarTaskDate]);
+  }, [visibleCalendars, eventQueries, allTasks, allJournals, calendarById, calendarTaskDate, fmt.timeZone]);
 
   // ── Distinct rendering for the task layer ──────────────────────────────────
   // We deliberately do NOT override `eventContent`: returning undefined from a
@@ -852,7 +847,10 @@ export default function CalendarPage() {
       <div className="flex-1 overflow-hidden">
         <FullCalendar
           ref={calRef}
-          plugins={[dayGridPlugin, timeGridPlugin, interactionPlugin]}
+          // luxon: FullCalendar can only place events in a named zone with a
+          // zone plugin; without one it shows that zone's times as UTC.
+          plugins={[dayGridPlugin, timeGridPlugin, interactionPlugin, luxonPlugin]}
+          timeZone={fmt.timeZone}
           initialView={initialCalViewRef.current}
           initialDate={initialCalDateRef.current}
           locale={fmt.locale}
@@ -1246,7 +1244,7 @@ function EventPopup({
   const fmt = useDateFormat();
   const event = calendarEvent.data;
   const showOriginalTz =
-    !event.allDay && event.tzid !== null && event.tzid !== BROWSER_TZ;
+    !event.allDay && event.tzid !== null && event.tzid !== fmt.timeZone;
 
   return (
     <div

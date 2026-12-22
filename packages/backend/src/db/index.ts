@@ -67,6 +67,7 @@ export function applySessionSchema(db: DbInstance): void {
       calendar_default_view  TEXT NOT NULL DEFAULT 'dayGridMonth',
       week_start       TEXT    NOT NULL DEFAULT 'auto',
       time_format      TEXT    NOT NULL DEFAULT 'auto',
+      time_zone        TEXT    NOT NULL DEFAULT 'auto',
       home_view        TEXT    NOT NULL DEFAULT 'contacts',
       updated_at       INTEGER NOT NULL DEFAULT 0
     );
@@ -98,6 +99,9 @@ export function applySessionSchema(db: DbInstance): void {
   }
   if (!settingsCols.some((c) => c.name === 'time_format')) {
     db.exec("ALTER TABLE user_settings ADD COLUMN time_format TEXT NOT NULL DEFAULT 'auto'");
+  }
+  if (!settingsCols.some((c) => c.name === 'time_zone')) {
+    db.exec("ALTER TABLE user_settings ADD COLUMN time_zone TEXT NOT NULL DEFAULT 'auto'");
   }
   if (!settingsCols.some((c) => c.name === 'home_view')) {
     db.exec("ALTER TABLE user_settings ADD COLUMN home_view TEXT NOT NULL DEFAULT 'contacts'");

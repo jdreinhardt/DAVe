@@ -6,6 +6,7 @@ import {
 } from '@dave/shared';
 import { fetchServerSettings, pushServerSettings } from '../api/settings.js';
 import type { ServerSettings } from '../api/settings.js';
+import { isValidZone, setDisplayZone } from '../lib/timeZone';
 
 // Setting value types now live in @dave/shared so the backend validation and
 // these types share one definition. Re-exported here so existing
@@ -13,12 +14,12 @@ import type { ServerSettings } from '../api/settings.js';
 export type {
   SortBy, SortDir, ContactSubtitleField, MapService,
   DarkMode, TaskLayout, NotesView, JournalsView, CalendarTaskDate, CalendarLayerToggle,
-  CalendarDefaultView, WeekStart, TimeFormat, HomeView,
+  CalendarDefaultView, WeekStart, TimeFormat, TimeZoneSetting, HomeView,
 } from '@dave/shared';
 import type {
   SortBy, SortDir, ContactSubtitleField, MapService,
   DarkMode, TaskLayout, NotesView, JournalsView, CalendarTaskDate, CalendarLayerToggle,
-  CalendarDefaultView, WeekStart, TimeFormat, HomeView,
+  CalendarDefaultView, WeekStart, TimeFormat, TimeZoneSetting, HomeView,
 } from '@dave/shared';
 
 export interface ContactSortSettings {
@@ -53,6 +54,8 @@ interface SettingsContextValue {
   updateWeekStart: (v: WeekStart) => void;
   timeFormat: TimeFormat;
   updateTimeFormat: (v: TimeFormat) => void;
+  timeZone: TimeZoneSetting;
+  updateTimeZone: (v: TimeZoneSetting) => void;
   homeView: HomeView;
   updateHomeView: (v: HomeView) => void;
   /** False until the mount-time server sync has settled. Gate redirects on this
@@ -73,6 +76,7 @@ const CALENDAR_SHOW_JOURNALS_KEY = 'dave:settings:calendarShowJournals';
 const CALENDAR_DEFAULT_VIEW_KEY = 'dave:settings:calendarDefaultView';
 const WEEK_START_KEY   = 'dave:settings:weekStart';
 const TIME_FORMAT_KEY  = 'dave:settings:timeFormat';
+const TIME_ZONE_KEY    = 'dave:settings:timeZone';
 const HOME_VIEW_KEY    = 'dave:settings:homeView';
 const UPDATED_AT_KEY   = 'dave:settings:updatedAt';
 
@@ -203,6 +207,19 @@ function loadTimeFormat(): TimeFormat {
   return 'auto';
 }
 
+// 'auto' or an IANA name this browser knows. A name from another device that
+// this browser lacks falls back to 'auto' rather than to a wrong zone.
+function validTimeZone(raw: string | null | undefined): TimeZoneSetting {
+  return raw && (raw === 'auto' || isValidZone(raw)) ? raw : 'auto';
+}
+
+function loadTimeZone(): TimeZoneSetting {
+  try {
+    return validTimeZone(localStorage.getItem(TIME_ZONE_KEY));
+  } catch { /* ignore corrupt storage */ }
+  return 'auto';
+}
+
 function loadHomeView(): HomeView {
   try {
     const raw = localStorage.getItem(HOME_VIEW_KEY);
@@ -242,6 +259,7 @@ function readAllFromStorage(): Omit<ServerSettings, 'updatedAt'> {
     calendarDefaultView: loadCalendarDefaultView(),
     weekStart:       loadWeekStart(),
     timeFormat:      loadTimeFormat(),
+    timeZone:        loadTimeZone(),
     homeView:        loadHomeView(),
   };
 }
@@ -282,6 +300,13 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
   const [calendarDefaultView, setCalendarDefaultView] = useState<CalendarDefaultView>(loadCalendarDefaultView);
   const [weekStart, setWeekStart] = useState<WeekStart>(loadWeekStart);
   const [timeFormat, setTimeFormat] = useState<TimeFormat>(loadTimeFormat);
+  // The display zone is module state too (lib/timeZone), so plain helpers can
+  // read it; it is set wherever this state is, before anything re-renders.
+  const [timeZone, setTimeZone] = useState<TimeZoneSetting>(() => {
+    const tz = loadTimeZone();
+    setDisplayZone(tz);
+    return tz;
+  });
   const [homeView, setHomeView] = useState<HomeView>(loadHomeView);
   const [ready, setReady] = useState(false);
 
@@ -387,6 +412,14 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
     debouncedPush();
   }, []);
 
+  const updateTimeZone = useCallback((v: TimeZoneSetting) => {
+    setDisplayZone(v);
+    setTimeZone(v);
+    try { localStorage.setItem(TIME_ZONE_KEY, v); } catch { /* ignore */ }
+    saveUpdatedAt(Date.now());
+    debouncedPush();
+  }, []);
+
   const updateHomeView = useCallback((v: HomeView) => {
     setHomeView(v);
     try { localStorage.setItem(HOME_VIEW_KEY, v); } catch { /* ignore */ }
@@ -452,6 +485,11 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
     setTimeFormat(tf);
     try { localStorage.setItem(TIME_FORMAT_KEY, tf); } catch { /* ignore */ }
 
+    const tz = validTimeZone(server.timeZone);
+    setDisplayZone(tz);
+    setTimeZone(tz);
+    try { localStorage.setItem(TIME_ZONE_KEY, tz); } catch { /* ignore */ }
+
     const hv = validateOr(server.homeView, VALID_HOME_VIEWS, 'contacts');
     setHomeView(hv);
     try { localStorage.setItem(HOME_VIEW_KEY, hv); } catch { /* ignore */ }
@@ -507,7 +545,7 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
   }, [darkMode]);
 
   return (
-    <SettingsContext value={{ contactSort, updateContactSort, contactSubtitleField, updateContactSubtitleField, mapService, updateMapService, darkMode, updateDarkMode, taskDefaultLayout, updateTaskDefaultLayout, notesDefaultView, updateNotesDefaultView, journalsDefaultView, updateJournalsDefaultView, calendarTaskDate, updateCalendarTaskDate, calendarShowTasks, updateCalendarShowTasks, calendarShowJournals, updateCalendarShowJournals, calendarDefaultView, updateCalendarDefaultView, weekStart, updateWeekStart, timeFormat, updateTimeFormat, homeView, updateHomeView, ready }}>
+    <SettingsContext value={{ contactSort, updateContactSort, contactSubtitleField, updateContactSubtitleField, mapService, updateMapService, darkMode, updateDarkMode, taskDefaultLayout, updateTaskDefaultLayout, notesDefaultView, updateNotesDefaultView, journalsDefaultView, updateJournalsDefaultView, calendarTaskDate, updateCalendarTaskDate, calendarShowTasks, updateCalendarShowTasks, calendarShowJournals, updateCalendarShowJournals, calendarDefaultView, updateCalendarDefaultView, weekStart, updateWeekStart, timeFormat, updateTimeFormat, timeZone, updateTimeZone, homeView, updateHomeView, ready }}>
       {children}
     </SettingsContext>
   );

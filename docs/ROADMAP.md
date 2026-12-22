@@ -6,8 +6,8 @@ The features coming in the future. Generally sorted and grouped. Subject to chan
 Release version: 0.4.0
 
 - [ ] Agenda view in Calendar
-- [ ] Settings additions
-  - [ ] Specify timezone (default to system local)
+- [x] Settings additions
+  - [x] Specify timezone (default to system local)
   - [x] Time view (12/24h)
   - [x] Start of week (Sunday/Monday)
 - [ ] Automatically generated birthday calendar

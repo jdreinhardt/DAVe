@@ -13,6 +13,7 @@ import {
 import { createTask as davCreateTask, updateTask as davUpdateTask, deleteTask as davDeleteTask, createTaskRaw, fetchArchivedCompletedTasks, archiveSearchWindow, restoreArchivedTask as davRestoreArchivedTask } from '../lib/dav.js';
 import { parseEntry } from '../lib/entryParser.js';
 import { upsertEntry, deleteEntryByUid } from '../db/cacheOps.js';
+import { dateInZone, dueFilterWindow, zoneOrUtc } from '../lib/timeZone.js';
 import { collectionIdFromUrl, msToIso, buildFtsQuery, isWithinArchiveWindow, type CategoryRow, type RelationRow } from '../lib/routeUtils.js';
 
 interface EntryRow {
@@ -40,6 +41,7 @@ function rowToTask(
   categories: string[],
   relations: TaskRelation[],
   alarms: AlarmJson[] = [],
+  timeZone = 'UTC',
 ): Task {
   const dateDates = parseDateStringsFromIcs(row.raw_ics ?? null);
   let data: TaskJson = {
@@ -70,7 +72,7 @@ function rowToTask(
     data.status !== 'CANCELLED' &&
     !data.due
   ) {
-    const todayStr = new Date().toISOString().substring(0, 10);
+    const todayStr = dateInZone(Date.now(), timeZone);
     const dtstartDate = data.dtstart?.substring(0, 10) ?? null;
     // Mirror DTSTART when present; fall back to today for completely dateless tasks.
     data = { ...data, due: dtstartDate ?? todayStr };
@@ -90,7 +92,7 @@ type SqlValue = string | number | null;
 function buildTasksQuery(
   userId: string,
   params: TasksQueryParams,
-): { sql: string; values: SqlValue[] } {
+): { sql: string; values: SqlValue[]; dueMatch: ((due: string | null) => boolean) | null } {
   const clauses: string[] = [
     "e.user_id = ?",
     "e.component_type = 'VTODO'",
@@ -113,24 +115,22 @@ function buildTasksQuery(
     values.push(params.category);
   }
 
-  // due date filter
-  const now = Date.now();
-  if (params.due === 'overdue') {
+  // due date filter. The cached column only narrows the scan; dueMatch makes
+  // the call from the DUE string, since date-only and timed values need
+  // different rules (see dueFilterWindow).
+  let dueMatch: ((due: string | null) => boolean) | null = null;
+  if (params.due === 'overdue' || params.due === 'today' || params.due === 'this_week') {
+    const dueWindow = dueFilterWindow(params.due, Date.now(), zoneOrUtc(params.tz));
+    dueMatch = dueWindow.match;
+    // A day of slack each side: floating DUE times are cached as if they were
+    // UTC but parsed in the server's zone, so the two can disagree by hours.
+    const slack = 86_400_000;
     clauses.push('e.due IS NOT NULL AND e.due < ?');
-    values.push(now);
-  } else if (params.due === 'today') {
-    const todayStart = new Date();
-    todayStart.setHours(0, 0, 0, 0);
-    const todayEnd = new Date();
-    todayEnd.setHours(23, 59, 59, 999);
-    clauses.push('e.due >= ? AND e.due <= ?');
-    values.push(todayStart.getTime(), todayEnd.getTime());
-  } else if (params.due === 'this_week') {
-    const weekEnd = new Date();
-    weekEnd.setDate(weekEnd.getDate() + 7);
-    weekEnd.setHours(23, 59, 59, 999);
-    clauses.push('e.due >= ? AND e.due < ?');
-    values.push(now, weekEnd.getTime());
+    values.push(dueWindow.to + slack);
+    if (dueWindow.from !== null) {
+      clauses.push('e.due >= ?');
+      values.push(dueWindow.from - slack);
+    }
   } else if (params.due === 'no_due_date') {
     clauses.push('e.due IS NULL');
   }
@@ -212,7 +212,7 @@ function buildTasksQuery(
     ORDER BY ${orderBy}
   `;
 
-  return { sql, values };
+  return { sql, values, dueMatch };
 }
 
 // Recursively find all descendant UIDs (BFS) for a given parent task.
@@ -407,7 +407,8 @@ export async function tasksRoutes(
     { preHandler: requireAuth },
     async (req, reply) => {
       const userId = req.sessionData!.username;
-      const { sql, values } = buildTasksQuery(userId, req.query);
+      const { sql, values, dueMatch } = buildTasksQuery(userId, req.query);
+      const timeZone = zoneOrUtc(req.query.tz);
 
       let rows: EntryRow[];
       try {
@@ -449,14 +450,16 @@ export async function tasksRoutes(
         relMap.set(rr.entry_id, arr);
       }
 
-      const tasks = rows.map((row) =>
+      let tasks = rows.map((row) =>
         rowToTask(
           row,
           catMap.get(row.id) ?? [],
           relMap.get(row.id) ?? [],
           parseAlarmsFromIcs(row.raw_ics ?? null),
+          timeZone,
         ),
       );
+      if (dueMatch) tasks = tasks.filter((t) => dueMatch(t.data.due));
 
       const response: TasksResponse = { tasks, total: tasks.length };
       return reply.send(response);

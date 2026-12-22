@@ -4,41 +4,38 @@
 
 import type { EventInput } from '@fullcalendar/core';
 import type { Task, TaskJson, Note, NoteJson, CalendarTaskDate } from '@dave/shared';
+import { dateInZone, displayZone, hasZoneDesignator, moveToDateInZone } from './timeZone';
 
-/** The calendar day a Date falls on in the browser's timezone, as 'YYYY-MM-DD'. */
-export function localDateStr(date: Date): string {
-  const y = String(date.getFullYear()).padStart(4, '0');
-  const m = String(date.getMonth() + 1).padStart(2, '0');
-  const d = String(date.getDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
+/** The calendar day a Date falls on in `zone` (default: the display zone), as 'YYYY-MM-DD'. */
+export function localDateStr(date: Date, zone: string = displayZone()): string {
+  return dateInZone(date, zone);
 }
 
 /**
  * The day ('YYYY-MM-DD') an ISO date or datetime falls on, as the user sees it.
  *
- * An all-day value names its day outright. A datetime arrives from the backend as
- * a UTC instant, whose first ten characters are the *UTC* day: tomorrow for a
- * task due this evening in the Americas, yesterday for one this morning in Asia.
+ * An all-day value names its day outright, and so does a floating datetime (no
+ * zone designator), which is wall-clock time wherever the user is. A zoned
+ * datetime arrives from the backend as a UTC instant, whose first ten characters
+ * are the *UTC* day: tomorrow for a task due this evening in the Americas,
+ * yesterday for one this morning in Asia. It is placed in the display zone.
  */
-export function dateOnly(iso: string): string {
-  return iso.includes('T') ? localDateStr(new Date(iso)) : iso.substring(0, 10);
+export function dateOnly(iso: string, zone: string = displayZone()): string {
+  if (!iso.includes('T') || !hasZoneDesignator(iso)) return iso.substring(0, 10);
+  return dateInZone(iso, zone);
 }
 
 /**
  * Move an ISO value to another day, preserving any time of day. The day and time
- * are both the local ones, matching dateOnly: 20:00 stays 20:00, including across
- * a DST change.
+ * are both those of the display zone, matching dateOnly: 20:00 stays 20:00,
+ * including across a DST change.
  */
-export function applyNewDate(iso: string, newDateStr: string): string {
+export function applyNewDate(iso: string, newDateStr: string, zone: string = displayZone()): string {
   const tIdx = iso.indexOf('T');
   if (tIdx === -1) return newDateStr;
-  const time = iso.substring(tIdx);
-  // No zone designator means the string is already local wall-clock time.
-  if (!/(Z|[+-]\d{2}:?\d{2})$/.test(time)) return newDateStr + time;
-  const date = new Date(iso);
-  const day = new Date(dateStrToUtc(newDateStr));
-  date.setFullYear(day.getUTCFullYear(), day.getUTCMonth(), day.getUTCDate());
-  return date.toISOString();
+  // No zone designator means the string is already wall-clock time.
+  if (!hasZoneDesignator(iso)) return newDateStr + iso.substring(tIdx);
+  return moveToDateInZone(iso, newDateStr, zone);
 }
 
 /** Parse a 'YYYY-MM-DD' string to a UTC epoch (midnight), timezone-independent. */
@@ -83,7 +80,12 @@ export function journalQueryRange(
  * Map a task to a FullCalendar all-day input per the configured date basis, or
  * null when the task lacks the anchor date(s). CANCELLED tasks are dropped.
  */
-export function taskToFcEvent(task: Task, color: string, basis: CalendarTaskDate): EventInput | null {
+export function taskToFcEvent(
+  task: Task,
+  color: string,
+  basis: CalendarTaskDate,
+  zone: string = displayZone(),
+): EventInput | null {
   if (task.data.status === 'CANCELLED') return null;
   const { dtstart, due } = task.data;
 
@@ -91,19 +93,19 @@ export function taskToFcEvent(task: Task, color: string, basis: CalendarTaskDate
   let end: string | undefined;
   if (basis === 'due') {
     if (!due) return null;
-    start = dateOnly(due);
+    start = dateOnly(due, zone);
   } else if (basis === 'dtstart') {
     if (!dtstart) return null;
-    start = dateOnly(dtstart);
+    start = dateOnly(dtstart, zone);
   } else {
     // span: bar from start to due when both present; single marker otherwise
     if (dtstart && due) {
-      start = dateOnly(dtstart);
-      end = addDaysToDateStr(dateOnly(due), 1); // FC all-day end is exclusive
+      start = dateOnly(dtstart, zone);
+      end = addDaysToDateStr(dateOnly(due, zone), 1); // FC all-day end is exclusive
     } else if (dtstart) {
-      start = dateOnly(dtstart);
+      start = dateOnly(dtstart, zone);
     } else if (due) {
-      start = dateOnly(due);
+      start = dateOnly(due, zone);
     } else {
       return null;
     }
@@ -124,12 +126,16 @@ export function taskToFcEvent(task: Task, color: string, basis: CalendarTaskDate
 }
 
 /** Map a journal (dated VJOURNAL) to a FullCalendar all-day input, or null if undated. */
-export function journalToFcEvent(journal: Note, color: string): EventInput | null {
+export function journalToFcEvent(
+  journal: Note,
+  color: string,
+  zone: string = displayZone(),
+): EventInput | null {
   if (!journal.data.dtstart) return null;
   return {
     id: `journal::${journal.uid}`,
     title: journal.data.summary || '(Untitled)',
-    start: dateOnly(journal.data.dtstart),
+    start: dateOnly(journal.data.dtstart, zone),
     allDay: true,
     backgroundColor: color,
     borderColor: color,

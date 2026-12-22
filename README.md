@@ -87,7 +87,7 @@ For development setup (hot reload, dev Docker stack), see [docs/CONTRIBUTING.md]
 - Recurring events with a full RRULE editor; edit "this / this and following / all instances"
 - Drag-to-move and drag-to-resize
 - Multiple `VALARM` reminders per event (written as standards-compliant iCal so other clients fire them)
-- Timezone handling: events display in browser timezone; the original timezone is shown as a secondary line when it differs
+- Timezone handling: events display in your time zone (the browser's, unless you pick another in Settings → General); the original timezone is shown as a secondary line when it differs
 - Calendar color swatches and visibility toggles in the sidebar
 
 ### Tasks

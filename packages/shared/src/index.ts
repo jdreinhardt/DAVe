@@ -65,6 +65,10 @@ export const CALENDAR_DEFAULT_VIEWS = ['dayGridMonth', 'timeGridWeek', 'timeGrid
 // in the app.
 export const WEEK_STARTS = ['auto', 'sunday', 'monday', 'saturday'] as const;
 export const TIME_FORMATS = ['auto', '12h', '24h'] as const;
+// The time zone times are shown in: 'auto' (the browser's zone) or an IANA name
+// such as 'Europe/Berlin'. Not an enum: the zone list comes from the runtime's
+// Intl data, so the backend validates names with Intl rather than a fixed list.
+export type TimeZoneSetting = 'auto' | (string & {});
 // Which top-level view "/" redirects to after login. Values are route paths
 // without the leading slash.
 export const HOME_VIEWS = ['contacts', 'calendar', 'tasks', 'notes', 'journals'] as const;
@@ -408,6 +412,7 @@ export interface TasksQueryParams {
   sort?: 'summary' | 'due' | 'priority' | 'category' | 'modified';
   order?: 'asc' | 'desc';
   collections?: string;  // comma-separated collection URLs
+  tz?: string;           // IANA zone that "today" / "this week" are measured in (default UTC)
 }
 
 // ── Task write request/response shapes ───────────────────────────────────────
