@@ -630,7 +630,10 @@ export default function CalendarPage() {
     setTodayEnabled(now < arg.view.currentStart || now >= arg.view.currentEnd);
     // Remember where the user is so we can restore it after navigating away.
     writeLs('calendar.view', arg.view.type);
-    writeLs('calendar.date', arg.view.currentStart.toISOString());
+    // The calendar's current date rather than the view's first day: a month
+    // remembered as its 1st would reopen Week on the 1st, not on the
+    // day the user was looking at.
+    writeLs('calendar.date', arg.view.calendar.getDate().toISOString());
   };
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
