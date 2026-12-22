@@ -2,7 +2,7 @@
 
 ## Prerequisites
 
-- Node.js 22+ (project uses `node:sqlite` built-in)
+- Node.js 26 (project uses the `node:sqlite` built-in; CI and the Docker images run 26)
 - Docker + Docker Compose (integration tests and dev stack)
 - `npm` (workspaces)
 

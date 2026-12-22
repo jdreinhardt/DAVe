@@ -2,6 +2,7 @@ import { useState, useEffect, useRef } from 'react';
 import { Plus, Trash2, ChevronDown, ChevronUp } from 'lucide-react';
 import type { Calendar, Task, TaskJson, AlarmJson, RecurrenceRule } from '@dave/shared';
 import { cn } from '../lib/utils';
+import { dateOnly } from '../lib/calendarLayers';
 import { RecurrenceEditor } from './RecurrenceEditor.js';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
@@ -124,7 +125,7 @@ function isDatetime(iso: string | null): boolean {
 
 function isoToDateInput(iso: string | null): string {
   if (!iso) return '';
-  return iso.substring(0, 10);
+  return dateOnly(iso);
 }
 
 function isoToDatetimeInput(iso: string | null): string {
@@ -177,10 +178,10 @@ export default function TaskEditForm({
   const [status, setStatus] = useState<string>(initial.status ?? 'NEEDS-ACTION');
   const [hasPriority, setHasPriority] = useState(initial.priority != null);
   const [priority, setPriority] = useState<number>(initial.priority ?? 5);
-  const [dtstartStr, setDtstartStr] = useState(isoToDateInput(initial.dtstart));
-  const [dueAllDay, setDueAllDay] = useState(!isDatetime(initial.due));
-  const [dueDateStr, setDueDateStr] = useState(isoToDateInput(initial.due));
-  const [dueDatetimeStr, setDueDatetimeStr] = useState(
+  const [dtstartStr, setDtstartStr] = useState(() => isoToDateInput(initial.dtstart));
+  const [dueAllDay, setDueAllDay] = useState(() => !isDatetime(initial.due));
+  const [dueDateStr, setDueDateStr] = useState(() => isoToDateInput(initial.due));
+  const [dueDatetimeStr, setDueDatetimeStr] = useState(() =>
     isDatetime(initial.due) ? isoToDatetimeInput(initial.due) : '',
   );
   const [percentComplete, setPercentComplete] = useState<number>(initial.percentComplete ?? 0);
@@ -484,6 +485,8 @@ export default function TaskEditForm({
             </div>
             {alarms.map((alarm, i) => (
               <AlarmRow
+                // Index key: stateless controlled rows; no id, may repeat.
+                // eslint-disable-next-line @eslint-react/no-array-index-key
                 key={i}
                 alarm={alarm}
                 onChange={(patch) => updateAlarm(i, patch)}

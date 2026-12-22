@@ -4,6 +4,7 @@ import remarkGfm from 'remark-gfm';
 import { ArrowRightLeft, Bold, Code, Edit2, Eye, EyeOff, Italic, Link, List, Table } from 'lucide-react';
 import type { Calendar, NoteJson, TaskRelation } from '@dave/shared';
 import { cn } from '../lib/utils';
+import { dateOnly } from '../lib/calendarLayers';
 
 interface VJournalEditFormProps {
   initial: NoteJson;
@@ -71,13 +72,13 @@ export default function VJournalEditForm({
   const [description, setDescription] = useState(initial.description);
   const [categoryStr, setCategoryStr] = useState(initial.categories.join(', '));
   const [collectionUrl, setCollectionUrl] = useState(initial.collectionUrl);
-  const [dtstart, setDtstart] = useState<string>(
-    initial.dtstart?.substring(0, 10) ?? new Date().toISOString().substring(0, 10),
+  const [dtstart, setDtstart] = useState<string>(() =>
+    initial.dtstart ? dateOnly(initial.dtstart) : new Date().toISOString().substring(0, 10),
   );
   const [mobileTab, setMobileTab] = useState<'edit' | 'preview'>('edit');
   const [showPreview, setShowPreview] = useState(false);
   const [showConvertPicker, setShowConvertPicker] = useState(false);
-  const [convertDate, setConvertDate] = useState(new Date().toISOString().substring(0, 10));
+  const [convertDate, setConvertDate] = useState(() => new Date().toISOString().substring(0, 10));
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   // Intentionally depend only on uid — changing uid means a new entry, not a mid-edit refresh.
@@ -86,7 +87,9 @@ export default function VJournalEditForm({
     setDescription(initial.description);
     setCategoryStr(initial.categories.join(', '));
     setCollectionUrl(initial.collectionUrl);
-    setDtstart(initial.dtstart?.substring(0, 10) ?? new Date().toISOString().substring(0, 10));
+    setDtstart(
+      initial.dtstart ? dateOnly(initial.dtstart) : new Date().toISOString().substring(0, 10),
+    );
     setShowPreview(false);
   }, [initial.uid]); // eslint-disable-line react-hooks/exhaustive-deps
 

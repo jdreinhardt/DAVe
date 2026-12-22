@@ -316,6 +316,8 @@ export default function ContactEditForm({
             action={<AddRowButton onClick={addPhone} />}
           >
             {data.phones.map((p, i) => (
+              // Index key: stateless controlled rows; no id, may repeat.
+              // eslint-disable-next-line @eslint-react/no-array-index-key
               <div key={i} className="flex gap-2 items-start">
                 <TypeSelect
                   options={PHONE_TYPES}
@@ -349,6 +351,8 @@ export default function ContactEditForm({
             action={<AddRowButton onClick={addEmail} />}
           >
             {data.emails.map((e, i) => (
+              // Index key: stateless controlled rows; no id, may repeat.
+              // eslint-disable-next-line @eslint-react/no-array-index-key
               <div key={i} className="flex gap-2 items-start">
                 <TypeSelect
                   options={EMAIL_TYPES}
@@ -382,6 +386,8 @@ export default function ContactEditForm({
             action={<AddRowButton onClick={addAddress} />}
           >
             {data.addresses.map((a, i) => (
+              // Index key: stateless controlled rows; no id, may repeat.
+              // eslint-disable-next-line @eslint-react/no-array-index-key
               <div key={i} className="space-y-2 border border-border rounded-md p-3">
                 <div className="flex gap-2 items-center">
                   <TypeSelect
@@ -447,6 +453,8 @@ export default function ContactEditForm({
             action={<AddRowButton onClick={addUrl} />}
           >
             {data.urls.map((url, i) => (
+              // Index key: stateless controlled rows; no id, may repeat.
+              // eslint-disable-next-line @eslint-react/no-array-index-key
               <div key={i} className="flex gap-2">
                 <input
                   type="url"
@@ -501,6 +509,8 @@ export default function ContactEditForm({
             action={<AddRowButton onClick={addCustomField} />}
           >
             {data.customFields.map((cf, i) => (
+              // Index key: stateless controlled rows; no id, may repeat.
+              // eslint-disable-next-line @eslint-react/no-array-index-key
               <div key={i} className="flex gap-2 items-start">
                 <input
                   type="text"

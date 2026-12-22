@@ -1,4 +1,4 @@
-import { createContext, useContext, useState } from 'react';
+import { createContext, use, useState } from 'react';
 import type { Note } from '@dave/shared';
 
 interface DragState {
@@ -22,7 +22,7 @@ export function NoteDragProvider({ children }: { children: React.ReactNode }) {
   const [dragging, setDragging] = useState<DragState | null>(null);
 
   return (
-    <NoteDragContext.Provider
+    <NoteDragContext
       value={{
         dragging,
         startDrag: (note, onMove) => setDragging({ note, onMove }),
@@ -30,8 +30,8 @@ export function NoteDragProvider({ children }: { children: React.ReactNode }) {
       }}
     >
       {children}
-    </NoteDragContext.Provider>
+    </NoteDragContext>
   );
 }
 
-export const useNoteDrag = () => useContext(NoteDragContext);
+export const useNoteDrag = () => use(NoteDragContext);

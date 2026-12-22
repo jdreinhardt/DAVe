@@ -1,4 +1,4 @@
-import { createContext, useContext, useState } from 'react';
+import { createContext, use, useState } from 'react';
 
 interface CollectionVisibilityValue {
   hiddenAddressBooks: Set<string>;
@@ -46,12 +46,12 @@ function withId(set: Set<string>, id: string, present: boolean): Set<string> {
 }
 
 export function CollectionVisibilityProvider({ children }: { children: React.ReactNode }) {
-  const [hiddenAddressBooks, setHiddenAddressBooks] = useState<Set<string>>(new Set());
-  const [hiddenCalendars, setHiddenCalendars] = useState<Set<string>>(new Set());
-  const [hiddenCalendarTasks, setHiddenCalendarTasks] = useState<Set<string>>(new Set());
-  const [hiddenCalendarJournals, setHiddenCalendarJournals] = useState<Set<string>>(new Set());
-  const [hiddenTaskCollections, setHiddenTaskCollections] = useState<Set<string>>(new Set());
-  const [hiddenVJournalCollections, setHiddenVJournalCollections] = useState<Set<string>>(new Set());
+  const [hiddenAddressBooks, setHiddenAddressBooks] = useState<Set<string>>(() => new Set());
+  const [hiddenCalendars, setHiddenCalendars] = useState<Set<string>>(() => new Set());
+  const [hiddenCalendarTasks, setHiddenCalendarTasks] = useState<Set<string>>(() => new Set());
+  const [hiddenCalendarJournals, setHiddenCalendarJournals] = useState<Set<string>>(() => new Set());
+  const [hiddenTaskCollections, setHiddenTaskCollections] = useState<Set<string>>(() => new Set());
+  const [hiddenVJournalCollections, setHiddenVJournalCollections] = useState<Set<string>>(() => new Set());
 
   // The parent calendar toggle cascades to its sub-layers: hiding a calendar hides
   // its events, tasks, and journals; showing it shows all three. The nested Tasks /
@@ -64,7 +64,7 @@ export function CollectionVisibilityProvider({ children }: { children: React.Rea
   };
 
   return (
-    <CollectionVisibilityContext.Provider
+    <CollectionVisibilityContext
       value={{
         hiddenAddressBooks,
         hiddenCalendars,
@@ -89,12 +89,12 @@ export function CollectionVisibilityProvider({ children }: { children: React.Rea
       }}
     >
       {children}
-    </CollectionVisibilityContext.Provider>
+    </CollectionVisibilityContext>
   );
 }
 
 export function useCollectionVisibility() {
-  const ctx = useContext(CollectionVisibilityContext);
+  const ctx = use(CollectionVisibilityContext);
   if (!ctx) throw new Error('useCollectionVisibility must be used within CollectionVisibilityProvider');
   return ctx;
 }
