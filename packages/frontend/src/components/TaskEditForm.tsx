@@ -2,6 +2,7 @@ import { useState, useEffect, useRef } from 'react';
 import { Plus, Trash2, ChevronDown, ChevronUp } from 'lucide-react';
 import type { Calendar, Task, TaskJson, AlarmJson, RecurrenceRule } from '@dave/shared';
 import { cn } from '../lib/utils';
+import { dateOnly } from '../lib/calendarLayers';
 import { RecurrenceEditor } from './RecurrenceEditor.js';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
@@ -124,7 +125,7 @@ function isDatetime(iso: string | null): boolean {
 
 function isoToDateInput(iso: string | null): string {
   if (!iso) return '';
-  return iso.substring(0, 10);
+  return dateOnly(iso);
 }
 
 function isoToDatetimeInput(iso: string | null): string {

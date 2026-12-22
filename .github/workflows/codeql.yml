@@ -1,0 +1,55 @@
+name: CodeQL
+
+# Code scanning, checked in rather than left to GitHub's default setup. Default
+# setup skips pull requests from forks, so outside contributions were only
+# scanned after they merged. Default setup must stay off in the repo settings
+# (Settings > Code security > CodeQL analysis): while it is on, GitHub rejects
+# the results this workflow uploads.
+#
+# Pushes to main and next keep each branch's alert baseline current, which is
+# what a PR's results are compared against. The weekly run picks up new
+# queries even when nothing has been pushed.
+on:
+  push:
+    branches: [main, next]
+  pull_request:
+    branches: [main, next]
+  schedule:
+    - cron: '23 4 * * 1'
+
+concurrency:
+  group: codeql-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions: {}
+
+jobs:
+  analyze:
+    name: Analyze (${{ matrix.language }})
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      # Uploading results. A fork PR's token is read-only regardless; GitHub
+      # accepts code scanning results from those runs for public repositories.
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        # The same languages default setup scanned. `actions` covers the
+        # workflow files themselves.
+        language: [actions, javascript-typescript]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # build-mode none: neither language needs a build to be analyzed, so no
+      # dependencies are installed and no project code runs here.
+      - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+
+      - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          category: '/language:${{ matrix.language }}'

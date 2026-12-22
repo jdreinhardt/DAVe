@@ -5,7 +5,14 @@
 // re-deriving.
 
 import type { Task, TaskJson } from '@dave/shared';
-import { dateOnly, applyNewDate, dateStrToUtc, addDaysToDateStr, daysBetween } from './calendarLayers';
+import {
+  dateOnly,
+  applyNewDate,
+  dateStrToUtc,
+  addDaysToDateStr,
+  daysBetween,
+  localDateStr,
+} from './calendarLayers';
 
 // ── Zoom levels ───────────────────────────────────────────────────────────────
 
@@ -61,10 +68,7 @@ export interface GanttWindow {
  * east of UTC once local time passes midnight-UTC.
  */
 export function localTodayStr(now: Date = new Date()): string {
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, '0');
-  const d = String(now.getDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
+  return localDateStr(now);
 }
 
 /** Floor a date string back to the preceding Monday / 1st of the month. */
