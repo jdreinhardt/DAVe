@@ -178,10 +178,10 @@ export default function TaskEditForm({
   const [status, setStatus] = useState<string>(initial.status ?? 'NEEDS-ACTION');
   const [hasPriority, setHasPriority] = useState(initial.priority != null);
   const [priority, setPriority] = useState<number>(initial.priority ?? 5);
-  const [dtstartStr, setDtstartStr] = useState(isoToDateInput(initial.dtstart));
-  const [dueAllDay, setDueAllDay] = useState(!isDatetime(initial.due));
-  const [dueDateStr, setDueDateStr] = useState(isoToDateInput(initial.due));
-  const [dueDatetimeStr, setDueDatetimeStr] = useState(
+  const [dtstartStr, setDtstartStr] = useState(() => isoToDateInput(initial.dtstart));
+  const [dueAllDay, setDueAllDay] = useState(() => !isDatetime(initial.due));
+  const [dueDateStr, setDueDateStr] = useState(() => isoToDateInput(initial.due));
+  const [dueDatetimeStr, setDueDatetimeStr] = useState(() =>
     isDatetime(initial.due) ? isoToDatetimeInput(initial.due) : '',
   );
   const [percentComplete, setPercentComplete] = useState<number>(initial.percentComplete ?? 0);
@@ -485,6 +485,8 @@ export default function TaskEditForm({
             </div>
             {alarms.map((alarm, i) => (
               <AlarmRow
+                // Index key: stateless controlled rows; no id, may repeat.
+                // eslint-disable-next-line @eslint-react/no-array-index-key
                 key={i}
                 alarm={alarm}
                 onChange={(patch) => updateAlarm(i, patch)}

@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect } from 'react';
+import { createContext, use, useEffect } from 'react';
 
 /**
  * Lets a page override the title in the mobile app header (AppLayout), which
@@ -11,11 +11,11 @@ import { createContext, useContext, useEffect } from 'react';
  */
 const MobileHeaderContext = createContext<(title: string | null) => void>(() => {});
 
-export const MobileHeaderProvider = MobileHeaderContext.Provider;
+export const MobileHeaderProvider = MobileHeaderContext;
 
 /** Push `title` into the mobile header; restores the default on unmount. */
 export function useMobileHeaderTitle(title: string | null) {
-  const setTitle = useContext(MobileHeaderContext);
+  const setTitle = use(MobileHeaderContext);
   useEffect(() => {
     setTitle(title);
     return () => setTitle(null);

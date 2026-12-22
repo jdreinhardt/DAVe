@@ -50,6 +50,8 @@ docker compose up -d
 
 ### Node
 
+Requires Node 26 or later.
+
 ```bash
 npm install
 npm run build
@@ -637,7 +639,7 @@ DAVe reads and writes vCard 3.0 and preserves all unknown properties and paramet
 
 ---
 
-**Stack:** Node 22 · Fastify · React 19 · Vite · Tailwind v4 · TypeScript  
+**Stack:** Node 26 · Fastify · React 19 · Vite · Tailwind v4 · TypeScript  
 **DAV:** [tsdav](https://github.com/natelindev/tsdav) · [ical.js](https://github.com/kewisch/ical.js)
 
 ***Disclaimer***: This project is almost entirely vibe-coded with [Claude Code](https://claude.com/product/claude-code). It has been thoroughly tested with my real data and calendars, but that doesn't mean I have caught everything. If you find issues please open a bug report.

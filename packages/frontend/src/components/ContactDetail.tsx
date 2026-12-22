@@ -1,3 +1,5 @@
+/* eslint-disable @eslint-react/no-array-index-key -- read-only render of a contact: rows are never
+   reordered here, have no id, and may legitimately repeat, so position is the stable key. */
 import { useState } from 'react';
 import { Mail, MessageSquare, Phone, MapPin, Globe, Cake, StickyNote, Tag, User } from 'lucide-react';
 import type { Contact, VCardAddress } from '@dave/shared';

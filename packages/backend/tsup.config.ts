@@ -4,7 +4,7 @@ export default defineConfig({
   entry: ['src/server.ts'],
   format: ['esm'],
   platform: 'node',
-  // node:sqlite is a Node 22+ built-in. Mark it external so tsup/esbuild
+  // node:sqlite is a Node built-in. Mark it external so tsup/esbuild
   // preserves the "node:" prefix in the output instead of stripping it.
   external: ['node:sqlite'],
   // @dave/shared is a workspace package with no build step (its exports point at

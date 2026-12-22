@@ -79,7 +79,7 @@ Settings are persisted server-side (`user_settings` table) via `/api/settings` a
 
 ## Common commands
 
-Requires Node 22.12+ (the project uses the built-in `node:sqlite`, and Vitest needs ≥22.12; CI and the Docker image use Node 22). Integration and e2e suites also need Docker + Docker Compose.
+Requires Node 26 (the project uses the built-in `node:sqlite`). CI and the Docker images use Node 26, and `engines` in the root `package.json` says so; it's the only version the suites run on. Integration and e2e suites also need Docker + Docker Compose.
 
 ```
 npm ci                            # install all workspaces exactly as locked (use this to verify)
@@ -180,7 +180,7 @@ The project is pre-1.0 with a small user base. When weighing a hardening change,
 - **Docker build context is an allowlist** (`.dockerignore`): only the root manifests, `tsconfig.json` and `packages/` reach the builder, minus host `node_modules`/`dist`. If the image needs a new file, re-include it there deliberately; don't widen the allowlist to `.`.
 - **CI workflows.** Keep `permissions:` least-privilege per job. Use `npm ci`. Never use `pull_request_target`, and never interpolate `${{ }}` expressions holding user-controlled values (branch/tag names, PR titles) directly into `run:` scripts; pass them through `env:`. No image is published without the `check` job passing. Pin any newly added action to a full commit SHA. Code scanning runs from `codeql.yml`, so GitHub's CodeQL default setup stays off (it skips fork PRs, and while on it rejects the workflow's results).
 - **Vulnerable dependencies** are handled in manual, verified batches, one PR per batch. Don't add Dependabot auto-update config (`.github/dependabot.yml`); unreviewed PRs stacking up is the failure mode to avoid.
-- **Prefer an in-range lockfile refresh or bumping the direct parent over npm `overrides`.** Overrides have broken `npm ci` here before. The one current override, `tsup > esbuild`, exists to pull in a patched esbuild; drop it once tsup's own range includes the fix, and verify any override change with a clean `npm ci`.
+- **Prefer an in-range lockfile refresh or bumping the direct parent over npm `overrides`.** Overrides have broken `npm ci` here before. There are none today (the old `tsup > esbuild` one went when tsup 9 started depending on a patched esbuild itself); if one becomes unavoidable, verify it with a clean `npm ci`.
 - **No upstream fix?** Flag it as accepted risk (and record it in `SECURITY.md`) instead of overriding it.
 
 ## Docs and optional modes
