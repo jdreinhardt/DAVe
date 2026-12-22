@@ -10,7 +10,7 @@ import Fastify from 'fastify';
 import fastifyCookie from '@fastify/cookie';
 import fastifyStatic from '@fastify/static';
 import fastifyRateLimit from '@fastify/rate-limit';
-import { isOidcEnabled, loadConfig, trustProxyValue } from './config.js';
+import { globalRateLimitOptions, isOidcEnabled, loadConfig, trustProxyValue } from './config.js';
 import { initDavBase } from './lib/dav.js';
 import { getDb } from './db/index.js';
 import { getCacheDb } from './db/cache.js';
@@ -84,14 +84,11 @@ if (isOidcEnabled(config)) {
 
 await app.register(fastifyCookie);
 
-// Loose global cap as a backstop; the login route tightens this further via its
-// own route-level config (see routes/auth.ts). Keys on the client IP — behind a
-// proxy this is the X-Forwarded-For address only when TRUST_PROXY is enabled.
-await app.register(fastifyRateLimit, {
-  global: true,
-  max: 1000,
-  timeWindow: '1 minute',
-});
+// Loose global cap as a backstop (RATE_LIMIT_MAX); the login route tightens this
+// further via its own route-level config (see routes/auth.ts). Keys on the client
+// IP — behind a proxy this is the X-Forwarded-For address only when TRUST_PROXY
+// is enabled.
+await app.register(fastifyRateLimit, globalRateLimitOptions(config));
 
 await app.register(sessionPlugin, { config, db });
 

@@ -54,6 +54,32 @@ describe('DAV_BASE_URL normalization', () => {
   });
 });
 
+describe('RATE_LIMIT_MAX', () => {
+  const BASE = { DAV_BASE_URL: 'http://radicale:5232' };
+
+  it('defaults to 1000 requests per minute', () => {
+    expect(load(BASE).RATE_LIMIT_MAX).toBe(1000);
+  });
+
+  it('accepts a positive integer', () => {
+    expect(load({ ...BASE, RATE_LIMIT_MAX: '20000' }).RATE_LIMIT_MAX).toBe(20000);
+  });
+
+  it('treats an empty value as unset', () => {
+    expect(load({ ...BASE, RATE_LIMIT_MAX: '' }).RATE_LIMIT_MAX).toBe(1000);
+  });
+
+  // Zero or a negative number would not mean "off"; refuse it rather than guess.
+  it.each(['0', '-5', '1.5', 'lots'])('rejects %s', (value) => {
+    const exit = vi.spyOn(process, 'exit').mockImplementation((() => {
+      throw new Error('exited');
+    }) as never);
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    expect(() => load({ ...BASE, RATE_LIMIT_MAX: value })).toThrow('exited');
+    expect(exit).toHaveBeenCalledWith(1);
+  });
+});
+
 describe('TRUST_PROXY_IPS', () => {
   const BASE = { DAV_BASE_URL: 'http://radicale:5232' };
 

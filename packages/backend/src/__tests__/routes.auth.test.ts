@@ -1,8 +1,9 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import fastifyRateLimit from '@fastify/rate-limit';
-import { buildApp } from './helpers.js';
+import { buildApp, testConfig } from './helpers.js';
 import { authRoutes } from '../routes/auth.js';
 import { COOKIE_NAME } from '../plugins/session.js';
+import { globalRateLimitOptions } from '../config.js';
 
 vi.mock('../lib/dav.js', () => ({
   discoverAndValidate: vi.fn(),
@@ -127,38 +128,66 @@ describe('POST /api/auth/login', () => {
   });
 });
 
-describe('POST /api/auth/login rate limiting', () => {
-  let app: Awaited<ReturnType<typeof buildApp>>;
+describe('rate limiting', () => {
+  let app: Awaited<ReturnType<typeof buildApp>> | undefined;
 
-  beforeEach(async () => {
-    vi.mocked(discoverAndValidate).mockReset();
-    // Register the limiter before the route so the route-level config takes
-    // effect. The high global cap ensures only the per-route max governs here.
+  // Registers the limiter the way server.ts does, before the routes so their
+  // route-level config takes effect, plus a plain route under the global cap.
+  async function appWithGlobalCap(max: number) {
     app = await buildApp(async (a, cfg, db) => {
-      await a.register(fastifyRateLimit, { global: true, max: 1000, timeWindow: '1 minute' });
+      await a.register(
+        fastifyRateLimit,
+        globalRateLimitOptions({ ...testConfig, RATE_LIMIT_MAX: max }),
+      );
       await a.register(authRoutes, { config: cfg, db });
+      a.get('/ping', async () => ({ ok: true }));
     });
+    return app;
+  }
+
+  beforeEach(() => {
+    vi.mocked(discoverAndValidate).mockReset();
+    vi.mocked(discoverAndValidate).mockRejectedValue(new Error('Request failed with status 401'));
   });
 
   afterEach(async () => {
-    await app.close();
+    await app?.close();
+    app = undefined;
   });
 
-  it('returns 429 once the per-route login limit (10/window) is exceeded', async () => {
-    vi.mocked(discoverAndValidate).mockRejectedValue(new Error('Request failed with status 401'));
-    const attempt = () =>
-      app.inject({
-        method: 'POST',
-        url: '/api/auth/login',
-        payload: { username: 'alice', password: 'wrong' },
-      });
+  const login = (a: NonNullable<typeof app>) =>
+    a.inject({
+      method: 'POST',
+      url: '/api/auth/login',
+      payload: { username: 'alice', password: 'wrong' },
+    });
 
+  it('returns 429 once the per-route login limit (10/window) is exceeded', async () => {
+    const a = await appWithGlobalCap(1000);
     // The first 10 attempts reach the handler and fail with 401.
     for (let i = 0; i < 10; i++) {
-      expect((await attempt()).statusCode).toBe(401);
+      expect((await login(a)).statusCode).toBe(401);
     }
     // The 11th is rejected by the limiter before reaching the handler.
-    expect((await attempt()).statusCode).toBe(429);
+    expect((await login(a)).statusCode).toBe(429);
+  });
+
+  // RATE_LIMIT_MAX is the operator's knob for the backstop only. Raising it must
+  // never loosen the credential throttle.
+  it('keeps the login limit at 10 however high RATE_LIMIT_MAX is set', async () => {
+    const a = await appWithGlobalCap(1_000_000);
+    for (let i = 0; i < 10; i++) {
+      expect((await login(a)).statusCode).toBe(401);
+    }
+    expect((await login(a)).statusCode).toBe(429);
+  });
+
+  it('caps other routes at RATE_LIMIT_MAX per window', async () => {
+    const a = await appWithGlobalCap(3);
+    for (let i = 0; i < 3; i++) {
+      expect((await a.inject({ method: 'GET', url: '/ping' })).statusCode).toBe(200);
+    }
+    expect((await a.inject({ method: 'GET', url: '/ping' })).statusCode).toBe(429);
   });
 });
 

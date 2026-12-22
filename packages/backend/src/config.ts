@@ -73,6 +73,13 @@ const schema = z.object({
     emptyAsUndefined,
     z.string().default('loopback,uniquelocal'),
   ),
+  // Requests per minute per client IP across the whole app, a backstop against
+  // floods. A page load is dozens of requests, so this sits well above normal
+  // use. It does not touch the login throttle (10 per 15 minutes per IP), which
+  // is fixed in routes/auth.ts on purpose. Raise it when many users share one
+  // address (behind a proxy without TRUST_PROXY) or for the e2e suite, which
+  // drives eight browsers from one IP.
+  RATE_LIMIT_MAX: z.preprocess(emptyAsUndefined, z.coerce.number().int().positive().default(1000)),
   NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
   // Path to the compiled frontend build; used in production to serve the SPA.
   FRONTEND_DIST: z.string().optional(),
@@ -192,6 +199,11 @@ export function isOidcEnabled(config: Config): boolean {
  */
 export function trustProxyValue(config: Config): string | false {
   return config.TRUST_PROXY ? config.TRUST_PROXY_IPS : false;
+}
+
+/** Options for the app-wide @fastify/rate-limit registration (see server.ts). */
+export function globalRateLimitOptions(config: Config) {
+  return { global: true, max: config.RATE_LIMIT_MAX, timeWindow: '1 minute' } as const;
 }
 
 export function loadConfig(): Config {
