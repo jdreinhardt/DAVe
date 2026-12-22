@@ -8,8 +8,8 @@ Release version: 0.4.0
 - [ ] Agenda view in Calendar
 - [ ] Settings additions
   - [ ] Specify timezone (default to system local)
-  - [ ] Time view (12/24h)
-  - [ ] Start of week (Sunday/Monday)
+  - [x] Time view (12/24h)
+  - [x] Start of week (Sunday/Monday)
 - [ ] Automatically generated birthday calendar
   - [ ] Update calendar when contact is updated
   - [ ] Option for calendar per address book or single calendar

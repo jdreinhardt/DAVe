@@ -10,7 +10,7 @@ import { useSettings } from '../contexts/Settings';
 import { useIsMobile } from '../hooks/useIsMobile';
 import { VIEW_NAV_ITEMS, useViewCapabilities, isViewSupported } from '../hooks/useViewNavItems';
 import SegmentedControl from './SegmentedControl';
-import type { SortBy, SortDir, ContactSubtitleField, MapService, DarkMode, TaskLayout, NotesView, JournalsView, CalendarTaskDate, CalendarLayerToggle, CalendarDefaultView, HomeView } from '../contexts/Settings';
+import type { SortBy, SortDir, ContactSubtitleField, MapService, DarkMode, TaskLayout, NotesView, JournalsView, CalendarTaskDate, CalendarLayerToggle, CalendarDefaultView, WeekStart, TimeFormat, HomeView } from '../contexts/Settings';
 
 const LAYER_TOGGLE_OPTIONS = [
   { value: 'on'  as CalendarLayerToggle, label: 'On',  icon: <Eye className="h-3.5 w-3.5" /> },
@@ -51,7 +51,7 @@ const SELECT_CLASS =
   'flex-1 rounded-md border border-input bg-background px-2 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-ring';
 
 export default function SettingsModal({ onClose }: SettingsModalProps) {
-  const { contactSort, updateContactSort, contactSubtitleField, updateContactSubtitleField, mapService, updateMapService, darkMode, updateDarkMode, taskDefaultLayout, updateTaskDefaultLayout, notesDefaultView, updateNotesDefaultView, journalsDefaultView, updateJournalsDefaultView, calendarTaskDate, updateCalendarTaskDate, calendarShowTasks, updateCalendarShowTasks, calendarShowJournals, updateCalendarShowJournals, calendarDefaultView, updateCalendarDefaultView, homeView, updateHomeView } =
+  const { contactSort, updateContactSort, contactSubtitleField, updateContactSubtitleField, mapService, updateMapService, darkMode, updateDarkMode, taskDefaultLayout, updateTaskDefaultLayout, notesDefaultView, updateNotesDefaultView, journalsDefaultView, updateJournalsDefaultView, calendarTaskDate, updateCalendarTaskDate, calendarShowTasks, updateCalendarShowTasks, calendarShowJournals, updateCalendarShowJournals, calendarDefaultView, updateCalendarDefaultView, weekStart, updateWeekStart, timeFormat, updateTimeFormat, homeView, updateHomeView } =
     useSettings();
   const isMobile = useIsMobile();
   const caps = useViewCapabilities();
@@ -69,6 +69,8 @@ export default function SettingsModal({ onClose }: SettingsModalProps) {
   const [showTasks, setShowTasks] = useState<CalendarLayerToggle>(calendarShowTasks);
   const [showJournals, setShowJournals] = useState<CalendarLayerToggle>(calendarShowJournals);
   const [calView, setCalView] = useState<CalendarDefaultView>(calendarDefaultView);
+  const [weekStartDay, setWeekStartDay] = useState<WeekStart>(weekStart);
+  const [timeFmt, setTimeFmt] = useState<TimeFormat>(timeFormat);
   const [home, setHome] = useState<HomeView>(homeView);
 
   // Only offer views the account can actually reach. The saved value stays in the
@@ -89,6 +91,8 @@ export default function SettingsModal({ onClose }: SettingsModalProps) {
     updateCalendarShowTasks(showTasks);
     updateCalendarShowJournals(showJournals);
     updateCalendarDefaultView(calView);
+    updateWeekStart(weekStartDay);
+    updateTimeFormat(timeFmt);
     updateHomeView(home);
     onClose();
   };
@@ -106,6 +110,8 @@ export default function SettingsModal({ onClose }: SettingsModalProps) {
     showTasks !== calendarShowTasks ||
     showJournals !== calendarShowJournals ||
     calView !== calendarDefaultView ||
+    weekStartDay !== weekStart ||
+    timeFmt !== timeFormat ||
     home !== homeView;
 
   return (
@@ -232,6 +238,31 @@ export default function SettingsModal({ onClose }: SettingsModalProps) {
                       { value: 'dayGridMonth', label: 'Month', icon: <CalendarDays className="h-3.5 w-3.5" /> },
                       { value: 'timeGridWeek', label: 'Week',  icon: <CalendarRange className="h-3.5 w-3.5" /> },
                       { value: 'timeGridDay',  label: 'Day',   icon: <CalendarClock className="h-3.5 w-3.5" /> },
+                    ]}
+                  />
+                </SettingRow>
+
+                <SettingRow label="Week starts on">
+                  <SegmentedControl<WeekStart>
+                    value={weekStartDay}
+                    onChange={setWeekStartDay}
+                    options={[
+                      { value: 'auto',     label: 'Auto', title: "Follow the browser's language" },
+                      { value: 'saturday', label: 'Saturday' },
+                      { value: 'sunday',   label: 'Sunday' },
+                      { value: 'monday',   label: 'Monday' },
+                    ]}
+                  />
+                </SettingRow>
+
+                <SettingRow label="Time format">
+                  <SegmentedControl<TimeFormat>
+                    value={timeFmt}
+                    onChange={setTimeFmt}
+                    options={[
+                      { value: 'auto', label: 'Auto', title: "Follow the browser's language" },
+                      { value: '12h', label: '12-hour', title: 'For example 3:30 PM' },
+                      { value: '24h', label: '24-hour', title: 'For example 15:30' },
                     ]}
                   />
                 </SettingRow>

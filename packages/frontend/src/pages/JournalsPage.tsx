@@ -50,6 +50,7 @@ import {
   ToolbarPrimaryEnd,
 } from '../components/ToolbarFilters';
 import { useSettings } from '../contexts/Settings';
+import { calendarFormat } from '../lib/calendarFormat';
 
 // ── localStorage helpers ──────────────────────────────────────────────────────
 
@@ -839,6 +840,9 @@ function JournalCalendarView({
   onDatesSet: (from: string, to: string) => void;
   calendarRef: React.RefObject<FullCalendar | null>;
 }) {
+  const { weekStart, timeFormat } = useSettings();
+  const fmt = calendarFormat(weekStart, timeFormat);
+
   const events: EventInput[] = useMemo(
     () =>
       journals.map((j) => {
@@ -905,6 +909,8 @@ function JournalCalendarView({
         plugins={[dayGridPlugin, interactionPlugin]}
         initialView="dayGridMonth"
         headerToolbar={{ left: 'prev,next today', center: 'title', right: '' }}
+        locale={fmt.locale}
+        firstDay={fmt.firstDay}
         buttonText={{ today: 'Today' }}
         events={events}
         eventContent={renderEventContent}

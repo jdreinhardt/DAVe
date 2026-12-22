@@ -60,6 +60,11 @@ export const CALENDAR_LAYER_TOGGLE = ['on', 'off'] as const;
 // FullCalendar view names the Calendar page opens in. Must stay in sync with the
 // views CalendarPage registers in its toolbar.
 export const CALENDAR_DEFAULT_VIEWS = ['dayGridMonth', 'timeGridWeek', 'timeGridDay'] as const;
+// First column of the calendar grids, and the clock used in the calendar views.
+// 'auto' follows the browser's language, like date formatting does everywhere
+// in the app.
+export const WEEK_STARTS = ['auto', 'sunday', 'monday', 'saturday'] as const;
+export const TIME_FORMATS = ['auto', '12h', '24h'] as const;
 // Which top-level view "/" redirects to after login. Values are route paths
 // without the leading slash.
 export const HOME_VIEWS = ['contacts', 'calendar', 'tasks', 'notes', 'journals'] as const;
@@ -75,6 +80,8 @@ export type JournalsView = (typeof JOURNALS_VIEWS)[number];
 export type CalendarTaskDate = (typeof CALENDAR_TASK_DATES)[number];
 export type CalendarLayerToggle = (typeof CALENDAR_LAYER_TOGGLE)[number];
 export type CalendarDefaultView = (typeof CALENDAR_DEFAULT_VIEWS)[number];
+export type WeekStart = (typeof WEEK_STARTS)[number];
+export type TimeFormat = (typeof TIME_FORMATS)[number];
 export type HomeView = (typeof HOME_VIEWS)[number];
 
 // ── Collections ───────────────────────────────────────────────────────────────
