@@ -62,7 +62,8 @@ packages/frontend/src/
                                and parsing), timeZone.ts (display zone, luxon), calendarViews.ts
                                (custom FullCalendar views: the Agenda), utils.ts
 packages/frontend/vite-plugins/ Vite plugins run at build time: thirdPartyLicenses.ts writes
-                               third-party-licenses.{json,txt} from the modules actually bundled
+                               third-party-licenses.{json,txt} from the modules actually bundled,
+                               plus LICENSE.txt (the root LICENSE; the build fails without it)
 packages/frontend/public/      favicons, home-screen icons, manifest.webmanifest (generated
                                from assets/dave-logo.svg by `npm run gen:icons`; outputs committed)
 assets/                        Master logo SVG
@@ -143,7 +144,7 @@ The project is **AGPL-3.0-only**. This shapes dependency choices:
 - **FullCalendar premium plugins are off the table** (resource timeline, scheduler, etc. are commercial). If a feature needs premium-plugin behavior, build it custom — the gantt view (`TaskGantt.tsx` + `lib/gantt.ts`) is the precedent.
 - `ical.js` is MPL-2.0: fine as a dependency, but if its source files are ever vendored and modified, those files stay MPL.
 - The login page and Settings → About link to the source repo; AGPL §13 requires that offer to network users. Don't remove either.
-- Bundled third-party licenses are listed in Settings → About from `third-party-licenses.json`, which the build generates (`packages/frontend/vite-plugins/thirdPartyLicenses.ts`). Nothing to maintain by hand; a new dependency shows up on the next build.
+- Bundled third-party licenses are listed in Settings → About from `third-party-licenses.json`, which the build generates (`packages/frontend/vite-plugins/thirdPartyLicenses.ts`). Nothing to maintain by hand; a new dependency shows up on the next build. The same plugin ships the root `LICENSE` as `/LICENSE.txt`, which is why `.dockerignore` and the Dockerfile let that one file in.
 
 ## Library hard rules
 

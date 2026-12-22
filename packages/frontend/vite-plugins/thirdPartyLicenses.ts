@@ -13,6 +13,8 @@ import type { Plugin } from 'vite';
  *   third-party-licenses.json  name, version, licence, homepage per package
  *                              (the list in Settings → About)
  *   third-party-licenses.txt   the same, with each package's full licence text
+ *   LICENSE.txt                DAVe's own licence (the AGPL), copied from the
+ *                              repository root so every build and image carries it
  *
  * The list comes from the modules that actually ended up in the bundle, not
  * from package.json, so transitive dependencies are covered and build-only
@@ -84,7 +86,10 @@ function homepageOf(pkg: PackageJson): string | null {
   const url = pkg.homepage ?? repo ?? null;
   if (!url) return null;
   // "git+https://github.com/x/y.git" and "github:x/y" → a browsable URL.
-  const cleaned = url.replace(/^git\+/, '').replace(/\.git$/, '').replace(/^git:\/\//, 'https://');
+  const cleaned = url
+    .replace(/^git\+/, '')
+    .replace(/\.git$/, '')
+    .replace(/^git:\/\//, 'https://');
   if (/^github:/.test(cleaned)) return `https://github.com/${cleaned.slice('github:'.length)}`;
   if (/^[\w.-]+\/[\w.-]+$/.test(cleaned)) return `https://github.com/${cleaned}`;
   return /^https?:\/\//.test(cleaned) ? cleaned : null;
@@ -145,6 +150,26 @@ export function collectLicenses(packageDirs: Iterable<string>): {
   return { packages: entries.map((e) => e.pkg), text };
 }
 
+/** The repository's LICENSE, relative to the frontend package (the Vite root). */
+const APP_LICENSE = '../../LICENSE';
+
+/**
+ * Reads DAVe's own licence text. Throws rather than building without it: the
+ * AGPL asks for a copy of the licence to go with every copy of the program, and
+ * a build that silently dropped it would ship that way. In Docker, the file has
+ * to be in the build context and copied in by the Dockerfile.
+ */
+export function readAppLicense(file: string): string {
+  if (!existsSync(file)) {
+    throw new Error(`DAVe's LICENSE was not found at ${file}; the build must include it.`);
+  }
+  const text = readFileSync(file, 'utf8');
+  if (!text.includes('GNU AFFERO GENERAL PUBLIC LICENSE')) {
+    throw new Error(`${file} is not the GNU AGPL text DAVe is licensed under.`);
+  }
+  return text;
+}
+
 export function thirdPartyLicenses(): Plugin {
   let root = process.cwd();
   return {
@@ -173,6 +198,11 @@ export function thirdPartyLicenses(): Plugin {
         source: JSON.stringify(packages, null, 2) + '\n',
       });
       this.emitFile({ type: 'asset', fileName: 'third-party-licenses.txt', source: text + '\n' });
+      this.emitFile({
+        type: 'asset',
+        fileName: 'LICENSE.txt',
+        source: readAppLicense(path.resolve(root, APP_LICENSE)),
+      });
     },
   };
 }

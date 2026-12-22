@@ -8,6 +8,9 @@
 !package.json
 !package-lock.json
 !tsconfig.json
+# The frontend build copies it into the image as public/LICENSE.txt (the AGPL
+# asks for the licence to travel with every copy); the build fails without it.
+!LICENSE
 !packages/
 
 # Host build output and installs inside the allowed tree. Letting them in would

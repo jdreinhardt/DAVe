@@ -12,6 +12,8 @@ RUN npm ci
 COPY packages/shared   ./packages/shared
 COPY packages/backend  ./packages/backend
 COPY packages/frontend ./packages/frontend
+# The frontend build ships this as LICENSE.txt and fails without it.
+COPY LICENSE ./
 RUN npm run build
 
 # Strip devDependencies so only production node_modules are copied to the

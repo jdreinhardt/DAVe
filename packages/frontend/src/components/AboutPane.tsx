@@ -12,6 +12,8 @@ interface ThirdPartyPackage {
 // Written next to index.html by the build (vite-plugins/thirdPartyLicenses.ts).
 const LICENSES_JSON = '/third-party-licenses.json';
 const LICENSES_TXT = '/third-party-licenses.txt';
+// DAVe's own AGPL text, served locally so every deployment and fork links its own copy.
+const APP_LICENSE_TXT = '/LICENSE.txt';
 
 async function fetchThirdPartyPackages(): Promise<ThirdPartyPackage[]> {
   const res = await fetch(LICENSES_JSON);
@@ -68,7 +70,7 @@ export default function AboutPane() {
             Source code
           </a>
           <a
-            href={`${SOURCE_REPO_URL}/blob/main/LICENSE`}
+            href={APP_LICENSE_TXT}
             target="_blank"
             rel="noopener noreferrer"
             className={LINK_CLASS}

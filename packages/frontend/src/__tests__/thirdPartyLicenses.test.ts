@@ -3,7 +3,12 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { collectLicenses, packageDirFromModuleId } from '../../vite-plugins/thirdPartyLicenses';
+import { fileURLToPath } from 'node:url';
+import {
+  collectLicenses,
+  packageDirFromModuleId,
+  readAppLicense,
+} from '../../vite-plugins/thirdPartyLicenses';
 
 describe('packageDirFromModuleId', () => {
   it('finds the package a bundled file belongs to', () => {
@@ -71,5 +76,30 @@ describe('collectLicenses', () => {
     expect(text).toContain('BSD text');
     // A package without a license file still gets an entry saying what it declares.
     expect(text).toMatch(/bare 0\.1\.0\nLicense: ISC[\s\S]*declares "ISC"/);
+  });
+});
+
+describe('readAppLicense', () => {
+  let dir: string;
+  beforeAll(() => {
+    dir = mkdtempSync(path.join(tmpdir(), 'dave-app-license-'));
+  });
+  afterAll(() => rmSync(dir, { recursive: true, force: true }));
+
+  it("reads the repository's AGPL text", () => {
+    const repoLicense = fileURLToPath(new URL('../../../../LICENSE', import.meta.url));
+    expect(readAppLicense(repoLicense)).toMatch(/^\s*GNU AFFERO GENERAL PUBLIC LICENSE/);
+  });
+
+  // The build must fail rather than ship without the licence (e.g. a Docker
+  // build context that leaves LICENSE out).
+  it('fails when the file is missing', () => {
+    expect(() => readAppLicense(path.join(dir, 'LICENSE'))).toThrow(/not found/);
+  });
+
+  it('fails when the file is some other licence', () => {
+    const other = path.join(dir, 'OTHER');
+    writeFileSync(other, 'MIT License');
+    expect(() => readAppLicense(other)).toThrow(/not the GNU AGPL/);
   });
 });

@@ -41,6 +41,10 @@ test.describe('Settings modal', () => {
       'href',
       /github\.com\/.+\/DAVe$/,
     );
+    await expect(dialog.getByRole('link', { name: 'AGPL-3.0 license text' })).toHaveAttribute(
+      'href',
+      '/LICENSE.txt',
+    );
 
     const list = dialog.getByRole('list', { name: 'Third-party packages' });
     await expect(list.getByText('react-dom', { exact: true })).toBeVisible();
@@ -50,6 +54,10 @@ test.describe('Settings modal', () => {
     const res = await page.request.get('/third-party-licenses.txt');
     expect(res.ok()).toBeTruthy();
     expect(await res.text()).toContain('react-dom');
+    // And DAVe's own licence, which every copy of the program must carry.
+    const own = await page.request.get('/LICENSE.txt');
+    expect(own.ok()).toBeTruthy();
+    expect(await own.text()).toContain('GNU AFFERO GENERAL PUBLIC LICENSE');
   });
 });
 
