@@ -10,6 +10,7 @@ import type {
 } from '@dave/shared';
 import { cn } from '../lib/utils';
 import PhotoCropModal from './PhotoCropModal';
+import { DateInput } from './DatePicker';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -473,19 +474,19 @@ export default function ContactEditForm({
             <div className="grid grid-cols-2 gap-2">
               <div>
                 <label className={labelCls}>Birthday</label>
-                <input
-                  type="date"
+                <DateInput
+                  aria-label="Birthday"
                   value={data.birthday ?? ''}
-                  onChange={(e) => set('birthday', e.target.value || null)}
+                  onChange={(v) => set('birthday', v || null)}
                   className={inputCls}
                 />
               </div>
               <div>
                 <label className={labelCls}>Anniversary</label>
-                <input
-                  type="date"
+                <DateInput
+                  aria-label="Anniversary"
                   value={data.anniversary ?? ''}
-                  onChange={(e) => set('anniversary', e.target.value || null)}
+                  onChange={(v) => set('anniversary', v || null)}
                   className={inputCls}
                 />
               </div>

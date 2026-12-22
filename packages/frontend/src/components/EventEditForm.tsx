@@ -6,6 +6,7 @@ import { cn } from '../lib/utils';
 import { formatDateTime } from '../lib/dateFormat';
 import type { DateFormat } from '../lib/dateFormat';
 import { useDateFormat } from '../hooks/useDateFormat';
+import { DateInput, DateTimeInput } from './DatePicker';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -365,24 +366,19 @@ export default function EventEditForm({
               <div className="grid grid-cols-2 gap-3 mt-1">
                 <div>
                   <label className={labelCls}>Start</label>
-                  <input
-                    type={allDay ? 'date' : 'datetime-local'}
-                    value={startStr}
-                    onChange={(e) => setStartStr(e.target.value)}
-                    className={inputCls}
-                    required
-                  />
+                  {allDay ? (
+                    <DateInput aria-label="Start" value={startStr} onChange={setStartStr} className={inputCls} required />
+                  ) : (
+                    <DateTimeInput aria-label="Start" value={startStr} onChange={setStartStr} className={inputCls} required />
+                  )}
                 </div>
                 <div>
                   <label className={labelCls}>End{allDay ? ' (inclusive)' : ''}</label>
-                  <input
-                    type={allDay ? 'date' : 'datetime-local'}
-                    value={endStr}
-                    onChange={(e) => setEndStr(e.target.value)}
-                    min={startStr}
-                    className={inputCls}
-                    required
-                  />
+                  {allDay ? (
+                    <DateInput aria-label="End" value={endStr} onChange={setEndStr} min={startStr} className={inputCls} required />
+                  ) : (
+                    <DateTimeInput aria-label="End" value={endStr} onChange={setEndStr} min={startStr} className={inputCls} required />
+                  )}
                 </div>
               </div>
             </FormSection>

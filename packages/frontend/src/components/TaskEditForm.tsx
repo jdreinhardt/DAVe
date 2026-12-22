@@ -6,6 +6,7 @@ import { formatDateTime } from '../lib/dateFormat';
 import { useDateFormat } from '../hooks/useDateFormat';
 import { dateOnly } from '../lib/calendarLayers';
 import { RecurrenceEditor } from './RecurrenceEditor.js';
+import { DateInput, DateTimeInput } from './DatePicker';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -354,17 +355,17 @@ export default function TaskEditForm({
           </label>
         </div>
         {dueAllDay ? (
-          <input
-            type="date"
+          <DateInput
+            aria-label="Due"
             value={dueDateStr}
-            onChange={(e) => setDueDateStr(e.target.value)}
+            onChange={setDueDateStr}
             className="w-full rounded-md border border-input px-3 py-2 text-sm bg-background"
           />
         ) : (
-          <input
-            type="datetime-local"
+          <DateTimeInput
+            aria-label="Due"
             value={dueDatetimeStr}
-            onChange={(e) => setDueDatetimeStr(e.target.value)}
+            onChange={setDueDatetimeStr}
             className="w-full rounded-md border border-input px-3 py-2 text-sm bg-background"
           />
         )}
@@ -439,10 +440,10 @@ export default function TaskEditForm({
           {/* Start date */}
           <div>
             <label className="block text-sm font-medium mb-1">Start date</label>
-            <input
-              type="date"
+            <DateInput
+              aria-label="Start date"
               value={dtstartStr}
-              onChange={(e) => setDtstartStr(e.target.value)}
+              onChange={setDtstartStr}
               className="w-full rounded-md border border-input px-3 py-2 text-sm bg-background"
             />
           </div>

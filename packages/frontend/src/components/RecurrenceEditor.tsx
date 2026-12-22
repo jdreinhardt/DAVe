@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Repeat } from 'lucide-react';
 import type { RecurrenceRule } from '@dave/shared';
 import { cn } from '../lib/utils';
+import { DateInput } from './DatePicker';
 
 type FreqPreset = 'NONE' | 'DAILY' | 'WEEKLY' | 'MONTHLY' | 'YEARLY' | 'CUSTOM';
 type EndType = 'never' | 'until' | 'count';
@@ -215,11 +216,11 @@ export function RecurrenceEditor({
               <option value="count">After N times</option>
             </select>
             {endType === 'until' && (
-              <input
-                type="date"
+              <DateInput
+                aria-label="Ends on"
                 value={until}
-                onChange={(e) => handleUntil(e.target.value)}
-                className={cn(smallSelectCls, 'w-36')}
+                onChange={handleUntil}
+                className={cn(smallSelectCls, 'w-40')}
               />
             )}
             {endType === 'count' && (

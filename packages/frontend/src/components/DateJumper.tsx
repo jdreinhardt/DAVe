@@ -1,74 +1,110 @@
 import { useCallback, useRef, useState } from 'react';
 import { CalendarSearch } from 'lucide-react';
 import { cn } from '../lib/utils';
+import { localDateStr } from '../lib/calendarLayers';
+import { useIsMobile } from '../hooks/useIsMobile';
+import { CalendarPopover } from './DatePicker';
 
 /**
- * Jump-to-date, built on the browser's own date picker.
+ * Jump-to-date: a toolbar button that opens a date picker.
  *
- * The input is visually hidden and driven by `showPicker()` — rendering a bare
- * `<input type="date">` would put a full date field in the toolbar, which is far
- * wider than the affordance deserves. `showPicker()` throws when it isn't allowed
- * (older browsers, or a call outside a user gesture), so we fall back to focusing
- * the input, which opens the picker on most platforms anyway.
+ * On desktop that is our own month grid (see DatePicker), so it starts the
+ * week on the user's chosen day like every other picker in the app. Phones use
+ * the browser's picker: a visually hidden `<input type="date">` driven by
+ * `showPicker()` — rendering a bare one would put a full date field in the
+ * toolbar, far wider than the affordance deserves. `showPicker()` throws when
+ * it isn't allowed (older browsers, or a call outside a user gesture), so we
+ * fall back to focusing the input, which opens the picker on most platforms.
  *
- * Split into a hook and a button because FullCalendar's `headerToolbar` renders its
- * own buttons: the calendar's desktop toolbar needs the input and the open callback
- * without our markup, while everywhere else wants the whole control.
+ * Split into a hook and a button because FullCalendar's `headerToolbar` renders
+ * its own buttons: the calendar's desktop toolbar needs the picker and the open
+ * callback without our markup, while everywhere else wants the whole control.
  */
 export function useDateJumper(onPick: (date: string) => void) {
+  const isMobile = useIsMobile();
   const inputRef = useRef<HTMLInputElement>(null);
-  const [value, setValue] = useState(() => new Date().toISOString().substring(0, 10));
+  const anchorRef = useRef<HTMLElement | null>(null);
+  // Local today, not toISOString(): that is UTC's date, a day off in the evening
+  // east of UTC.
+  const [value, setValue] = useState(() => localDateStr(new Date()));
+  const [popoverOpen, setPopoverOpen] = useState(false);
 
   /**
-   * The browser anchors the picker to the input, not to whatever was clicked, and
-   * `sr-only` is `position: absolute` — so an input rendered away from its trigger
-   * drops the popup wherever that happens to land. Callers whose button lives
-   * elsewhere in the DOM (FullCalendar owns its toolbar buttons) pass that element
-   * as `anchor` and the input is parked over it first.
+   * `anchor` is the button that was clicked. The desktop popover sits under it;
+   * the browser anchors its picker to the input instead, and `sr-only` is
+   * `position: absolute`, so an input rendered away from its trigger drops the
+   * popup wherever that lands — callers whose button lives elsewhere in the DOM
+   * (FullCalendar owns its toolbar buttons) have the input parked over it first.
    */
-  const open = useCallback((anchor?: HTMLElement | null) => {
-    const el = inputRef.current;
-    if (!el) return;
+  const open = useCallback(
+    (anchor?: HTMLElement | null) => {
+      if (!isMobile) {
+        anchorRef.current = anchor ?? null;
+        setPopoverOpen((o) => !o);
+        return;
+      }
 
-    if (anchor) {
-      const rect = anchor.getBoundingClientRect();
-      // Fixed, so the rect's viewport coordinates can be used directly rather than
-      // being resolved against whichever ancestor happens to be positioned.
-      el.style.position = 'fixed';
-      el.style.left = `${rect.left}px`;
-      el.style.top = `${rect.top}px`;
-      el.style.width = `${rect.width}px`;
-      el.style.height = `${rect.height}px`;
-    }
+      const el = inputRef.current;
+      if (!el) return;
 
-    try {
-      el.showPicker();
-    } catch {
-      el.focus();
-    }
-  }, []);
+      if (anchor) {
+        const rect = anchor.getBoundingClientRect();
+        // Fixed, so the rect's viewport coordinates can be used directly rather than
+        // being resolved against whichever ancestor happens to be positioned.
+        el.style.position = 'fixed';
+        el.style.left = `${rect.left}px`;
+        el.style.top = `${rect.top}px`;
+        el.style.width = `${rect.width}px`;
+        el.style.height = `${rect.height}px`;
+      }
 
-  const input = (
+      try {
+        el.showPicker();
+      } catch {
+        el.focus();
+      }
+    },
+    [isMobile],
+  );
+
+  const pick = (date: string) => {
+    setValue(date);
+    onPick(date);
+  };
+
+  const input = isMobile ? (
     <input
       ref={inputRef}
       type="date"
       value={value}
       onChange={(e) => {
-        const date = e.target.value;
-        if (!date) return;
-        setValue(date);
-        onPick(date);
+        if (e.target.value) pick(e.target.value);
       }}
       className="sr-only"
       tabIndex={-1}
       aria-hidden="true"
     />
-  );
+  ) : popoverOpen ? (
+    <CalendarPopover
+      anchorRef={anchorRef}
+      value={value}
+      label="Jump to date"
+      onSelect={(d) => {
+        setPopoverOpen(false);
+        pick(d);
+        anchorRef.current?.focus();
+      }}
+      onClose={(refocus) => {
+        setPopoverOpen(false);
+        if (refocus) anchorRef.current?.focus();
+      }}
+    />
+  ) : null;
 
   return { open, input };
 }
 
-/** The icon button and its hidden date input, ready to drop into a toolbar. */
+/** The icon button and its picker, ready to drop into a toolbar. */
 export default function DateJumpButton({
   onPick,
   className,
@@ -83,8 +119,9 @@ export default function DateJumpButton({
       {input}
       <button
         type="button"
-        // No anchor: the input is this button's sibling, so the picker lands correctly.
-        onClick={() => open()}
+        // Anchor the desktop popover here; the mobile input is this button's
+        // sibling, so the browser's picker lands correctly without moving it.
+        onClick={(e) => open(e.currentTarget)}
         title="Jump to date"
         aria-label="Jump to date"
         className={cn(
