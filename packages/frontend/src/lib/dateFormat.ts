@@ -184,6 +184,19 @@ export function formatDate(
   return new Intl.DateTimeFormat(fmt.locale, { ...opts, timeZone }).format(date);
 }
 
+/**
+ * A date-only value as a date; a timed value as its date and time of day, both in
+ * the display zone. For items whose day matters most but may carry a time, like a
+ * journal entry (RFC 5545 §3.6.3 allows a DATE-TIME DTSTART there).
+ */
+export function formatDateMaybeTime(
+  value: string,
+  fmt: DateFormat,
+  opts: Intl.DateTimeFormatOptions = { month: 'short', day: 'numeric', year: 'numeric' },
+): string {
+  return formatDate(value, fmt, value.includes('T') ? { ...opts, ...hourOpts(fmt) } : opts);
+}
+
 /** Full date for an all-day item, date plus time otherwise. */
 export function formatEventTime(isoStr: string, allDay: boolean, fmt: DateFormat): string {
   if (allDay) {

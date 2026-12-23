@@ -4,7 +4,7 @@ import remarkGfm from 'remark-gfm';
 import { ArrowRightLeft, Bold, Code, Edit2, Eye, EyeOff, Italic, Link, List, Table } from 'lucide-react';
 import type { Calendar, NoteJson, TaskRelation } from '@dave/shared';
 import { cn } from '../lib/utils';
-import { dateOnly } from '../lib/calendarLayers';
+import { applyNewDate, dateOnly } from '../lib/calendarLayers';
 import { todayInZone } from '../lib/timeZone';
 import { DateInput } from './DatePicker';
 
@@ -119,7 +119,13 @@ export default function VJournalEditForm({
       uid: initial.uid || crypto.randomUUID(),
       summary: summary.trim(),
       description,
-      dtstart: mode === 'journal' ? dtstart : null,
+      // The form edits only the day; keep a timed journal's time of day.
+      dtstart:
+        mode !== 'journal'
+          ? null
+          : initial.dtstart?.includes('T')
+            ? applyNewDate(initial.dtstart, dtstart)
+            : dtstart,
       categories: parseCategoryInput(categoryStr),
       relations: initial.relations,
       collectionUrl,

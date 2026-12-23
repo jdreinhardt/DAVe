@@ -3,7 +3,7 @@ import { Plus, Trash2, ChevronDown, ChevronUp } from 'lucide-react';
 import type { AlarmAction, Calendar, Task, TaskJson, RecurrenceRule } from '@dave/shared';
 import { cn } from '../lib/utils';
 import { useDateFormat } from '../hooks/useDateFormat';
-import { dateOnly } from '../lib/calendarLayers';
+import { applyNewDate, dateOnly } from '../lib/calendarLayers';
 import { todayInZone, wallTimeInZone, wallTimeToIso } from '../lib/timeZone';
 import { RecurrenceEditor } from './RecurrenceEditor.js';
 import { DateInput, DateTimeInput } from './DatePicker';
@@ -194,7 +194,12 @@ export default function TaskEditForm({
       description: description.trim(),
       status: status || 'NEEDS-ACTION',
       priority: hasPriority ? priority : null,
-      dtstart: dtstartStr || null,
+      // The form edits only the start's day; keep a timed start's time of day.
+      dtstart: dtstartStr
+        ? isDatetime(initial.dtstart)
+          ? applyNewDate(initial.dtstart!, dtstartStr)
+          : dtstartStr
+        : null,
       due: dueAllDay ? (dueDateStr || null) : datetimeInputToIso(dueDatetimeStr),
       completed: initial.completed, // completion timestamp managed by backend applyCompletion
       percentComplete: percentComplete || null,
