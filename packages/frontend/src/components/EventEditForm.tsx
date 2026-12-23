@@ -164,7 +164,11 @@ export default function EventEditForm({
     } else {
       start = wallTimeToIso(startStr, tzid);
       end = wallTimeToIso(endStr, tzid);
-      resolvedTzid = tzid;
+      // An existing event stored in UTC or floating time has no zone; the picker
+      // only shows the view zone for it. Unless the user picks a zone, send none so
+      // the server keeps the event's own form instead of rewriting it into ours.
+      const zoneUntouched = !isNew && !initial.allDay && initial.tzid === null && tzid === initTzid;
+      resolvedTzid = zoneUntouched ? null : tzid;
     }
 
     onSave({

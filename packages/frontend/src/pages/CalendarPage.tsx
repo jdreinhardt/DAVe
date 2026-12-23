@@ -689,6 +689,9 @@ export default function CalendarPage() {
       start: arg.event.startStr,
       end: arg.event.endStr || arg.event.startStr,
       allDay: arg.event.allDay,
+      // An all-day event dropped into a time slot has no zone of its own yet: give
+      // it the view's, as a new event gets, rather than UTC.
+      tzid: eventData.allDay && !arg.event.allDay ? (eventData.tzid ?? fmt.timeZone) : eventData.tzid,
     };
 
     const isRecurring = !!eventData.recurrenceRule || !!eventData.recurrenceId;

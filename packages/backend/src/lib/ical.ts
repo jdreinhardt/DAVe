@@ -10,6 +10,7 @@ import type {
 } from '@dave/shared';
 // crypto is available as a global in Node 19+; the import keeps older Node happy.
 import { randomUUID } from 'node:crypto';
+import { vtimezoneFromIntl } from './vtimezone.js';
 import { isValidTimeZone, wallTimeToMs } from './timeZone.js';
 
 const _req = createRequire(import.meta.url);
@@ -41,6 +42,9 @@ export function parseIcalEvents(
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const comp = new ICAL.Component(jcal) as any;
+  // Before any value is read: a TZID without its VTIMEZONE would otherwise be read
+  // as floating time in the server's zone (UTC in the Docker image).
+  addMissingTimezones(comp);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const vevents: any[] = comp.getAllSubcomponents('vevent');
   if (vevents.length === 0) return [];
@@ -142,9 +146,14 @@ function occurrenceToEventJson(occDetails: any, masterVevent: any, calendarId: s
   const start = allDay ? icaltimeToDateString(startDate) : startDate.toJSDate().toISOString();
   const end = allDay ? icaltimeToDateString(endDate) : endDate.toJSDate().toISOString();
 
+  // The RECURRENCE-ID keeps the series' form even when this occurrence was made
+  // all-day (or timed): a date for an all-day series, an instant otherwise. That is
+  // how a later edit or delete finds the occurrence again.
   const rid = occDetails.recurrenceId;
   const recurrenceId = rid
-    ? (allDay ? icaltimeToDateString(rid) : rid.toJSDate().toISOString())
+    ? rid.isDate
+      ? icaltimeToDateString(rid)
+      : rid.toJSDate().toISOString()
     : null;
 
   const colorVal = vevent.getFirstPropertyValue('color') ?? null;
@@ -311,185 +320,434 @@ function parseAttendees(vevent: any): AttendeeJson[] {
   });
 }
 
-// ── Serialization ─────────────────────────────────────────────────────────────
+// ── Event writing ─────────────────────────────────────────────────────────────
+//
+// An event is edited in place: every write that has the server copy parses it and
+// changes only what EventJson carries (title, description, location, times, RRULE,
+// alarms, color). Everything else on the server copy survives a save: VTIMEZONEs
+// with their DST rules, EXDATE and RDATE, attendees and organizer, X- properties.
+// Rebuilding the VEVENT from EventJson dropped all of that, which brought deleted
+// occurrences back and shifted a series by an hour across DST.
 
-/**
- * Serialize an EventJson into a VCALENDAR iCalendar string suitable for PUT to
- * a CalDAV server. Unknown properties from the original ICS are not preserved
- * here because EventJson is a normalized representation; round-trip fidelity
- * for exotic properties requires storing the raw ICS (see injectException).
- */
-export function serializeIcalEvent(event: EventJson): string {
+const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
+
+/** Parse an ICS into its VCALENDAR, with a VTIMEZONE for every TZID it uses. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function parseVcalendar(rawIcs: string): any | null {
+  try {
+    const vcal = new ICAL.Component(ICAL.parse(rawIcs));
+    if (vcal.name !== 'vcalendar') return null;
+    addMissingTimezones(vcal);
+    return vcal;
+  } catch {
+    return null;
+  }
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function newVcalendar(): any {
   const vcal = new ICAL.Component(['vcalendar', [], []]);
   vcal.addPropertyWithValue('version', '2.0');
   vcal.addPropertyWithValue('prodid', '-//dave//EN');
   vcal.addPropertyWithValue('calscale', 'GREGORIAN');
+  return vcal;
+}
 
-  // VTIMEZONE with the correct UTC offset for this timezone at the event's reference
-  // time. This is a simplified single-component block (no DST transitions), but it
-  // gives ical.js enough information to convert DTSTART back to UTC correctly.
-  if (event.tzid && !event.allDay) {
-    const vtz = new ICAL.Component('vtimezone');
-    vtz.addPropertyWithValue('tzid', event.tzid);
-    const std = new ICAL.Component('standard');
-    std.addPropertyWithValue('dtstart', ICAL.Time.fromDateTimeString('1970-01-01T00:00:00'));
-    const offsetStr = utcOffsetString(event.start, event.tzid);
-    std.addPropertyWithValue('tzoffsetfrom', offsetStr);
-    std.addPropertyWithValue('tzoffsetto', offsetStr);
-    vtz.addSubcomponent(std);
-    vcal.addSubcomponent(vtz);
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function masterVevent(vcal: any): any | undefined {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  return vcal.getAllSubcomponents('vevent').find((v: any) => !v.hasProperty('recurrence-id'));
+}
+
+/**
+ * The file's zone for `tzid`, adding a VTIMEZONE built from the runtime's zone data
+ * when the file has none (RFC 7809 lets a server omit them). ical.js resolves a
+ * TZID only through the file's own VTIMEZONE, and otherwise reads the time as
+ * floating in the server process's zone. Null for a zone neither knows.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function zoneFor(vcal: any, tzid: string, year: number): any | null {
+  const own = vcal.getTimeZoneByID(tzid);
+  if (own) return own;
+  const text = vtimezoneFromIntl(tzid, year - 1);
+  if (!text) return null;
+  const vtz = new ICAL.Component(ICAL.parse(`BEGIN:VCALENDAR\r\n${text}\r\nEND:VCALENDAR`))
+    .getFirstSubcomponent('vtimezone');
+  vcal.addSubcomponent(vtz);
+  return vcal.getTimeZoneByID(tzid);
+}
+
+/** Add a VTIMEZONE for each TZID the file uses but doesn't define, where Intl knows it. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function addMissingTimezones(vcal: any): void {
+  const earliest = new Map<string, number>();
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  for (const comp of vcal.getAllSubcomponents() as any[]) {
+    if (comp.name === 'vtimezone') continue;
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    for (const prop of comp.getAllProperties() as any[]) {
+      const tzid = prop.getParameter('tzid');
+      if (typeof tzid !== 'string' || !tzid) continue;
+      // jCal value, "YYYY-MM-DDTHH:MM:SS", read without hydrating it.
+      const year = Number(String(prop.jCal[3] ?? '').slice(0, 4)) || new Date().getUTCFullYear();
+      earliest.set(tzid, Math.min(earliest.get(tzid) ?? year, year));
+    }
   }
+  for (const [tzid, year] of earliest) {
+    if (!vcal.getTimeZoneByID(tzid)) zoneFor(vcal, tzid, year);
+  }
+}
 
-  const vevent = new ICAL.Component('vevent');
-
-  // UID
-  const uid = event.uid || randomUUID();
-  vevent.addPropertyWithValue('uid', uid);
-
-  // DTSTAMP (required by RFC 5545)
-  const dtstamp = ICAL.Time.fromJSDate(new Date(), true);
-  vevent.addPropertyWithValue('dtstamp', dtstamp);
-
-  // DTSTART / DTEND
-  if (event.allDay) {
-    // DATE value type; event.end is the exclusive date (day after last day).
-    const startProp = new ICAL.Property('dtstart');
-    startProp.resetType('date');
-    startProp.setValue(ICAL.Time.fromDateString(event.start.substring(0, 10)));
-    vevent.addProperty(startProp);
-
-    const endDateStr = event.end ? event.end.substring(0, 10) : event.start.substring(0, 10);
-    const endProp = new ICAL.Property('dtend');
-    endProp.resetType('date');
-    endProp.setValue(ICAL.Time.fromDateString(endDateStr));
-    vevent.addProperty(endProp);
-  } else if (event.tzid) {
-    // Zoned time: convert the stored UTC (or wall-clock) value to wall-clock in
-    // the target timezone using Intl, then emit with TZID parameter.
-    const startLocal = toIcalLocalString(event.start, event.tzid);
-    const startProp = new ICAL.Property('dtstart');
-    startProp.resetType('date-time');
-    startProp.setParameter('tzid', event.tzid);
-    startProp.setValue(ICAL.Time.fromDateTimeString(startLocal));
-    vevent.addProperty(startProp);
-
-    const endLocal = toIcalLocalString(event.end || event.start, event.tzid);
-    const endProp = new ICAL.Property('dtend');
-    endProp.resetType('date-time');
-    endProp.setParameter('tzid', event.tzid);
-    endProp.setValue(ICAL.Time.fromDateTimeString(endLocal));
-    vevent.addProperty(endProp);
+/**
+ * A DATE-TIME property for `instant`: wall time in `tzid` when given (with a
+ * VTIMEZONE), floating when `floating`, otherwise UTC.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function timedProperty(vcal: any, name: string, instant: Date, tzid: string | null, floating: boolean): any {
+  const prop = new ICAL.Property(name);
+  prop.resetType('date-time');
+  const zone = tzid ? zoneFor(vcal, tzid, instant.getUTCFullYear()) : null;
+  if (zone) {
+    prop.setParameter('tzid', tzid);
+    prop.setValue(ICAL.Time.fromJSDate(instant, true).convertToZone(zone));
   } else {
-    // No timezone — emit as UTC.
-    vevent.addPropertyWithValue('dtstart', ICAL.Time.fromJSDate(new Date(event.start), true));
-    vevent.addPropertyWithValue('dtend', ICAL.Time.fromJSDate(new Date(event.end || event.start), true));
+    prop.setValue(ICAL.Time.fromJSDate(instant, !floating));
+  }
+  return prop;
+}
+
+/** How a property writes its times: as dates, in a zone, floating, or UTC. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function timeForm(prop: any): { date: boolean; tzid: string | null; floating: boolean } {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const v: any = prop?.getFirstValue();
+  if (!(v instanceof ICAL.Time)) return { date: false, tzid: null, floating: false };
+  const tzid: string | null = v.isDate ? null : (prop.getParameter('tzid') ?? null);
+  return {
+    date: v.isDate,
+    tzid,
+    floating: !v.isDate && !tzid && v.zone === ICAL.Timezone.localTimezone,
+  };
+}
+
+/**
+ * Write DTSTART or DTEND, leaving it untouched when the value is unchanged. A timed
+ * value is written in `tzid` when given; with `tzid` null it keeps the property's
+ * own form (its TZID, floating, or UTC), and a new one is UTC.
+ */
+function setEventTime(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  vcal: any,
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  vevent: any,
+  name: 'dtstart' | 'dtend',
+  value: string,
+  allDay: boolean,
+  tzid: string | null,
+): void {
+  const existing = vevent.getFirstProperty(name);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const old: any = existing?.getFirstValue();
+  const oldTime = old instanceof ICAL.Time ? old : null;
+
+  if (allDay) {
+    const day = value.substring(0, 10);
+    if (oldTime?.isDate && icaltimeToDateString(oldTime) === day) return;
+    vevent.removeAllProperties(name);
+    const prop = new ICAL.Property(name);
+    prop.resetType('date');
+    prop.setValue(ICAL.Time.fromDateString(day));
+    vevent.addProperty(prop);
+    return;
   }
 
-  // Text properties
-  if (event.summary) vevent.addPropertyWithValue('summary', event.summary);
-  if (event.description) vevent.addPropertyWithValue('description', event.description);
-  if (event.location) vevent.addPropertyWithValue('location', event.location);
+  const instant = new Date(value);
+  const form = timeForm(existing);
+  const target = tzid ?? form.tzid;
+  if (
+    oldTime &&
+    !oldTime.isDate &&
+    target === form.tzid &&
+    (oldTime.toJSDate() as Date).getTime() === instant.getTime()
+  ) {
+    return;
+  }
+  vevent.removeAllProperties(name);
+  vevent.addProperty(timedProperty(vcal, name, instant, target, !target && form.floating));
+}
 
-  // RRULE
-  if (event.recurrenceRule?.raw) {
-    const rruleProp = new ICAL.Property('rrule');
-    rruleProp.setValue(ICAL.Recur.fromString(event.recurrenceRule.raw));
-    vevent.addProperty(rruleProp);
+/** A trigger's moment as a comparable key: seconds for a duration, ms for an instant. */
+function triggerKey(trigger: string): string {
+  const raw = trigger.trim();
+  if (/^[+-]?P/.test(raw)) {
+    try {
+      return `d${ICAL.Duration.fromString(raw.replace(/^\+/, '')).toSeconds()}`;
+    } catch {
+      return raw;
+    }
+  }
+  const ms = Date.parse(raw);
+  return Number.isNaN(ms) ? raw : `t${ms}`;
+}
+
+/**
+ * Does `sent` (from the client) describe the stored alarm `stored` unchanged? The
+ * client sends an empty text for an alarm whose text was the item's title, so the
+ * text follows a rename (see draftToAlarm); that matches the stored text the
+ * serializer would write again.
+ */
+function alarmUnchanged(
+  stored: AlarmJson,
+  sent: AlarmJson,
+  oldSummary: string,
+  newSummary: string,
+): boolean {
+  if (stored.action !== sent.action) return false;
+  if (triggerKey(stored.trigger) !== triggerKey(sent.trigger)) return false;
+  if (
+    /^[+-]?P/.test(sent.trigger.trim()) &&
+    (stored.related ?? 'START') !== (sent.related ?? 'START')
+  ) {
+    return false;
+  }
+  const storedText = stored.description.trim();
+  if (sent.description.trim() === storedText) return true;
+  if (sent.description.trim() !== '') return false;
+  const titleText = (title: string) => title.trim() || 'Reminder';
+  // What serializeAlarm would write for an empty text.
+  const written = sent.action === 'DISPLAY' || sent.action === 'EMAIL' ? titleText(newSummary) : '';
+  return (
+    storedText === written || (oldSummary === newSummary && storedText === titleText(oldSummary))
+  );
+}
+
+/**
+ * Write the alarm list, keeping each stored VALARM the list still carries
+ * unchanged exactly as stored: its UID, ACKNOWLEDGED, ATTACH, REPEAT and X-
+ * properties are things AlarmJson doesn't carry. Only new or edited alarms are
+ * built from AlarmJson. Nothing is touched when nothing changed.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function applyAlarms(vevent: any, alarms: AlarmJson[], oldSummary: string, newSummary: string) {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const stored = (vevent.getAllSubcomponents('valarm') as any[]).map((comp) => {
+    let alarm: AlarmJson | null = null;
+    try {
+      alarm = parseValarm(comp);
+    } catch {
+      // unreadable: treated as gone, like a triggerless one
+    }
+    return { comp, alarm, used: false };
+  });
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const kept: Array<any | null> = alarms.map((sent) => {
+    const match = stored.find(
+      (s) => !s.used && s.alarm && alarmUnchanged(s.alarm, sent, oldSummary, newSummary),
+    );
+    if (!match) return null;
+    match.used = true;
+    return match.comp;
+  });
+  const untouched =
+    kept.length === stored.length && kept.every((comp, i) => comp === stored[i]!.comp);
+  if (untouched) return;
+
+  vevent.removeAllSubcomponents('valarm');
+  alarms.forEach((alarm, i) => {
+    if (kept[i]) vevent.addSubcomponent(kept[i]);
+    else serializeAlarm(vevent, alarm, newSummary);
+  });
+}
+
+/**
+ * Set a text property only if its value changed. A changed value keeps the
+ * property's parameters (LANGUAGE and the like), except ALTREP, which points at
+ * another rendering of the old text.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function setTextIfChanged(comp: any, name: string, value: string | null): void {
+  const prop = comp.getFirstProperty(name);
+  if (String(prop?.getFirstValue() ?? '') === (value ?? '')) return;
+  if (!prop || !value) {
+    setPropText(comp, name, value);
+    return;
+  }
+  prop.setValue(value);
+  prop.removeParameter('altrep');
+}
+
+/** Write what EventJson carries onto a VEVENT, leaving everything else as it was. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function applyEventToVevent(vcal: any, vevent: any, event: EventJson, isMaster: boolean): void {
+  if (event.uid && vevent.getFirstPropertyValue('uid') !== event.uid) {
+    vevent.updatePropertyWithValue('uid', event.uid);
+  }
+  const oldSummary = String(vevent.getFirstPropertyValue('summary') ?? '');
+  vevent.updatePropertyWithValue('dtstamp', ICAL.Time.fromJSDate(new Date(), true));
+  if (vevent.hasProperty('last-modified')) {
+    vevent.updatePropertyWithValue('last-modified', ICAL.Time.fromJSDate(new Date(), true));
   }
 
-  // RECURRENCE-ID (exception instances only)
-  if (event.recurrenceId) {
-    if (event.allDay) {
-      const ridProp = new ICAL.Property('recurrence-id');
-      ridProp.resetType('date');
-      ridProp.setValue(ICAL.Time.fromDateString(event.recurrenceId.substring(0, 10)));
-      vevent.addProperty(ridProp);
-    } else {
-      const ridTime = ICAL.Time.fromJSDate(new Date(event.recurrenceId), true);
-      vevent.addPropertyWithValue('recurrence-id', ridTime);
+  setTextIfChanged(vevent, 'summary', event.summary || null);
+  setTextIfChanged(vevent, 'description', event.description || null);
+  setTextIfChanged(vevent, 'location', event.location || null);
+  setTextIfChanged(vevent, 'color', event.color || null);
+
+  const tzid = event.allDay ? null : event.tzid;
+  setEventTime(vcal, vevent, 'dtstart', event.start, event.allDay, tzid);
+  const end = event.end || event.start;
+  if (vevent.hasProperty('duration') && !vevent.hasProperty('dtend')) {
+    // Keep a DURATION-based event that way; update the length if it changed.
+    const seconds = event.allDay
+      ? Math.round((Date.parse(end.substring(0, 10)) - Date.parse(event.start.substring(0, 10))) / 1000)
+      : Math.round((Date.parse(end) - Date.parse(event.start)) / 1000);
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const old: any = vevent.getFirstPropertyValue('duration');
+    if (!old || old.toSeconds() !== seconds) {
+      vevent.updatePropertyWithValue('duration', ICAL.Duration.fromSeconds(seconds));
+    }
+  } else {
+    setEventTime(vcal, vevent, 'dtend', end, event.allDay, tzid);
+  }
+
+  if (isMaster) {
+    const newRule = event.recurrenceRule?.raw ?? '';
+    const oldRule = String(vevent.getFirstPropertyValue('rrule')?.toString() ?? '');
+    // A rule the client can't represent arrives as null; don't take that as "remove".
+    const representable = !vevent.hasProperty('rrule') || parseRRule(vevent) !== null;
+    if (newRule !== oldRule && (newRule || representable)) {
+      vevent.removeAllProperties('rrule');
+      if (newRule) {
+        const rruleProp = new ICAL.Property('rrule');
+        rruleProp.setValue(ICAL.Recur.fromString(newRule));
+        vevent.addProperty(rruleProp);
+      }
     }
   }
 
-  // VALARMs
-  for (const alarm of event.alarms) {
-    serializeAlarm(vevent, alarm, event.summary);
-  }
+  applyAlarms(vevent, event.alarms, oldSummary, event.summary);
+}
 
-  vcal.addSubcomponent(vevent);
+/**
+ * Serialize an EventJson to a VCALENDAR for a PUT. With `rawIcs` (the server copy),
+ * the matching VEVENT is edited in place: the master, or for an event with a
+ * recurrenceId the exception for that occurrence, created from the master if there
+ * is none yet. Without it, a new VCALENDAR is built, with a VTIMEZONE (DST rules
+ * included) for a zoned event.
+ */
+export function serializeIcalEvent(event: EventJson, rawIcs?: string): string {
+  const vcal = (rawIcs && parseVcalendar(rawIcs)) || newVcalendar();
+  const master = masterVevent(vcal);
+
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  let vevent: any;
+  if (event.recurrenceId) {
+    vevent = findException(vcal, event.recurrenceId);
+    if (!vevent) {
+      vevent = master ? exceptionFromMaster(vcal, master, event) : newVevent(vcal, event);
+      if (!master) setRecurrenceId(vcal, vevent, null, event.recurrenceId, event.allDay);
+    }
+  } else {
+    vevent = master ?? newVevent(vcal, event);
+  }
+  applyEventToVevent(vcal, vevent, event, !event.recurrenceId);
   return vcal.toString();
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function newVevent(vcal: any, event: EventJson): any {
+  const vevent = new ICAL.Component('vevent');
+  vevent.addPropertyWithValue('uid', event.uid || randomUUID());
+  vcal.addSubcomponent(vevent);
+  return vevent;
+}
+
+/**
+ * The exception VEVENT for an occurrence, matched by instant (or day). The
+ * recurrenceId is a date for an all-day series and an instant otherwise, whatever
+ * the edited occurrence has become.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function findException(vcal: any, recurrenceId: string): any | undefined {
+  const target = DATE_ONLY.test(recurrenceId)
+    ? Date.parse(recurrenceId + 'T00:00:00Z')
+    : Date.parse(recurrenceId);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  return vcal.getAllSubcomponents('vevent').find((v: any) => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const rid: any = v.getFirstPropertyValue('recurrence-id');
+    if (!rid) return false;
+    const ms = rid.isDate
+      ? Date.parse(icaltimeToDateString(rid) + 'T00:00:00Z')
+      : (rid.toJSDate() as Date).getTime();
+    return ms === target;
+  });
+}
+
+/**
+ * Write RECURRENCE-ID (or an EXDATE value) in the same form as the master's
+ * DTSTART: a DATE, wall time in its zone, floating, or UTC. Clients that match an
+ * exception to its occurrence by the literal value need the forms to agree. The
+ * master decides DATE vs DATE-TIME, not the occurrence: one occurrence of an
+ * all-day series moved into a time slot is still identified by its date. `allDay`
+ * only matters when there is no master.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function occurrenceProperty(vcal: any, master: any, name: string, occurrence: string, allDay: boolean): any {
+  const seriesIsDate = master?.hasProperty('dtstart')
+    ? timeForm(master.getFirstProperty('dtstart')).date
+    : allDay;
+  if (seriesIsDate) {
+    const prop = new ICAL.Property(name);
+    prop.resetType('date');
+    prop.setValue(ICAL.Time.fromDateString(occurrence.substring(0, 10)));
+    return prop;
+  }
+  const form = timeForm(master?.getFirstProperty('dtstart'));
+  return timedProperty(vcal, name, new Date(occurrence), form.tzid, form.floating);
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function setRecurrenceId(vcal: any, vevent: any, master: any, recurrenceId: string, allDay: boolean) {
+  vevent.removeAllProperties('recurrence-id');
+  vevent.addProperty(occurrenceProperty(vcal, master, 'recurrence-id', recurrenceId, allDay));
+}
+
+/**
+ * A new exception VEVENT for one occurrence: a copy of the master, so it keeps the
+ * master's attendees, alarms and unknown properties, without the master's
+ * recurrence. The caller then applies the occurrence's edits.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function exceptionFromMaster(vcal: any, master: any, event: EventJson): any {
+  const exc = new ICAL.Component(JSON.parse(JSON.stringify(master.toJSON())));
+  for (const name of ['rrule', 'rdate', 'exdate', 'exrule']) exc.removeAllProperties(name);
+  setRecurrenceId(vcal, exc, master, event.recurrenceId!, event.allDay);
+  vcal.addSubcomponent(exc);
+  return exc;
 }
 
 // ── ICS mutation helpers (for recurring instance operations) ─────────────────
 
 /**
- * Insert or replace a RECURRENCE-ID exception VEVENT into an existing raw ICS
- * string. The exception carries the same UID as the master but different times.
- * Used for scope="this" edits.
+ * Edit one occurrence of a recurring event (scope="this"): update its exception
+ * VEVENT, or add one built from the master. Used for scope="this" edits.
  */
 export function injectException(rawIcs: string, exception: EventJson): string {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  let jcal: any;
-  try { jcal = ICAL.parse(rawIcs); } catch { return rawIcs; }
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const comp = new ICAL.Component(jcal) as any;
-
-  const ridStr = exception.recurrenceId;
-  if (!ridStr) return rawIcs;
-
-  // Remove any existing exception with the same RECURRENCE-ID
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const existing: any[] = comp.getAllSubcomponents('vevent');
-  for (const v of existing) {
-    const rid = v.getFirstPropertyValue('recurrence-id');
-    if (!rid) continue;
-    const ridIso = rid.toJSDate ? rid.toJSDate().toISOString() : String(rid);
-    const targetIso = exception.allDay
-      ? new Date(ridStr + 'T00:00:00Z').toISOString()
-      : new Date(ridStr).toISOString();
-    if (ridIso === targetIso) {
-      comp.removeSubcomponent(v);
-      break;
-    }
-  }
-
-  // Build the exception VEVENT using serializeIcalEvent, then extract its VEVENT
-  const excIcs = serializeIcalEvent({ ...exception, recurrenceRule: null });
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  let excJcal: any;
-  try { excJcal = ICAL.parse(excIcs); } catch { return rawIcs; }
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const excComp = new ICAL.Component(excJcal) as any;
-  const excVevent = excComp.getFirstSubcomponent('vevent');
-  if (!excVevent) return rawIcs;
-
-  comp.addSubcomponent(excVevent);
-  return comp.toString();
+  if (!exception.recurrenceId || !parseVcalendar(rawIcs)) return rawIcs;
+  return serializeIcalEvent({ ...exception, recurrenceRule: null }, rawIcs);
 }
 
 /**
- * Add an EXDATE property to the master VEVENT, excluding the given occurrence.
- * Used for scope="this" deletes.
+ * Add an EXDATE to the master VEVENT, excluding the given occurrence, in the same
+ * form as the master's DTSTART. Used for scope="this" deletes.
  */
 export function addExdate(rawIcs: string, occurrenceIso: string, allDay: boolean): string {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  let jcal: any;
-  try { jcal = ICAL.parse(rawIcs); } catch { return rawIcs; }
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const comp = new ICAL.Component(jcal) as any;
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const master: any = comp.getAllSubcomponents('vevent').find((v: any) => !v.hasProperty('recurrence-id'));
+  const vcal = parseVcalendar(rawIcs);
+  const master = vcal && masterVevent(vcal);
   if (!master) return rawIcs;
-
-  const exdateProp = new ICAL.Property('exdate');
-  if (allDay) {
-    exdateProp.resetType('date');
-    exdateProp.setValue(ICAL.Time.fromDateString(occurrenceIso.substring(0, 10)));
-  } else {
-    exdateProp.resetType('date-time');
-    exdateProp.setValue(ICAL.Time.fromJSDate(new Date(occurrenceIso), true));
-  }
-  master.addProperty(exdateProp);
-  return comp.toString();
+  master.addProperty(occurrenceProperty(vcal, master, 'exdate', occurrenceIso, allDay));
+  return vcal.toString();
 }
 
 /**
@@ -552,10 +810,12 @@ export function truncateRrule(rawIcs: string, beforeIso: string, allDay: boolean
   newProp.setValue(ICAL.Recur.fromString(newRrule));
   master.addProperty(newProp);
 
-  // Drop exception VEVENTs at or after the cut point.
+  // Drop exception VEVENTs, RDATEs and EXDATEs at or after the cut point: they
+  // belong to the series that continues from there.
   const cutTime = allDay
     ? new Date(beforeIso + 'T00:00:00Z').getTime()
     : new Date(beforeIso).getTime();
+  dropOccurrenceDates(master, (ms) => ms >= cutTime);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const exceptions: any[] = comp.getAllSubcomponents('vevent').filter((v: any) => v.hasProperty('recurrence-id'));
   for (const exc of exceptions) {
@@ -569,10 +829,10 @@ export function truncateRrule(rawIcs: string, beforeIso: string, allDay: boolean
 }
 
 /**
- * Replace the master VEVENT in a raw ICS with a new version built from eventData,
- * preserving any existing exception VEVENTs (unless the RRULE changed, in which
- * case they are cleared since they may no longer correspond to valid occurrences).
- * Used for scope="all" edits.
+ * Replace the master VEVENT's fields with eventData, in place (scope="all" edits).
+ * Exception VEVENTs, EXDATEs, RDATEs, VTIMEZONEs and unknown properties are kept;
+ * exceptions are cleared only if the RRULE changed, since they may no longer
+ * correspond to valid occurrences.
  *
  * IMPORTANT: `event` carries times from whichever occurrence the user clicked,
  * not from the master. Replacing DTSTART with the occurrence's date would
@@ -581,169 +841,139 @@ export function truncateRrule(rawIcs: string, beforeIso: string, allDay: boolean
  * clicked occurrence's original start, so (start − recurrenceId) is exactly
  * the time/date change the user made (zero when only other fields changed).
  * Duration changes are carried over via DTEND = new DTSTART + (end − start).
+ * When the series moves, its EXDATEs and exceptions' RECURRENCE-IDs move with
+ * it, so deleted and edited occurrences still line up with the new times.
  */
 export function updateMasterVevent(rawIcs: string, event: EventJson): string {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  let jcal: any;
-  try { jcal = ICAL.parse(rawIcs); } catch { return serializeIcalEvent({ ...event, recurrenceId: null }); }
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const comp = new ICAL.Component(jcal) as any;
+  const vcal = parseVcalendar(rawIcs);
+  const master = vcal && masterVevent(vcal);
+  if (!master) return serializeIcalEvent({ ...event, recurrenceId: null });
 
-  // Detect RRULE change so we can decide whether to keep exceptions.
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const oldMaster: any = comp.getAllSubcomponents('vevent').find((v: any) => !v.hasProperty('recurrence-id'));
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const oldRruleVal: any = oldMaster?.getFirstProperty('rrule')?.getFirstValue();
-  const oldRruleStr: string = String(oldRruleVal?.toString?.() ?? '');
-  const newRruleStr: string = event.recurrenceRule?.raw ?? '';
-  const rruleChanged = oldRruleStr !== newRruleStr;
+  const oldRruleStr = String(master.getFirstPropertyValue('rrule')?.toString() ?? '');
+  const rruleChanged = oldRruleStr !== (event.recurrenceRule?.raw ?? '');
 
   // ── Anchor start/end to the master's original DTSTART ────────────────────
-  // The passed event.start is the occurrence's date, not the master's first
-  // occurrence date. Replacing DTSTART with it would silently delete all
-  // earlier occurrences. Instead we keep the master's DTSTART and only carry
-  // over the duration delta from the user's edit.
   let anchoredEvent: EventJson = { ...event, recurrenceId: null };
-
-  if (oldMaster) {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const origDtstartVal: any = oldMaster.getFirstProperty('dtstart')?.getFirstValue();
-    if (origDtstartVal) {
-      if (event.allDay) {
-        const origDateStr = icaltimeToDateString(origDtstartVal);
-        const durationDays = Math.round(
-          (new Date(event.end + 'T00:00:00Z').getTime() -
-           new Date(event.start + 'T00:00:00Z').getTime()) / 86_400_000,
-        );
-        // Shift the original date by the user's edit (occurrence date → new date).
-        const deltaDays = event.recurrenceId
-          ? Math.round(
-              (new Date(event.start.substring(0, 10) + 'T00:00:00Z').getTime() -
-               new Date(event.recurrenceId.substring(0, 10) + 'T00:00:00Z').getTime()) / 86_400_000,
-            )
-          : 0;
-        const startD = new Date(origDateStr + 'T00:00:00Z');
-        startD.setUTCDate(startD.getUTCDate() + deltaDays);
-        const endD = new Date(startD);
-        endD.setUTCDate(endD.getUTCDate() + durationDays);
-        anchoredEvent = {
-          ...anchoredEvent,
-          start: startD.toISOString().substring(0, 10),
-          end: endD.toISOString().substring(0, 10),
-        };
-      } else {
-        // Shift the original instant by the user's edit; carry over duration (in ms).
-        const origStartMs: number = origDtstartVal.toJSDate().getTime();
-        const deltaMs = event.recurrenceId
-          ? new Date(event.start).getTime() - new Date(event.recurrenceId).getTime()
-          : 0;
-        const durationMs =
-          new Date(event.end).getTime() - new Date(event.start).getTime();
-        const newStartMs = origStartMs + deltaMs;
-        anchoredEvent = {
-          ...anchoredEvent,
-          start: new Date(newStartMs).toISOString(),
-          end: new Date(newStartMs + durationMs).toISOString(),
-        };
-      }
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const origStart: any = master.getFirstPropertyValue('dtstart');
+  if (origStart) {
+    if (event.allDay) {
+      const origDateStr = icaltimeToDateString(origStart);
+      const durationDays = Math.round(
+        (new Date(event.end + 'T00:00:00Z').getTime() -
+          new Date(event.start + 'T00:00:00Z').getTime()) / 86_400_000,
+      );
+      // Shift the original date by the user's edit (occurrence date → new date).
+      const deltaDays = event.recurrenceId
+        ? Math.round(
+            (new Date(event.start.substring(0, 10) + 'T00:00:00Z').getTime() -
+              new Date(event.recurrenceId.substring(0, 10) + 'T00:00:00Z').getTime()) / 86_400_000,
+          )
+        : 0;
+      const startD = new Date(origDateStr + 'T00:00:00Z');
+      startD.setUTCDate(startD.getUTCDate() + deltaDays);
+      const endD = new Date(startD);
+      endD.setUTCDate(endD.getUTCDate() + durationDays);
+      anchoredEvent = {
+        ...anchoredEvent,
+        start: startD.toISOString().substring(0, 10),
+        end: endD.toISOString().substring(0, 10),
+      };
+    } else {
+      // Shift the original instant by the user's edit; carry over duration (in ms).
+      const origStartMs: number = origStart.toJSDate().getTime();
+      const deltaMs = event.recurrenceId
+        ? new Date(event.start).getTime() - new Date(event.recurrenceId).getTime()
+        : 0;
+      const durationMs = new Date(event.end).getTime() - new Date(event.start).getTime();
+      const newStartMs = origStartMs + deltaMs;
+      anchoredEvent = {
+        ...anchoredEvent,
+        start: new Date(newStartMs).toISOString(),
+        end: new Date(newStartMs + durationMs).toISOString(),
+      };
     }
   }
 
-  // Remove the old master VEVENT.
-  if (oldMaster) comp.removeSubcomponent(oldMaster);
-
-  // If RRULE changed, also clear exception VEVENTs (they may be orphaned).
   if (rruleChanged) {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    for (const v of comp.getAllSubcomponents('vevent') as any[]) {
-      comp.removeSubcomponent(v);
+    for (const v of vcal.getAllSubcomponents('vevent') as any[]) {
+      if (v !== master) vcal.removeSubcomponent(v);
     }
   }
 
-  // Build fresh master VEVENT via our serializer, then transplant it.
-  const newIcs = serializeIcalEvent(anchoredEvent);
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  let newJcal: any;
-  try { newJcal = ICAL.parse(newIcs); } catch { return rawIcs; }
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const newComp = new ICAL.Component(newJcal) as any;
-  const newVevent = newComp.getFirstSubcomponent('vevent');
-  if (!newVevent) return rawIcs;
+  applyEventToVevent(vcal, master, anchoredEvent, true);
 
-  // Refresh VTIMEZONE for the event's timezone (regenerated by serializeIcalEvent).
-  if (anchoredEvent.tzid && !anchoredEvent.allDay) {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const newStart: any = master.getFirstPropertyValue('dtstart');
+  if (!rruleChanged && origStart && newStart && origStart.isDate === newStart.isDate) {
+    // Wall-clock shift in the series' own zone (subtractDate compares local times).
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    for (const vtz of comp.getAllSubcomponents('vtimezone') as any[]) {
-      if (vtz.getFirstPropertyValue('tzid') === anchoredEvent.tzid) {
-        comp.removeSubcomponent(vtz);
-        break;
-      }
-    }
-    const newVtz = newComp.getFirstSubcomponent('vtimezone');
-    if (newVtz) comp.addSubcomponent(newVtz);
+    const shift: any = newStart.subtractDate(origStart);
+    if (shift.toSeconds() !== 0) shiftOccurrenceRefs(vcal, master, shift);
   }
 
-  comp.addSubcomponent(newVevent);
-  return comp.toString();
+  return vcal.toString();
+}
+
+/** Move EXDATEs and exception RECURRENCE-IDs by `shift`, each in its own zone. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function shiftOccurrenceRefs(vcal: any, master: any, shift: any): void {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const moved = (t: any) => {
+    const copy = t.clone();
+    copy.addDuration(shift);
+    return copy;
+  };
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  for (const prop of master.getAllProperties('exdate') as any[]) {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    prop.setValues(prop.getValues().map((t: any) => moved(t)));
+  }
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  for (const v of vcal.getAllSubcomponents('vevent') as any[]) {
+    const prop = v.getFirstProperty('recurrence-id');
+    if (prop) prop.setValue(moved(prop.getFirstValue()));
+  }
 }
 
 /**
- * Return the UTC offset for a given IANA timezone at the instant described by
- * isoStr, as a jCal ±HH:MM string for use with addPropertyWithValue on
- * TZOFFSETFROM/TZOFFSETTO. ical.js's toICAL() expects this colon-separated
- * form and strips the colon when emitting ICAL; passing ±HHMM would cause
- * toICAL to mis-slice and produce a truncated value like -050.
- * Uses Intl so no tz database is needed.
+ * The base for the new series a "this and following" edit starts at `fromIso`: the
+ * original master alone (same VTIMEZONEs, attendees, unknown properties), without
+ * the exceptions and the EXDATEs/RDATEs that stay with the original series. The
+ * caller gives it a new UID and the edited fields. Undefined when unparseable.
  */
-function utcOffsetString(isoStr: string, tzid: string): string {
-  const isUtcOrOffset = /Z$/.test(isoStr) || /[+-]\d{2}:\d{2}$/.test(isoStr);
-  const date = isUtcOrOffset ? new Date(isoStr) : new Date(isoStr + 'Z');
-
-  const parts = new Intl.DateTimeFormat('en-CA', {
-    timeZone: tzid,
-    year: 'numeric', month: '2-digit', day: '2-digit',
-    hour: '2-digit', minute: '2-digit', second: '2-digit',
-    hour12: false,
-  }).formatToParts(date);
-  const p: Record<string, string> = {};
-  for (const part of parts) p[part.type] = part.value;
-  const h = p.hour === '24' ? '00' : p.hour;
-  const localAsUtc = new Date(`${p.year}-${p.month}-${p.day}T${h}:${p.minute}:${p.second}Z`);
-
-  const offsetMs = localAsUtc.getTime() - date.getTime();
-  const offsetMin = Math.round(offsetMs / 60_000);
-  const sign = offsetMin >= 0 ? '+' : '-';
-  const abs = Math.abs(offsetMin);
-  const hh = Math.floor(abs / 60).toString().padStart(2, '0');
-  const mm = (abs % 60).toString().padStart(2, '0');
-  return `${sign}${hh}:${mm}`;
+export function continuationBaseIcs(rawIcs: string, fromIso: string, allDay: boolean): string | undefined {
+  const vcal = parseVcalendar(rawIcs);
+  const master = vcal && masterVevent(vcal);
+  if (!master) return undefined;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  for (const v of vcal.getAllSubcomponents('vevent') as any[]) {
+    if (v !== master) vcal.removeSubcomponent(v);
+  }
+  const cut = allDay ? Date.parse(fromIso.substring(0, 10) + 'T00:00:00Z') : Date.parse(fromIso);
+  dropOccurrenceDates(master, (ms) => ms < cut);
+  return vcal.toString();
 }
 
-/**
- * Convert a UTC ISO string or wall-clock string to "YYYY-MM-DDTHH:MM:SS" local
- * wall-clock time in the given IANA timezone using Intl, so ical.js can emit
- * DTSTART;TZID=…:YYYYMMDDTHHMMSS without bundling timezone data.
- */
-function toIcalLocalString(isoStr: string, tzid: string): string {
-  // If the input has no timezone indicator, treat as already wall-clock.
-  const isUtcOrOffset = /Z$/.test(isoStr) || /[+-]\d{2}:\d{2}$/.test(isoStr);
-  const date = isUtcOrOffset ? new Date(isoStr) : new Date(isoStr + 'Z');
-
-  const parts = new Intl.DateTimeFormat('en-CA', {
-    timeZone: tzid,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-    hour12: false,
-  }).formatToParts(date);
-
-  const p: Record<string, string> = {};
-  for (const part of parts) p[part.type] = part.value;
-  const h = p.hour === '24' ? '00' : p.hour;
-  return `${p.year}-${p.month}-${p.day}T${h}:${p.minute}:${p.second}`;
+/** Remove EXDATE/RDATE values for which `drop(ms)` holds (DATE values at UTC midnight). */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function dropOccurrenceDates(vevent: any, drop: (ms: number) => boolean): void {
+  for (const name of ['exdate', 'rdate']) {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    for (const prop of vevent.getAllProperties(name) as any[]) {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const keep = prop.getValues().filter((t: any) => {
+        if (!(t instanceof ICAL.Time)) return true; // RDATE;VALUE=PERIOD: leave alone
+        const ms = t.isDate
+          ? Date.parse(icaltimeToDateString(t) + 'T00:00:00Z')
+          : (t.toJSDate() as Date).getTime();
+        return !drop(ms);
+      });
+      if (keep.length === 0) vevent.removeProperty(prop);
+      else if (keep.length !== prop.getValues().length) prop.setValues(keep);
+    }
+  }
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
