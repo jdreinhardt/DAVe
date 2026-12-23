@@ -162,3 +162,66 @@ describe('recurring event scoped operations', () => {
     }
   });
 });
+
+describe('event alarms', () => {
+  // An absolute alarm used to come back from the parser in the iCalendar basic form,
+  // which the next save turned into `TRIGGER:NaN-aNNaNTNN:aN`; Baikal answered 415
+  // and Radicale 400, so the event could no longer be saved at all.
+  it('an event with absolute, RELATED=END, NONE and AUDIO alarms saves again unchanged', async () => {
+    const uid = `alarm-event-${Date.now()}`;
+    const createRes = await app.inject({
+      method: 'POST',
+      url: `/api/calendars/${calendarId}/events`,
+      headers: { cookie },
+      payload: {
+        data: {
+          ...simpleEvent(uid, 'Alarm Event'),
+          alarms: [
+            { action: 'DISPLAY', trigger: '2025-06-15T13:00:00.000Z', description: 'abs' },
+            { action: 'DISPLAY', trigger: '-PT5M', description: 'end', related: 'END' },
+            // Apple's "no alert" placeholder and a sound alarm, both without a
+            // DESCRIPTION: they must survive as themselves, not become DISPLAY.
+            { action: 'NONE', trigger: '1976-04-01T00:55:45.000Z', description: '' },
+            { action: 'AUDIO', trigger: '-PT10M', description: '', related: 'START' },
+          ],
+        },
+      },
+    });
+    expect(createRes.statusCode).toBe(201);
+    const created = createRes.json() as CalendarEvent;
+
+    const fetchAlarms = async () => {
+      const listRes = await app.inject({
+        method: 'GET',
+        url: `/api/calendars/${calendarId}/events?start=2025-06-15T00:00:00Z&end=2025-06-16T00:00:00Z`,
+        headers: { cookie },
+      });
+      return (listRes.json() as CalendarEvent[]).find((e) => e.data.uid === uid)!;
+    };
+    const read = await fetchAlarms();
+    const expected = [
+      { action: 'DISPLAY', trigger: '2025-06-15T13:00:00.000Z', description: 'abs' },
+      { action: 'DISPLAY', trigger: '-PT5M', description: 'end', related: 'END' },
+      { action: 'NONE', trigger: '1976-04-01T00:55:45.000Z', description: '' },
+      { action: 'AUDIO', trigger: '-PT10M', description: '', related: 'START' },
+    ];
+    expect(read.data.alarms).toEqual(expected);
+
+    // Save exactly what was read back, as the edit form and a drag do.
+    const updateRes = await app.inject({
+      method: 'PUT',
+      url: `/api/events/${created.id}`,
+      headers: { cookie },
+      payload: { data: read.data, etag: read.etag },
+    });
+    expect(updateRes.statusCode).toBe(200);
+    const after = await fetchAlarms();
+    expect(after.data.alarms).toEqual(expected);
+
+    await app.inject({
+      method: 'DELETE',
+      url: `/api/events/${created.id}?etag=${encodeURIComponent(after.etag)}&calendarId=${encodeURIComponent(calendarId)}`,
+      headers: { cookie },
+    });
+  });
+});
