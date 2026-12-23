@@ -4,11 +4,14 @@
 // real one, with the zone's DST rules, or every occurrence on the other side of a
 // DST change is an hour off.
 //
-// The rules are read from the zone's offset transitions around a reference year.
-// A zone whose transitions follow "the nth (or last) weekday of a month" gets yearly
-// RRULE observances, which hold indefinitely; one that doesn't (rules that changed,
-// or dates that aren't weekday-based) gets each transition listed as an RDATE for
-// the next few decades.
+// The rules are read from the zone's offset transitions. A zone whose transitions
+// follow "the nth (or last) weekday of a month" gets yearly RRULE observances, which
+// hold indefinitely. Those rules are always the zone's current ones: when the rules
+// in force at the start year differ (the US changed its DST dates in 2007), the
+// years before now are listed transition by transition and the yearly rules start
+// this year, so the open-ended part of the VTIMEZONE is never a superseded rule.
+// A zone whose dates aren't weekday-based gets each transition listed as an RDATE
+// for the next few decades.
 
 const DAY_MS = 86_400_000;
 const WEEKDAYS = ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'];
@@ -152,66 +155,112 @@ export function vtimezoneFromIntl(tzid: string, fromYear: number): string | null
 // zones over and over; zone data doesn't change while the process runs.
 const generated = new Map<string, string | null>();
 
+const yearStart = (year: number) => Date.UTC(year, 0, 1);
+const yearOf = (t: Transition) => localFields(t).year;
+
+interface YearlyRule {
+  t: Transition; // the first year's transition, the observance's DTSTART
+  rule: string;
+}
+
+/**
+ * Yearly rules, read from `firstYear`, that reproduce every transition in `found`
+ * (which spans [firstYear, endYear)) and no others; [] for a zone with no
+ * transitions at all; null when no weekday rule does.
+ */
+function yearlyRules(found: Transition[], firstYear: number, endYear: number): YearlyRule[] | null {
+  if (found.length === 0) return [];
+  const first = found.filter((t) => yearOf(t) === firstYear);
+  const years = endYear - firstYear;
+  if (first.length === 0 || first.length > 2 || found.length !== first.length * years) return null;
+  const rules: YearlyRule[] = [];
+  for (const t of first) {
+    const later = found.filter((n) => yearOf(n) > firstYear && n.from === t.from && n.to === t.to);
+    if (later.length !== years - 1) return null;
+    const ordinal = (['nth', 'last'] as const).find((o) => later.every((n) => ruleFits(t, n, o)));
+    if (!ordinal) return null;
+    rules.push({
+      t,
+      rule: `FREQ=YEARLY;BYMONTH=${localFields(t).month};BYDAY=${byDay(t, ordinal)}`,
+    });
+  }
+  return rules;
+}
+
+function kindOf(from: number, to: number): 'STANDARD' | 'DAYLIGHT' {
+  return to > from ? 'DAYLIGHT' : 'STANDARD';
+}
+
+function ruleObservances(rules: YearlyRule[]): string[] {
+  return rules.flatMap(({ t, rule }) =>
+    observance(kindOf(t.from, t.to), t.from, t.to, [`DTSTART:${icalLocal(t)}`, `RRULE:${rule}`]),
+  );
+}
+
+/** Each transition listed as an RDATE, grouped by the offset change it makes. */
+function rdateObservances(list: Transition[]): string[] {
+  const groups = new Map<string, Transition[]>();
+  for (const t of list) {
+    const key = `${t.from}/${t.to}`;
+    groups.set(key, [...(groups.get(key) ?? []), t]);
+  }
+  return [...groups.values()].flatMap((group) => {
+    const first = group[0]!;
+    // The onset is repeated as an RDATE: ical.js takes the transitions of an RDATE
+    // observance from its RDATEs alone and would skip the first one.
+    return observance(kindOf(first.from, first.to), first.from, first.to, [
+      `DTSTART:${icalLocal(first)}`,
+      ...group.map((t) => `RDATE:${icalLocal(t)}`),
+    ]);
+  });
+}
+
+/** A constant offset from the start of `year`. */
+function fixedObservance(offset: number, year: number): string[] {
+  return observance('STANDARD', offset, offset, [`DTSTART:${pad(year, 4)}0101T000000`]);
+}
+
 function build(tzid: string, fromYear: number): string | null {
   const f = formatterFor(tzid);
   if (!f) return null;
 
-  const start = Date.UTC(fromYear, 0, 1);
-  // A rule read from the first year must predict the next CHECK_YEARS - 1 years
-  // too, or it is not trusted.
-  const found = transitions(f, start, Date.UTC(fromYear + CHECK_YEARS, 0, 1), 7 * DAY_MS);
+  const nowYear = Math.max(fromYear, new Date().getUTCFullYear());
+  // Rules must predict CHECK_YEARS past now, or they are not trusted.
+  const checkEnd = nowYear + CHECK_YEARS;
+  const scan = (from: number, to: number) =>
+    transitions(f, yearStart(from), yearStart(to), 7 * DAY_MS);
+  const whole = scan(fromYear, checkEnd);
   const lines = ['BEGIN:VTIMEZONE', `TZID:${tzid}`];
 
-  if (found.length === 0) {
-    const off = offsetAt(f, start);
-    lines.push(...observance('STANDARD', off, off, [`DTSTART:${pad(fromYear, 4)}0101T000000`]));
-    lines.push('END:VTIMEZONE');
-    return lines.join('\r\n');
-  }
+  const sinceStart = yearlyRules(whole, fromYear, checkEnd);
+  const current =
+    sinceStart ??
+    (fromYear < nowYear
+      ? yearlyRules(
+          whole.filter((t) => t.ms >= yearStart(nowYear)),
+          nowYear,
+          checkEnd,
+        )
+      : null);
 
-  const yearOf = (t: Transition) => localFields(t).year;
-  const firstYear = found.filter((t) => yearOf(t) === yearOf(found[0]!));
-  const yearly = firstYear.map((t) => {
-    const later = found.filter((n) => yearOf(n) > yearOf(t) && n.from === t.from && n.to === t.to);
-    if (later.length < CHECK_YEARS - 2) return null;
-    for (const ordinal of ['nth', 'last'] as const) {
-      if (later.every((n) => ruleFits(t, n, ordinal))) {
-        return {
-          t,
-          rule: `FREQ=YEARLY;BYMONTH=${localFields(t).month};BYDAY=${byDay(t, ordinal)}`,
-        };
-      }
-    }
-    return null;
-  });
-
-  if (firstYear.length <= 2 && yearly.every((y) => y !== null)) {
-    for (const y of yearly) {
-      const { t, rule } = y!;
-      const kind = t.to > t.from ? 'DAYLIGHT' : 'STANDARD';
-      lines.push(...observance(kind, t.from, t.to, [`DTSTART:${icalLocal(t)}`, `RRULE:${rule}`]));
-    }
+  if (sinceStart) {
+    // One set of rules from the start year on (or no transitions at all).
+    lines.push(
+      ...(sinceStart.length
+        ? ruleObservances(sinceStart)
+        : fixedObservance(offsetAt(f, yearStart(fromYear)), fromYear)),
+    );
+  } else if (current) {
+    // The rules changed since the start year: list the past, then today's rules.
+    lines.push(...rdateObservances(whole.filter((t) => t.ms < yearStart(nowYear))));
+    lines.push(
+      ...(current.length
+        ? ruleObservances(current)
+        : fixedObservance(offsetAt(f, yearStart(nowYear)), nowYear)),
+    );
   } else {
-    // No weekday rule fits: list every transition for the next decades, grouped by
-    // the offset change they make.
-    const all = transitions(f, start, Date.UTC(fromYear + RDATE_YEARS, 0, 1), 7 * DAY_MS);
-    const groups = new Map<string, Transition[]>();
-    for (const t of all) {
-      const key = `${t.from}/${t.to}`;
-      groups.set(key, [...(groups.get(key) ?? []), t]);
-    }
-    for (const group of groups.values()) {
-      const first = group[0]!;
-      const kind = first.to > first.from ? 'DAYLIGHT' : 'STANDARD';
-      // The onset is repeated as an RDATE: ical.js takes the transitions of an
-      // RDATE observance from its RDATEs alone and would skip the first one.
-      lines.push(
-        ...observance(kind, first.from, first.to, [
-          `DTSTART:${icalLocal(first)}`,
-          ...group.map((t) => `RDATE:${icalLocal(t)}`),
-        ]),
-      );
-    }
+    // No weekday rule fits: list every transition for the next decades.
+    lines.push(...rdateObservances(scan(fromYear, nowYear + RDATE_YEARS)));
   }
   lines.push('END:VTIMEZONE');
   return lines.join('\r\n');

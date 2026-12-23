@@ -1,7 +1,11 @@
+import { createRequire } from 'node:module';
 import { describe, it, expect } from 'vitest';
 import type { EventJson } from '@dave/shared';
 import { vtimezoneFromIntl } from '../lib/vtimezone.js';
 import { parseIcalEvents, serializeIcalEvent } from '../lib/ical.js';
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- ical.js has no types
+const ICAL = createRequire(import.meta.url)('ical.js') as any;
 
 // The VTIMEZONEs DAVe writes for new events come from the runtime's zone data. A
 // wrong rule puts every occurrence on the far side of a DST change an hour off, in
@@ -43,6 +47,49 @@ describe('vtimezoneFromIntl', () => {
   it('returns null for a zone the runtime does not know', () => {
     expect(vtimezoneFromIntl('Not/AZone', 2025)).toBeNull();
   });
+
+  // A VTIMEZONE built for an old start date (a file that names its TZID without
+  // one) must still be right decades from now: its open-ended rules have to be the
+  // zone's current ones, not the ones in force at the start.
+  const zoneOf = (vtz: string, tzid: string) => {
+    const vcal = new ICAL.Component(ICAL.parse(`BEGIN:VCALENDAR\r\n${vtz}\r\nEND:VCALENDAR`));
+    return new ICAL.Timezone({ component: vcal.getFirstSubcomponent('vtimezone'), tzid });
+  };
+  const offsetHours = (zone: unknown, iso: string) =>
+    ICAL.Time.fromJSDate(new Date(iso), true).convertToZone(zone).utcOffset() / 3600;
+
+  it.each([
+    // US DST dates changed in 2007: April/October before, March/November since.
+    [
+      'America/New_York',
+      2005,
+      [
+        ['2006-04-10T12:00:00Z', -4],
+        ['2006-10-30T12:00:00Z', -5],
+        ['2040-03-20T12:00:00Z', -4],
+        ['2040-11-10T12:00:00Z', -5],
+        ['2075-07-01T12:00:00Z', -4],
+      ],
+    ],
+    // Brazil dropped DST in 2019.
+    [
+      'America/Sao_Paulo',
+      2015,
+      [
+        ['2016-01-15T12:00:00Z', -2],
+        ['2040-01-15T12:00:00Z', -3],
+        ['2075-01-15T12:00:00Z', -3],
+      ],
+    ],
+  ] as const)(
+    "%s from %i keeps the old rules for the past and today's from now on",
+    (tzid, from, checks) => {
+      const vtz = vtimezoneFromIntl(tzid, from)!;
+      const zone = zoneOf(vtz, tzid);
+      for (const [iso, hours] of checks)
+        expect([iso, offsetHours(zone, iso)]).toEqual([iso, hours]);
+    },
+  );
 
   // Every zone kind: weekday rules both hemispheres, half-hour and 45-minute
   // offsets, and zones whose dates aren't weekday-based (listed as RDATEs).

@@ -278,6 +278,117 @@ describe('events are edited in place on the server', () => {
     expect(stale.statusCode).toBe(412);
     await fetch(objectUrl(uid), { method: 'DELETE', headers: davAuth });
   });
+
+  it('saving an event another client deleted answers 412, not a server error', async () => {
+    const uid = `inplace-gone-${Date.now()}`;
+    const created = await app.inject({
+      method: 'POST',
+      url: `/api/calendars/${calendarId}/events`,
+      headers: { cookie },
+      payload: { data: simpleEvent(uid, 'Soon gone') },
+    });
+    expect(created.statusCode).toBe(201);
+    const { id, etag, data } = created.json() as { id: string; etag: string; data: EventJson };
+    const del = await fetch(objectUrl(uid), { method: 'DELETE', headers: davAuth });
+    expect(del.ok).toBe(true);
+
+    const res = await app.inject({
+      method: 'PUT',
+      url: `/api/events/${id}`,
+      headers: { cookie },
+      payload: { data: { ...data, summary: 'Too late' }, etag },
+    });
+    expect(res.statusCode).toBe(412);
+  });
+
+  it('a save keeps alarms it did not change exactly as another client wrote them', async () => {
+    const uid = `inplace-alarm-${Date.now()}`;
+    const ics = seed(uid)
+      .split('\r\n')
+      .filter((l) => !/^(RRULE:FREQ=WEEKLY|EXDATE)/.test(l))
+      .flatMap((l) =>
+        l === 'END:VEVENT'
+          ? [
+              'BEGIN:VALARM',
+              'ACTION:DISPLAY',
+              'TRIGGER;RELATED=START:-PT15M',
+              'DESCRIPTION:Weekly standup',
+              'X-WR-ALARMUID:keep-this-alarm',
+              'END:VALARM',
+              l,
+            ]
+          : [l],
+      )
+      .join('\r\n');
+    const put = await fetch(objectUrl(uid), {
+      method: 'PUT',
+      headers: { ...davAuth, 'content-type': 'text/calendar; charset=utf-8' },
+      body: ics,
+    });
+    expect(put.ok).toBe(true);
+    const [ev] = (await occurrences('2026-01-05')).filter((e) => e.data.uid === uid);
+    // As the form sends an untouched alarm whose text is the title: no text.
+    const alarms = ev!.data.alarms.map((a) => ({ ...a, description: '' }));
+    const res = await app.inject({
+      method: 'PUT',
+      url: `/api/events/${ev!.id}`,
+      headers: { cookie },
+      payload: { data: { ...ev!.data, location: 'Room 4', alarms }, etag: ev!.etag },
+    });
+    expect(res.statusCode).toBe(200);
+    const raw = await readRaw(uid);
+    expect(raw).toContain('LOCATION:Room 4');
+    expect(raw).toContain('X-WR-ALARMUID:keep-this-alarm');
+    await fetch(objectUrl(uid), { method: 'DELETE', headers: davAuth });
+  });
+
+  it('one occurrence of an all-day series moved into a time slot replaces that day', async () => {
+    const uid = `inplace-allday-${Date.now()}`;
+    const put = await fetch(objectUrl(uid), {
+      method: 'PUT',
+      headers: { ...davAuth, 'content-type': 'text/calendar; charset=utf-8' },
+      body: [
+        'BEGIN:VCALENDAR',
+        'VERSION:2.0',
+        'PRODID:-//integration//EN',
+        'BEGIN:VEVENT',
+        `UID:${uid}`,
+        'DTSTAMP:20260101T000000Z',
+        'SUMMARY:Bins out',
+        'DTSTART;VALUE=DATE:20260105',
+        'DTEND;VALUE=DATE:20260106',
+        'RRULE:FREQ=WEEKLY',
+        'END:VEVENT',
+        'END:VCALENDAR',
+        '',
+      ].join('\r\n'),
+    });
+    expect(put.ok).toBe(true);
+    const [occ] = (await occurrences('2026-07-06')).filter((e) => e.data.uid === uid);
+    const res = await app.inject({
+      method: 'PUT',
+      url: `/api/events/${occ!.id}`,
+      headers: { cookie },
+      payload: {
+        data: {
+          ...occ!.data,
+          allDay: false,
+          tzid: 'America/Chicago',
+          start: '2026-07-06T13:00:00.000Z',
+          end: '2026-07-06T14:00:00.000Z',
+        },
+        etag: occ!.etag,
+        scope: 'this',
+      },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(await readRaw(uid)).toContain('RECURRENCE-ID;VALUE=DATE:20260706');
+    const day = (await occurrences('2026-07-06')).filter((e) => e.data.uid === uid);
+    expect(day.map((e) => [e.data.start, e.data.allDay])).toEqual([
+      ['2026-07-06T13:00:00.000Z', false],
+    ]);
+    await fetch(objectUrl(uid), { method: 'DELETE', headers: davAuth });
+  });
 });
 
 describe('recurring event scoped operations', () => {

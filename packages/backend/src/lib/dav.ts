@@ -813,6 +813,11 @@ async function fetchRawEvent(
 ): Promise<{ raw: string; etag: string }> {
   const url = calendarObjectUrl(session, calendarId, id);
   const res = await davFetch(url, { headers: authHeadersFor(session) });
+  if (res.status === 404 || res.status === 410) {
+    // The event the client loaded is gone, deleted by another client: that is the
+    // same conflict a PUT with its ETag would hit (412), not a server failure.
+    throw Object.assign(new Error('GET failed: event no longer exists'), { statusCode: 412 });
+  }
   if (!res.ok) {
     throw Object.assign(new Error(`GET failed: ${res.status}`), { statusCode: res.status });
   }

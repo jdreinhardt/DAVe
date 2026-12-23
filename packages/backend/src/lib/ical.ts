@@ -146,9 +146,14 @@ function occurrenceToEventJson(occDetails: any, masterVevent: any, calendarId: s
   const start = allDay ? icaltimeToDateString(startDate) : startDate.toJSDate().toISOString();
   const end = allDay ? icaltimeToDateString(endDate) : endDate.toJSDate().toISOString();
 
+  // The RECURRENCE-ID keeps the series' form even when this occurrence was made
+  // all-day (or timed): a date for an all-day series, an instant otherwise. That is
+  // how a later edit or delete finds the occurrence again.
   const rid = occDetails.recurrenceId;
   const recurrenceId = rid
-    ? (allDay ? icaltimeToDateString(rid) : rid.toJSDate().toISOString())
+    ? rid.isDate
+      ? icaltimeToDateString(rid)
+      : rid.toJSDate().toISOString()
     : null;
 
   const colorVal = vevent.getFirstPropertyValue('color') ?? null;
@@ -324,6 +329,8 @@ function parseAttendees(vevent: any): AttendeeJson[] {
 // Rebuilding the VEVENT from EventJson dropped all of that, which brought deleted
 // occurrences back and shifted a series by an hour across DST.
 
+const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
+
 /** Parse an ICS into its VCALENDAR, with a VTIMEZONE for every TZID it uses. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function parseVcalendar(rawIcs: string): any | null {
@@ -469,15 +476,87 @@ function setEventTime(
   vevent.addProperty(timedProperty(vcal, name, instant, target, !target && form.floating));
 }
 
-/** Compare alarm lists by value, whatever order their keys were written in. */
-function sameAlarms(a: AlarmJson[], b: AlarmJson[]): boolean {
-  const norm = (list: AlarmJson[]) =>
-    JSON.stringify(
-      list.map((x) =>
-        Object.fromEntries(Object.entries(x).sort(([k1], [k2]) => k1.localeCompare(k2))),
-      ),
+/** A trigger's moment as a comparable key: seconds for a duration, ms for an instant. */
+function triggerKey(trigger: string): string {
+  const raw = trigger.trim();
+  if (/^[+-]?P/.test(raw)) {
+    try {
+      return `d${ICAL.Duration.fromString(raw.replace(/^\+/, '')).toSeconds()}`;
+    } catch {
+      return raw;
+    }
+  }
+  const ms = Date.parse(raw);
+  return Number.isNaN(ms) ? raw : `t${ms}`;
+}
+
+/**
+ * Does `sent` (from the client) describe the stored alarm `stored` unchanged? The
+ * client sends an empty text for an alarm whose text was the item's title, so the
+ * text follows a rename (see draftToAlarm); that matches the stored text the
+ * serializer would write again.
+ */
+function alarmUnchanged(
+  stored: AlarmJson,
+  sent: AlarmJson,
+  oldSummary: string,
+  newSummary: string,
+): boolean {
+  if (stored.action !== sent.action) return false;
+  if (triggerKey(stored.trigger) !== triggerKey(sent.trigger)) return false;
+  if (
+    /^[+-]?P/.test(sent.trigger.trim()) &&
+    (stored.related ?? 'START') !== (sent.related ?? 'START')
+  ) {
+    return false;
+  }
+  const storedText = stored.description.trim();
+  if (sent.description.trim() === storedText) return true;
+  if (sent.description.trim() !== '') return false;
+  const titleText = (title: string) => title.trim() || 'Reminder';
+  // What serializeAlarm would write for an empty text.
+  const written = sent.action === 'DISPLAY' || sent.action === 'EMAIL' ? titleText(newSummary) : '';
+  return (
+    storedText === written || (oldSummary === newSummary && storedText === titleText(oldSummary))
+  );
+}
+
+/**
+ * Write the alarm list, keeping each stored VALARM the list still carries
+ * unchanged exactly as stored: its UID, ACKNOWLEDGED, ATTACH, REPEAT and X-
+ * properties are things AlarmJson doesn't carry. Only new or edited alarms are
+ * built from AlarmJson. Nothing is touched when nothing changed.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function applyAlarms(vevent: any, alarms: AlarmJson[], oldSummary: string, newSummary: string) {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const stored = (vevent.getAllSubcomponents('valarm') as any[]).map((comp) => {
+    let alarm: AlarmJson | null = null;
+    try {
+      alarm = parseValarm(comp);
+    } catch {
+      // unreadable: treated as gone, like a triggerless one
+    }
+    return { comp, alarm, used: false };
+  });
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const kept: Array<any | null> = alarms.map((sent) => {
+    const match = stored.find(
+      (s) => !s.used && s.alarm && alarmUnchanged(s.alarm, sent, oldSummary, newSummary),
     );
-  return norm(a) === norm(b);
+    if (!match) return null;
+    match.used = true;
+    return match.comp;
+  });
+  const untouched =
+    kept.length === stored.length && kept.every((comp, i) => comp === stored[i]!.comp);
+  if (untouched) return;
+
+  vevent.removeAllSubcomponents('valarm');
+  alarms.forEach((alarm, i) => {
+    if (kept[i]) vevent.addSubcomponent(kept[i]);
+    else serializeAlarm(vevent, alarm, newSummary);
+  });
 }
 
 /**
@@ -503,6 +582,7 @@ function applyEventToVevent(vcal: any, vevent: any, event: EventJson, isMaster: 
   if (event.uid && vevent.getFirstPropertyValue('uid') !== event.uid) {
     vevent.updatePropertyWithValue('uid', event.uid);
   }
+  const oldSummary = String(vevent.getFirstPropertyValue('summary') ?? '');
   vevent.updatePropertyWithValue('dtstamp', ICAL.Time.fromJSDate(new Date(), true));
   if (vevent.hasProperty('last-modified')) {
     vevent.updatePropertyWithValue('last-modified', ICAL.Time.fromJSDate(new Date(), true));
@@ -545,10 +625,7 @@ function applyEventToVevent(vcal: any, vevent: any, event: EventJson, isMaster: 
     }
   }
 
-  if (!sameAlarms(parseAlarms(vevent), event.alarms)) {
-    vevent.removeAllSubcomponents('valarm');
-    for (const alarm of event.alarms) serializeAlarm(vevent, alarm, event.summary);
-  }
+  applyAlarms(vevent, event.alarms, oldSummary, event.summary);
 }
 
 /**
@@ -565,7 +642,7 @@ export function serializeIcalEvent(event: EventJson, rawIcs?: string): string {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let vevent: any;
   if (event.recurrenceId) {
-    vevent = findException(vcal, event.recurrenceId, event.allDay);
+    vevent = findException(vcal, event.recurrenceId);
     if (!vevent) {
       vevent = master ? exceptionFromMaster(vcal, master, event) : newVevent(vcal, event);
       if (!master) setRecurrenceId(vcal, vevent, null, event.recurrenceId, event.allDay);
@@ -585,11 +662,15 @@ function newVevent(vcal: any, event: EventJson): any {
   return vevent;
 }
 
-/** The exception VEVENT for an occurrence, matched by instant (or day). */
+/**
+ * The exception VEVENT for an occurrence, matched by instant (or day). The
+ * recurrenceId is a date for an all-day series and an instant otherwise, whatever
+ * the edited occurrence has become.
+ */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-function findException(vcal: any, recurrenceId: string, allDay: boolean): any | undefined {
-  const target = allDay
-    ? Date.parse(recurrenceId.substring(0, 10) + 'T00:00:00Z')
+function findException(vcal: any, recurrenceId: string): any | undefined {
+  const target = DATE_ONLY.test(recurrenceId)
+    ? Date.parse(recurrenceId + 'T00:00:00Z')
     : Date.parse(recurrenceId);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   return vcal.getAllSubcomponents('vevent').find((v: any) => {
@@ -606,11 +687,17 @@ function findException(vcal: any, recurrenceId: string, allDay: boolean): any | 
 /**
  * Write RECURRENCE-ID (or an EXDATE value) in the same form as the master's
  * DTSTART: a DATE, wall time in its zone, floating, or UTC. Clients that match an
- * exception to its occurrence by the literal value need the forms to agree.
+ * exception to its occurrence by the literal value need the forms to agree. The
+ * master decides DATE vs DATE-TIME, not the occurrence: one occurrence of an
+ * all-day series moved into a time slot is still identified by its date. `allDay`
+ * only matters when there is no master.
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function occurrenceProperty(vcal: any, master: any, name: string, occurrence: string, allDay: boolean): any {
-  if (allDay) {
+  const seriesIsDate = master?.hasProperty('dtstart')
+    ? timeForm(master.getFirstProperty('dtstart')).date
+    : allDay;
+  if (seriesIsDate) {
     const prop = new ICAL.Property(name);
     prop.resetType('date');
     prop.setValue(ICAL.Time.fromDateString(occurrence.substring(0, 10)));

@@ -377,3 +377,131 @@ describe('recurring events', () => {
     expect(prop(next, 'DTSTART')).toEqual(['DTSTART;TZID=America/Chicago:20260119T090000']);
   });
 });
+
+describe('one occurrence changed between all-day and timed', () => {
+  // The RECURRENCE-ID identifies the occurrence in the series' own form. Writing it
+  // in the edited copy's form matches no occurrence: the edit vanished and the
+  // original occurrence stayed.
+  const ALL_DAY_SERIES = cal(
+    'BEGIN:VEVENT',
+    'UID:ad1',
+    'DTSTAMP:20260101T000000Z',
+    'SUMMARY:Bins out',
+    'DTSTART;VALUE=DATE:20260105',
+    'DTEND;VALUE=DATE:20260106',
+    'RRULE:FREQ=WEEKLY',
+    'END:VEVENT',
+  );
+
+  it('an all-day occurrence moved into a time slot keeps a DATE RECURRENCE-ID', () => {
+    const occ = occurrence(ALL_DAY_SERIES, '2026-07-06')[0]!;
+    const timed = {
+      ...occ,
+      allDay: false,
+      tzid: 'America/Chicago',
+      start: '2026-07-06T13:00:00.000Z',
+      end: '2026-07-06T14:00:00.000Z',
+    };
+    const out = injectException(ALL_DAY_SERIES, timed);
+    expect(prop(out, 'RECURRENCE-ID', 'VEVENT', 1)).toEqual(['RECURRENCE-ID;VALUE=DATE:20260706']);
+    const day = occurrence(out, '2026-07-06');
+    expect(day.map((e) => [e.start, e.allDay])).toEqual([['2026-07-06T13:00:00.000Z', false]]);
+
+    // Editing that exception again finds it rather than adding a second one.
+    const again = injectException(out, { ...day[0]!, summary: 'Bins out late' });
+    expect(again.match(/BEGIN:VEVENT/g)).toHaveLength(2);
+    expect(occurrence(again, '2026-07-06').map((e) => e.summary)).toEqual(['Bins out late']);
+  });
+
+  it('a timed occurrence made all-day keeps its zoned RECURRENCE-ID', () => {
+    const occ = occurrence(RECURRING, '2026-02-02')[0]!;
+    const out = injectException(RECURRING, {
+      ...occ,
+      allDay: true,
+      tzid: null,
+      start: '2026-02-02',
+      end: '2026-02-03',
+    });
+    expect(prop(out, 'RECURRENCE-ID', 'VEVENT', 2)).toEqual([
+      'RECURRENCE-ID;TZID=America/Chicago:20260202T090000',
+    ]);
+    const day = occurrence(out, '2026-02-02');
+    expect(day.map((e) => [e.start, e.allDay])).toEqual([['2026-02-02', true]]);
+    expect(day[0]!.recurrenceId).toBe(occ.recurrenceId);
+
+    const again = injectException(out, { ...day[0]!, summary: 'Off sick' });
+    expect(again.match(/BEGIN:VEVENT/g)).toHaveLength(3);
+    expect(occurrence(again, '2026-02-02').map((e) => e.summary)).toEqual(['Off sick']);
+  });
+
+  it("deleting an occurrence writes the EXDATE in the series' form, whatever allDay says", () => {
+    const out = addExdate(ALL_DAY_SERIES, '2026-07-06', false);
+    expect(prop(out, 'EXDATE')).toEqual(['EXDATE;VALUE=DATE:20260706']);
+    expect(occurrence(out, '2026-07-06')).toEqual([]);
+  });
+});
+
+describe('alarms on save', () => {
+  // VALARMs carry what AlarmJson doesn't (UID, ACKNOWLEDGED, ATTACH, X- props). An
+  // alarm the user didn't touch is kept as stored, including when the client sends
+  // an empty text for an alarm whose text was the title (so it follows renames).
+  const WITH_ALARMS = cal(
+    'BEGIN:VEVENT',
+    'UID:al1',
+    'DTSTAMP:20260101T000000Z',
+    'SUMMARY:Standup',
+    'DTSTART:20260715T140000Z',
+    'DTEND:20260715T150000Z',
+    'BEGIN:VALARM',
+    'ACTION:DISPLAY',
+    'TRIGGER;RELATED=START:-PT15M',
+    'DESCRIPTION:Standup',
+    'X-WR-ALARMUID:first',
+    'END:VALARM',
+    'BEGIN:VALARM',
+    'ACTION:AUDIO',
+    'TRIGGER:-PT1H',
+    'ATTACH:Chord',
+    'ACKNOWLEDGED:20260715T130000Z',
+    'X-WR-ALARMUID:second',
+    'END:VALARM',
+    'END:VEVENT',
+  );
+  const valarms = (ics: string) =>
+    ics.replace(/\r\n[ \t]/g, '').match(/BEGIN:VALARM[\s\S]*?END:VALARM/g) ?? [];
+  // What the form sends for alarms it didn't change (lib/alarms.ts draftToAlarm).
+  const asSent = (e: EventJson) => ({
+    ...e,
+    alarms: e.alarms.map((a) => ({
+      ...a,
+      description: a.description === e.summary ? '' : a.description,
+    })),
+  });
+  const loaded = () => parseIcalEvents(WITH_ALARMS, 'cal')[0]!;
+
+  it('an unchanged save keeps every VALARM exactly as stored', () => {
+    const out = serializeIcalEvent({ ...asSent(loaded()), location: 'Room 4' }, WITH_ALARMS);
+    expect(valarms(out)).toEqual(valarms(WITH_ALARMS));
+  });
+
+  it('a renamed event rewrites only the alarm whose text was its title', () => {
+    const out = serializeIcalEvent({ ...asSent(loaded()), summary: 'Daily sync' }, WITH_ALARMS);
+    const [first, second] = valarms(out);
+    expect(first).toContain('DESCRIPTION:Daily sync');
+    expect(second).toBe(valarms(WITH_ALARMS)[1]);
+  });
+
+  it('editing one alarm keeps the other as stored, and a removed one goes', () => {
+    const e = asSent(loaded());
+    const edited = serializeIcalEvent(
+      { ...e, alarms: [{ ...e.alarms[0]!, trigger: '-PT30M' }, e.alarms[1]!] },
+      WITH_ALARMS,
+    );
+    expect(valarms(edited)[0]).toContain('TRIGGER;RELATED=START:-PT30M');
+    expect(valarms(edited)[0]).not.toContain('X-WR-ALARMUID');
+    expect(valarms(edited)[1]).toBe(valarms(WITH_ALARMS)[1]);
+
+    const removed = serializeIcalEvent({ ...e, alarms: [e.alarms[1]!] }, WITH_ALARMS);
+    expect(valarms(removed)).toEqual([valarms(WITH_ALARMS)[1]]);
+  });
+});
