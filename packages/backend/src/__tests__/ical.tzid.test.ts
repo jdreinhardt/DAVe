@@ -229,4 +229,21 @@ describe('completedCopyBaseIcs', () => {
     expect(prop(copy, 'X-DAVE-PROBE')).toEqual(['X-DAVE-PROBE:keep me']);
     expect(prop(copy, 'UID')).toEqual(['UID:copy']);
   });
+
+  it('drops override instances, which would leave a second UID in the copy', () => {
+    const ics = cal(...CHI_VTZ,
+      'BEGIN:VTODO', 'UID:r4', 'DTSTAMP:20260101T000000Z', 'SUMMARY:daily',
+      'DUE;TZID=America/Chicago:20261222T090000', 'RRULE:FREQ=DAILY', 'END:VTODO',
+      'BEGIN:VTODO', 'UID:r4', 'DTSTAMP:20260101T000000Z', 'SUMMARY:moved one',
+      'RECURRENCE-ID;TZID=America/Chicago:20261224T090000',
+      'DUE;TZID=America/Chicago:20261224T100000', 'END:VTODO');
+    const copy = serializeIcalTask(
+      { ...taskFromApi(ics), uid: 'copy', rrule: null, recurringInstance: true, alarms: [] },
+      completedCopyBaseIcs(ics),
+    );
+    expect(copy.match(/^BEGIN:VTODO/gm)).toHaveLength(1);
+    expect(copy).not.toContain('RECURRENCE-ID');
+    expect(copy.match(/^UID:.*$/gm)).toEqual(['UID:copy']);
+    expect(prop(copy, 'DUE')).toEqual(['DUE;TZID=America/Chicago:20261222T090000']);
+  });
 });

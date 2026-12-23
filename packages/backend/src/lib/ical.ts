@@ -1216,7 +1216,10 @@ export function rollForwardTask(
  * without its recurrence (RRULE, RDATE, EXDATE) or alarms, so the copy keeps the
  * original TZIDs and unknown properties but is a single, silent occurrence.
  * serializeIcalTask leaves an existing RRULE and VALARMs alone when TaskJson
- * omits them, so they have to go here. Returns undefined when unparseable.
+ * omits them, so they have to go here. Overrides (further VTODOs with a
+ * RECURRENCE-ID) go too: they belong to the live series, and they would keep the
+ * original UID in a copy with a new one, which servers reject (RFC 4791 §4.1).
+ * Returns undefined when unparseable.
  */
 export function completedCopyBaseIcs(rawIcs: string | null): string | undefined {
   if (!rawIcs) return undefined;
@@ -1226,6 +1229,10 @@ export function completedCopyBaseIcs(rawIcs: string | null): string | undefined 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const vtodo: any = vcal.getFirstSubcomponent('vtodo');
     if (!vtodo) return undefined;
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    for (const other of vcal.getAllSubcomponents('vtodo') as any[]) {
+      if (other !== vtodo) vcal.removeSubcomponent(other);
+    }
     for (const name of ['rrule', 'rdate', 'exdate']) vtodo.removeAllProperties(name);
     vtodo.removeAllSubcomponents('valarm');
     return vcal.toString();
