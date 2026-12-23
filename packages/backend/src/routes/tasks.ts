@@ -36,6 +36,14 @@ interface EntryRow {
 }
 
 
+/** The calendar day of an API date value in `timeZone`; a date-only value is its own day. */
+function dayOf(value: string, timeZone: string): string {
+  const ms = Date.parse(value);
+  return /^\d{4}-\d{2}-\d{2}$/.test(value) || Number.isNaN(ms)
+    ? value.substring(0, 10)
+    : dateInZone(ms, timeZone);
+}
+
 function rowToTask(
   row: EntryRow,
   categories: string[],
@@ -73,7 +81,7 @@ function rowToTask(
     !data.due
   ) {
     const todayStr = dateInZone(Date.now(), timeZone);
-    const dtstartDate = data.dtstart?.substring(0, 10) ?? null;
+    const dtstartDate = data.dtstart ? dayOf(data.dtstart, timeZone) : null;
     // Mirror DTSTART when present; fall back to today for completely dateless tasks.
     data = { ...data, due: dtstartDate ?? todayStr };
   }
@@ -507,7 +515,7 @@ export async function tasksRoutes(
 
   // ── POST /api/tasks — create ────────────────────────────────────────────────
 
-  app.post<{ Body: CreateTaskRequest }>(
+  app.post<{ Body: CreateTaskRequest; Querystring: { tz?: string } }>(
     '/api/tasks',
     { preHandler: requireAuth },
     async (req, reply) => {
@@ -526,8 +534,9 @@ export async function tasksRoutes(
       // Auto-set due to today (or dtstart if it's future) when rrule is set
       // and the user didn't provide an explicit due date.
       if (taskData.rrule && !taskData.due) {
-        const todayStr = new Date().toISOString().substring(0, 10);
-        const dtstartDate = taskData.dtstart?.substring(0, 10) ?? null;
+        const timeZone = zoneOrUtc(req.query.tz);
+        const todayStr = dateInZone(Date.now(), timeZone);
+        const dtstartDate = taskData.dtstart ? dayOf(taskData.dtstart, timeZone) : null;
         taskData = {
           ...taskData,
           due: dtstartDate && dtstartDate >= todayStr ? dtstartDate : todayStr,
@@ -571,7 +580,7 @@ export async function tasksRoutes(
 
   // ── PUT /api/tasks/:uid — update ────────────────────────────────────────────
 
-  app.put<{ Params: { uid: string }; Body: UpdateTaskRequest }>(
+  app.put<{ Params: { uid: string }; Body: UpdateTaskRequest; Querystring: { tz?: string } }>(
     '/api/tasks/:uid',
     { preHandler: requireAuth },
     async (req, reply) => {
@@ -599,7 +608,9 @@ export async function tasksRoutes(
       // Recurring roll-forward: completing a recurring task advances it to the
       // next occurrence instead of marking it done (spec §5.5).
       if (taskData.status === 'COMPLETED' && taskData.rrule && existing.raw_ics) {
-        const today = new Date().toISOString().substring(0, 10);
+        // The user's today, not UTC's: west of UTC in the evening, UTC's date is
+        // already tomorrow and the roll-forward would skip an occurrence.
+        const today = dateInZone(Date.now(), zoneOrUtc(req.query.tz));
         const rolled = rollForwardTask(taskData, existing.raw_ics, today);
         if (rolled !== null) {
           // Persist the just-completed occurrence as a history record before

@@ -1,0 +1,158 @@
+// "Today" for a recurring task is the user's day, from the zone the client sends
+// (?tz=), not UTC's: creating one without a due date, and rolling a completed one
+// forward. UTC's date is already tomorrow on a US evening, and still yesterday on
+// a Tokyo morning. Without a zone, the server falls back to UTC.
+//
+// The DAV layer is mocked: createTask/updateTask serialize the TaskJson they
+// are given, so the test sees exactly what would be PUT.
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import type { TaskJson, TasksResponse, TaskWriteResponse } from '@dave/shared';
+
+vi.mock('../services/collectionResolver.js', () => ({
+  resolveCollectionUrl: vi.fn(async (_s: unknown, _u: string, url: string) => url),
+  matchObjectUrl: vi.fn(),
+}));
+vi.mock('../lib/dav.js', async () => {
+  const ical = await import('../lib/ical.js');
+  return {
+    createTask: vi.fn(async (_s: unknown, col: string, data: TaskJson) => ({
+      uid: data.uid, url: `${col}${data.uid}.ics`, etag: '"n"', collectionUrl: col,
+      rawIcs: ical.serializeIcalTask(data),
+    })),
+    updateTask: vi.fn(
+      async (_s: unknown, url: string, col: string, data: TaskJson, _e: string, raw: string) => ({
+        uid: data.uid, url, etag: '"u"', collectionUrl: col, rawIcs: ical.serializeIcalTask(data, raw),
+      }),
+    ),
+    deleteTask: vi.fn(),
+    createTaskRaw: vi.fn(),
+    fetchArchivedCompletedTasks: vi.fn(),
+    archiveSearchWindow: vi.fn(),
+    restoreArchivedTask: vi.fn(),
+  };
+});
+
+import { buildApp, makeCacheDb, makeDb, TEST_SECRET } from './helpers.js';
+import { tasksRoutes } from '../routes/tasks.js';
+import { createSession } from '../services/session.js';
+import { COOKIE_NAME } from '../plugins/session.js';
+import { parseEntry } from '../lib/entryParser.js';
+import { upsertEntry } from '../db/cacheOps.js';
+import type { CacheDbInstance } from '../db/cache.js';
+
+const USER = 'alice';
+const COL = 'http://dav.test/dav.php/calendars/alice/tasks/';
+
+function task(over: Partial<TaskJson>): TaskJson {
+  return {
+    uid: 'r1', summary: 'daily', description: '', status: 'NEEDS-ACTION', priority: null,
+    dtstart: null, due: null, completed: null, percentComplete: null, lastModified: null,
+    categories: [], relations: [], collectionUrl: COL, alarms: [], rrule: 'FREQ=DAILY',
+    ...over,
+  };
+}
+
+describe('recurring tasks use the client\'s today', () => {
+  let app: Awaited<ReturnType<typeof buildApp>>;
+  let cacheDb: CacheDbInstance;
+  let cookie: string;
+
+  beforeEach(async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    cacheDb = makeCacheDb();
+    const db = makeDb();
+    app = await buildApp(async (a, config) => {
+      await a.register(tasksRoutes, { cacheDb, config });
+    }, db);
+    const id = createSession(
+      {
+        username: USER, password: 'pw', displayName: 'Alice',
+        principalUrl: 'http://dav.test/p/alice',
+        calendarHomeUrl: 'http://dav.test/cal/alice/',
+        addressBookHomeUrl: 'http://dav.test/ab/alice/',
+      },
+      TEST_SECRET,
+      db,
+    );
+    cookie = `${COOKIE_NAME}=${id}`;
+  });
+
+  afterEach(async () => {
+    vi.useRealTimers();
+    await app.close();
+  });
+
+  async function create(data: TaskJson, tz = 'America/Chicago'): Promise<TaskJson> {
+    const res = await app.inject({
+      method: 'POST', url: `/api/tasks?tz=${tz}`, headers: { cookie }, payload: { data },
+    });
+    expect(res.statusCode).toBe(201);
+    return (res.json() as TaskWriteResponse).data;
+  }
+
+  async function complete(ics: string, tz: string | null): Promise<TaskJson> {
+    upsertEntry(cacheDb, parseEntry(ics, `${COL}r1.ics`, COL, USER, '"e"')!);
+    const data = task({ due: '2026-12-22', status: 'COMPLETED' });
+    const res = await app.inject({
+      method: 'PUT',
+      url: tz ? `/api/tasks/r1?tz=${tz}` : '/api/tasks/r1',
+      headers: { cookie },
+      payload: { data, etag: '"e"' },
+    });
+    expect(res.statusCode).toBe(200);
+    return (res.json() as TaskWriteResponse).data;
+  }
+
+  const DAILY_DUE_22 = [
+    'BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//test//EN', 'BEGIN:VTODO', 'UID:r1',
+    'DTSTAMP:20261201T000000Z', 'SUMMARY:daily', 'DUE;VALUE=DATE:20261222', 'RRULE:FREQ=DAILY',
+    'END:VTODO', 'END:VCALENDAR',
+  ].join('\r\n');
+
+  // 21:30 CST on Dec 22 = 03:30Z on Dec 23.
+  it('create: a recurring task with no dates gets the local today as its due', async () => {
+    vi.setSystemTime(new Date('2026-12-23T03:30:00Z'));
+    expect((await create(task({}))).due).toBe('2026-12-22');
+  });
+
+  it('create: a recurring task with a timed evening start gets that local day as its due', async () => {
+    vi.setSystemTime(new Date('2026-12-22T18:00:00Z')); // noon CST
+    // Start 20:00 CST on the 22nd.
+    expect((await create(task({ dtstart: '2026-12-23T02:00:00.000Z' }))).due).toBe('2026-12-22');
+  });
+
+  it('create: without a zone, today is UTC\'s', async () => {
+    vi.setSystemTime(new Date('2026-12-23T03:30:00Z'));
+    const res = await app.inject({
+      method: 'POST', url: '/api/tasks', headers: { cookie }, payload: { data: task({}) },
+    });
+    expect((res.json() as TaskWriteResponse).data.due).toBe('2026-12-23');
+  });
+
+  // Completing a daily task due on the 22nd.
+  it('complete at 21:30 CST on the 22nd: next due is the 23rd (west of UTC)', async () => {
+    vi.setSystemTime(new Date('2026-12-23T03:30:00Z'));
+    expect((await complete(DAILY_DUE_22, 'America/Chicago')).due).toBe('2026-12-23');
+  });
+
+  it('complete at 08:00 JST on the 23rd: next due is the 24th (east of UTC)', async () => {
+    // A daily task due the 22nd, completed on the morning of the 23rd in Tokyo:
+    // the 23rd is already today there, so the next open occurrence is the 24th.
+    vi.setSystemTime(new Date('2026-12-22T23:00:00Z'));
+    expect((await complete(DAILY_DUE_22, 'Asia/Tokyo')).due).toBe('2026-12-24');
+  });
+
+  it('list: a dateless recurring task with an evening start shows that local day as due', async () => {
+    vi.setSystemTime(new Date('2026-12-22T18:00:00Z'));
+    const ics = [
+      'BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//test//EN', 'BEGIN:VTODO', 'UID:r1',
+      'DTSTAMP:20261201T000000Z', 'SUMMARY:daily', 'DTSTART:20261223T020000Z', // 20:00 CST
+      'RRULE:FREQ=DAILY', 'END:VTODO', 'END:VCALENDAR',
+    ].join('\r\n');
+    upsertEntry(cacheDb, parseEntry(ics, `${COL}r1.ics`, COL, USER, '"e"')!);
+    const res = await app.inject({
+      method: 'GET', url: '/api/tasks?tz=America/Chicago', headers: { cookie },
+    });
+    expect((res.json() as TasksResponse).tasks[0]!.data.due).toBe('2026-12-22');
+  });
+});
