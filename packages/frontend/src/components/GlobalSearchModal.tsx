@@ -14,7 +14,7 @@ import {
 import type { Contact, AddressBook, GlobalSearchResult } from '@dave/shared';
 import { searchGlobal } from '../api/search';
 import { cn } from '../lib/utils';
-import { formatDate } from '../lib/dateFormat';
+import { formatDate, formatDateMaybeTime } from '../lib/dateFormat';
 import { useDateFormat } from '../hooks/useDateFormat';
 
 // ── Contact client-side search ────────────────────────────────────────────────
@@ -137,7 +137,9 @@ function ResultSection({
             </span>
             {r.date && (
               <span className="shrink-0 text-xs text-muted-foreground mt-0.5">
-                {formatDate(r.date, fmt, { month: 'short', day: 'numeric' })}
+                {r.type === 'journal'
+                  ? formatDateMaybeTime(r.date, fmt, { month: 'short', day: 'numeric' })
+                  : formatDate(r.date, fmt, { month: 'short', day: 'numeric' })}
               </span>
             )}
           </button>
