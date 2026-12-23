@@ -216,24 +216,39 @@ function parseAlarms(vevent: any): AlarmJson[] {
   const valarms: any[] = vevent.getAllSubcomponents('valarm');
   return valarms.flatMap((valarm) => {
     try {
-      const rawAction = String(valarm.getFirstPropertyValue('action') ?? 'DISPLAY').toUpperCase();
-      const action: 'DISPLAY' | 'EMAIL' = rawAction === 'EMAIL' ? 'EMAIL' : 'DISPLAY';
-
-      const triggerProp = valarm.getFirstProperty('trigger');
-      const triggerVal = triggerProp?.getFirstValue();
-      let trigger = '';
-      if (triggerVal != null && typeof triggerVal.toICALString === 'function') {
-        trigger = String(triggerVal.toICALString());
-      } else if (triggerVal != null) {
-        trigger = String(triggerVal);
-      }
-
-      const description = String(valarm.getFirstPropertyValue('description') ?? '');
-      return [{ action, trigger, description }];
+      return [parseValarm(valarm)];
     } catch {
       return [];
     }
   });
+}
+
+/**
+ * One VALARM → AlarmJson. A relative trigger stays an ISO 8601 duration and keeps
+ * its RELATED parameter; an absolute trigger (VALUE=DATE-TIME, UTC per RFC 5545
+ * §3.8.6.3) becomes an ISO instant, which both the forms and serializeAlarm read.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function parseValarm(valarm: any): AlarmJson {
+  const rawAction = String(valarm.getFirstPropertyValue('action') ?? 'DISPLAY').toUpperCase();
+  const action: 'DISPLAY' | 'EMAIL' = rawAction === 'EMAIL' ? 'EMAIL' : 'DISPLAY';
+
+  const triggerProp = valarm.getFirstProperty('trigger');
+  const triggerVal = triggerProp?.getFirstValue();
+  let trigger = '';
+  let related: 'START' | 'END' | undefined;
+  if (triggerVal instanceof ICAL.Time) {
+    trigger = triggerVal.toJSDate().toISOString();
+  } else if (triggerVal != null && typeof triggerVal.toICALString === 'function') {
+    trigger = String(triggerVal.toICALString());
+    const rel = String(triggerProp.getParameter('related') ?? '').toUpperCase();
+    related = rel === 'END' ? 'END' : 'START';
+  } else if (triggerVal != null) {
+    trigger = String(triggerVal);
+  }
+
+  const description = String(valarm.getFirstPropertyValue('description') ?? '');
+  return related ? { action, trigger, description, related } : { action, trigger, description };
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -696,25 +711,28 @@ function serializeAlarm(vevent: any, alarm: AlarmJson, eventSummary: string): vo
   valarm.addPropertyWithValue('action', alarm.action);
 
   const triggerProp = new ICAL.Property('trigger');
-  const raw = alarm.trigger;
+  const raw = alarm.trigger.trim();
 
-  if (/^-?P/.test(raw)) {
-    // ISO 8601 duration (relative trigger)
-    const dur = ICAL.Duration.fromString(raw);
+  if (/^[+-]?P/.test(raw)) {
+    // ISO 8601 duration (relative trigger). RELATED defaults to START (RFC 5545
+    // §3.2.14), but an alarm read with RELATED=END must keep it: dropping it
+    // moves the alarm by the item's length.
+    const dur = ICAL.Duration.fromString(raw.replace(/^\+/, ''));
     triggerProp.resetType('duration');
-    // RELATED=START is required for relative triggers per RFC 5545 §3.8.6.3
-    triggerProp.setParameter('related', 'START');
+    triggerProp.setParameter('related', alarm.related === 'END' ? 'END' : 'START');
     triggerProp.setValue(dur);
   } else {
-    // Absolute datetime trigger
-    try {
-      const absTime = ICAL.Time.fromJSDate(new Date(raw), true);
-      triggerProp.resetType('date-time');
-      triggerProp.setParameter('value', 'DATE-TIME');
-      triggerProp.setValue(absTime);
-    } catch {
-      triggerProp.setValue(raw);
+    // Absolute trigger: must be a UTC DATE-TIME (RFC 5545 §3.8.6.3). Accept an ISO
+    // instant or the iCalendar basic form (20260715T130000Z) so a value that
+    // reached the client in either shape saves; never write an unparseable one.
+    const at = new Date(
+      raw.replace(/^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z$/, '$1-$2-$3T$4:$5:$6Z'),
+    );
+    if (Number.isNaN(at.getTime())) {
+      throw new Error('Invalid alarm trigger');
     }
+    triggerProp.resetType('date-time');
+    triggerProp.setValue(ICAL.Time.fromJSDate(at, true));
   }
   valarm.addProperty(triggerProp);
 
@@ -1099,18 +1117,7 @@ export function parseAlarmsFromIcs(rawIcs: string | null): AlarmJson[] {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     return valarms.flatMap((valarm: any) => {
       try {
-        const rawAction = String(valarm.getFirstPropertyValue('action') ?? 'DISPLAY').toUpperCase();
-        const action: 'DISPLAY' | 'EMAIL' = rawAction === 'EMAIL' ? 'EMAIL' : 'DISPLAY';
-        const triggerProp = valarm.getFirstProperty('trigger');
-        const triggerVal = triggerProp?.getFirstValue();
-        let trigger = '';
-        if (triggerVal != null && typeof triggerVal.toICALString === 'function') {
-          trigger = String(triggerVal.toICALString());
-        } else if (triggerVal != null) {
-          trigger = String(triggerVal);
-        }
-        const description = String(valarm.getFirstPropertyValue('description') ?? '');
-        return [{ action, trigger, description }];
+        return [parseValarm(valarm)];
       } catch { return []; }
     });
   } catch { return []; }

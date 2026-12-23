@@ -1,13 +1,20 @@
 import { useState, useEffect, useRef } from 'react';
 import { Plus, Trash2, ChevronDown, ChevronUp } from 'lucide-react';
-import type { Calendar, Task, TaskJson, AlarmJson, RecurrenceRule } from '@dave/shared';
+import type { Calendar, Task, TaskJson, RecurrenceRule } from '@dave/shared';
 import { cn } from '../lib/utils';
-import { formatDateTime } from '../lib/dateFormat';
 import { useDateFormat } from '../hooks/useDateFormat';
 import { dateOnly } from '../lib/calendarLayers';
 import { todayInZone, wallTimeInZone, wallTimeToIso } from '../lib/timeZone';
 import { RecurrenceEditor } from './RecurrenceEditor.js';
 import { DateInput, DateTimeInput } from './DatePicker';
+import {
+  alarmToDraft,
+  draftToAlarm,
+  formatAlarmTrigger,
+  isAbsoluteTrigger,
+  newAlarmDraft,
+} from '../lib/alarms';
+import type { AlarmDraft, TriggerUnit } from '../lib/alarms';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -21,17 +28,6 @@ interface TaskEditFormProps {
   onCancel: () => void;
   /** All tasks visible to the user, used to populate the parent-task selector. */
   allTasks?: Task[];
-}
-
-type TriggerUnit = 'minutes' | 'hours' | 'days' | 'weeks';
-
-interface AlarmDraft {
-  action: 'DISPLAY' | 'EMAIL';
-  triggerType: 'relative' | 'absolute';
-  n: number;
-  unit: TriggerUnit;
-  before: boolean;
-  absoluteStr: string;
 }
 
 // ── Factory ───────────────────────────────────────────────────────────────────
@@ -55,51 +51,6 @@ export function emptyTaskJson(collectionUrl: string): TaskJson {
     rrule: null,
   };
 }
-
-// ── Alarm helpers (mirrors EventEditForm) ─────────────────────────────────────
-
-function alarmToAlarmDraft(alarm: AlarmJson): AlarmDraft {
-  const parsed = parseDuration(alarm.trigger);
-  if (parsed) {
-    return { action: alarm.action, triggerType: 'relative', n: parsed.n, unit: parsed.unit, before: parsed.before, absoluteStr: '' };
-  }
-  return { action: alarm.action, triggerType: 'absolute', n: 15, unit: 'minutes', before: true, absoluteStr: alarm.trigger };
-}
-
-function alarmDraftToAlarmJson(draft: AlarmDraft): AlarmJson {
-  const trigger = draft.triggerType === 'relative'
-    ? durationToIso(draft.n, draft.unit, draft.before)
-    : (draft.absoluteStr || '-PT15M');
-  return { action: draft.action, trigger, description: '' };
-}
-
-function durationToIso(n: number, unit: TriggerUnit, before: boolean): string {
-  const sign = before ? '-' : '';
-  const abs = Math.max(1, n);
-  switch (unit) {
-    case 'minutes': return `${sign}PT${abs}M`;
-    case 'hours':   return `${sign}PT${abs}H`;
-    case 'days':    return `${sign}P${abs}D`;
-    case 'weeks':   return `${sign}P${abs}W`;
-  }
-}
-
-function parseDuration(trigger: string): { n: number; unit: TriggerUnit; before: boolean } | null {
-  const before = trigger.startsWith('-');
-  const raw = trigger.replace(/^[+-]/, '');
-  if (!raw.startsWith('P')) return null;
-  const w = raw.match(/^P(\d+)W$/);
-  if (w) return { n: parseInt(w[1] ?? '1'), unit: 'weeks', before };
-  const d = raw.match(/^P(\d+)D$/);
-  if (d) return { n: parseInt(d[1] ?? '1'), unit: 'days', before };
-  const h = raw.match(/^PT(\d+)H$/);
-  if (h) return { n: parseInt(h[1] ?? '1'), unit: 'hours', before };
-  const m = raw.match(/^PT(\d+)M$/);
-  if (m) return { n: parseInt(m[1] ?? '15'), unit: 'minutes', before };
-  return null;
-}
-
-// ── Category helpers ──────────────────────────────────────────────────────────
 
 function parseCategoryInput(raw: string): string[] {
   return raw.split(',').map((s) => s.trim()).filter(Boolean);
@@ -186,7 +137,7 @@ export default function TaskEditForm({
   const [percentComplete, setPercentComplete] = useState<number>(initial.percentComplete ?? 0);
   const [categoryStr, setCategoryStr] = useState(initial.categories.join(', '));
   const [collectionUrl, setCollectionUrl] = useState(initial.collectionUrl);
-  const [alarms, setAlarms] = useState<AlarmDraft[]>(() => (initial.alarms ?? []).map(alarmToAlarmDraft));
+  const [alarms, setAlarms] = useState<AlarmDraft[]>(() => (initial.alarms ?? []).map(alarmToDraft));
   const [showMore, setShowMore] = useState(!!(initial.alarms?.length || initial.dtstart || initial.percentComplete));
   const [parentUid, setParentUid] = useState<string>(
     () => initial.relations.find((r) => r.reltype === 'PARENT')?.relatedUid ?? '',
@@ -210,7 +161,7 @@ export default function TaskEditForm({
   // ── Handlers ─────────────────────────────────────────────────────────────
 
   const addAlarm = () =>
-    setAlarms((a) => [...a, { action: 'DISPLAY', triggerType: 'relative', n: 15, unit: 'minutes', before: true, absoluteStr: '' }]);
+    setAlarms((a) => [...a, newAlarmDraft()]);
 
   const removeAlarm = (i: number) =>
     setAlarms((a) => a.filter((_, idx) => idx !== i));
@@ -244,7 +195,7 @@ export default function TaskEditForm({
       categories: parseCategoryInput(categoryStr),
       relations,
       collectionUrl,
-      alarms: alarms.map(alarmDraftToAlarmJson),
+      alarms: alarms.map(draftToAlarm),
       rrule: rruleState?.raw ?? null,
     };
 
@@ -545,10 +496,16 @@ function AlarmRow({
   onRemove: () => void;
 }) {
   const fmt = useDateFormat();
-  if (alarm.triggerType === 'absolute') {
+  // Triggers the editor can't represent (absolute, compound durations) are read-only.
+  if (alarm.triggerType === 'fixed' && alarm.original) {
+    const { trigger, related } = alarm.original;
     return (
       <div className="flex items-center gap-2 mb-2 text-sm text-muted-foreground">
-        <span className="flex-1">At {formatDateTime(new Date(alarm.absoluteStr), fmt)} (fixed time)</span>
+        <span className="flex-1">
+          {isAbsoluteTrigger(trigger)
+            ? `At ${formatAlarmTrigger(trigger, fmt)} (fixed time)`
+            : formatAlarmTrigger(trigger, fmt, related)}
+        </span>
         <button type="button" onClick={onRemove} className="text-destructive hover:text-destructive/80">
           <Trash2 size={14} />
         </button>
@@ -576,7 +533,10 @@ function AlarmRow({
         <option value="days">days</option>
         <option value="weeks">weeks</option>
       </select>
-      <span className="text-sm text-muted-foreground">before</span>
+      <span className="text-sm text-muted-foreground">
+        {alarm.before ? 'before' : 'after'}
+        {alarm.related === 'END' ? ' due' : ''}
+      </span>
       <select
         value={alarm.action}
         onChange={(e) => onChange({ action: e.target.value as 'DISPLAY' | 'EMAIL' })}

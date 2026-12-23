@@ -210,8 +210,11 @@ export interface Contact {
 
 export interface AlarmJson {
   action: 'DISPLAY' | 'EMAIL';
-  trigger: string; // ISO 8601 duration (e.g. "-PT15M") or absolute datetime
+  trigger: string; // ISO 8601 duration (e.g. "-PT15M") or absolute UTC instant (ISO 8601)
   description: string;
+  // What a relative trigger counts from: the start (DTSTART) or the end (DTEND/DUE).
+  // Absent means START, the RFC 5545 default; ignored for absolute triggers.
+  related?: 'START' | 'END';
 }
 
 export interface AttendeeJson {
