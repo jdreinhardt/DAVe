@@ -31,8 +31,9 @@ import TaskEditForm from '../components/TaskEditForm';
 import { taskToFcEvent, journalToFcEvent, computeTaskDrop, computeJournalDrop } from '../lib/calendarLayers';
 import { dateInZone } from '../lib/timeZone';
 import { AGENDA_VIEW, CUSTOM_VIEWS, restoredCalendarDate } from '../lib/calendarViews';
+import { formatAlarmTrigger, visibleAlarms } from '../lib/alarms';
 import { useHotkey } from '../hooks/useHotkey';
-import { fcTimeFormats, formatDateTime, formatEventTime, formatShortDate, formatTime } from '../lib/dateFormat';
+import { fcTimeFormats, formatEventTime, formatShortDate, formatTime } from '../lib/dateFormat';
 import type { DateFormat } from '../lib/dateFormat';
 import { useDateFormat } from '../hooks/useDateFormat';
 
@@ -52,44 +53,6 @@ const CALENDAR_VIEWS = [
   { type: 'timeGridDay', label: 'Day', Icon: CalendarClock },
   { type: AGENDA_VIEW, label: 'Agenda', Icon: List },
 ] as const;
-
-function formatAlarmTrigger(trigger: string, fmt: DateFormat): string {
-  const negative = trigger.startsWith('-');
-  const raw = negative ? trigger.slice(1) : trigger.startsWith('+') ? trigger.slice(1) : trigger;
-
-  if (!raw.startsWith('P')) {
-    const at = new Date(trigger);
-    return Number.isNaN(at.getTime()) ? trigger : formatDateTime(at, fmt);
-  }
-
-  const match = raw.match(/^P(?:(\d+)W)?(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$/);
-  if (!match) return trigger;
-
-  const totalMinutes =
-    (parseInt(match[1] ?? '0')) * 7 * 24 * 60 +
-    (parseInt(match[2] ?? '0')) * 24 * 60 +
-    (parseInt(match[3] ?? '0')) * 60 +
-    (parseInt(match[4] ?? '0')) +
-    Math.round(parseInt(match[5] ?? '0') / 60);
-
-  if (totalMinutes === 0) return 'At time of event';
-
-  let label: string;
-  if (totalMinutes % (7 * 24 * 60) === 0) {
-    const n = totalMinutes / (7 * 24 * 60);
-    label = `${n} ${n === 1 ? 'week' : 'weeks'}`;
-  } else if (totalMinutes % (24 * 60) === 0) {
-    const n = totalMinutes / (24 * 60);
-    label = `${n} ${n === 1 ? 'day' : 'days'}`;
-  } else if (totalMinutes % 60 === 0) {
-    const n = totalMinutes / 60;
-    label = `${n} ${n === 1 ? 'hour' : 'hours'}`;
-  } else {
-    label = `${totalMinutes} ${totalMinutes === 1 ? 'minute' : 'minutes'}`;
-  }
-
-  return negative ? `${label} before` : `${label} after`;
-}
 
 // ── Timezone helpers ──────────────────────────────────────────────────────────
 
@@ -319,8 +282,14 @@ export default function CalendarPage() {
 
   const taskParams = useMemo<TasksQueryParams>(() => {
     const urls = taskVisibleCalendars.map((c) => c.url);
-    return { collections: urls.length > 0 ? urls.join(',') : undefined, order: 'asc' };
-  }, [taskVisibleCalendars]);
+    // The zone is in the key so a zone change refetches: the server fills in a
+    // dateless recurring task's due from "today" in this zone.
+    return {
+      collections: urls.length > 0 ? urls.join(',') : undefined,
+      order: 'asc',
+      tz: fmt.timeZone,
+    };
+  }, [taskVisibleCalendars, fmt.timeZone]);
 
   const tasksQuery = useQuery({
     // Shares the ['tasks', …] key prefix with the Tasks tab, so task mutations
@@ -1339,15 +1308,15 @@ function EventPopup({
           )}
 
           {/* Alarms */}
-          {event.alarms.length > 0 && (
+          {visibleAlarms(event.alarms).length > 0 && (
             <div className="flex items-start gap-2 text-sm">
               <Bell className="h-3.5 w-3.5 shrink-0 mt-0.5 text-muted-foreground" />
               <div className="space-y-0.5">
-                {event.alarms.map((alarm, i) => (
+                {visibleAlarms(event.alarms).map((alarm, i) => (
                   // Index key: read-only popover list, never reordered.
                   // eslint-disable-next-line @eslint-react/no-array-index-key
                   <div key={i} className="text-muted-foreground">
-                    {formatAlarmTrigger(alarm.trigger, fmt)}
+                    {formatAlarmTrigger(alarm.trigger, fmt, alarm.related)}
                   </div>
                 ))}
               </div>

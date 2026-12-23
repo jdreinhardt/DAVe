@@ -54,6 +54,7 @@ import { dateOnly } from '../lib/calendarLayers';
 import { hasZoneDesignator, todayInZone, wallTimeToIso } from '../lib/timeZone';
 import type { DateFormat } from '../lib/dateFormat';
 import BulkDeleteDialog from '../components/BulkDeleteDialog';
+import { visibleAlarms } from '../lib/alarms';
 import TaskBulkEditModal, { applyTaskBulkEdit } from '../components/TaskBulkEditModal';
 import type { TaskBulkEditConfig, TaskBulkEditFieldId } from '../components/TaskBulkEditModal';
 import {
@@ -673,7 +674,7 @@ function KanbanColumn({
         {tasks.map((task) => {
           const due = dueDateDisplay(task.data.due, dateFmt);
           const calColor = collectionColorMap.get(task.collectionUrl);
-          const hasAlarms = task.data.alarms.length > 0;
+          const hasAlarms = visibleAlarms(task.data.alarms).length > 0;
           const pct = task.data.percentComplete ?? 0;
           return (
             <div
@@ -1943,8 +1944,9 @@ export default function TasksPage() {
       sort: sort ?? undefined,
       order,
       collections: visibleCollectionUrls.length > 0 ? visibleCollectionUrls.join(',') : undefined,
-      // The server measures "today" and "this week" in this zone.
-      tz: filterDue ? dateFmt.timeZone : undefined,
+      // The server measures "today" in this zone: the due filters, and the due it
+      // fills in for a dateless recurring task. In the key, so a zone change refetches.
+      tz: dateFmt.timeZone,
     }),
     [filterStatus, filterDue, filterPriority, search, sort, order, visibleCollectionUrls, dateFmt.timeZone],
   );

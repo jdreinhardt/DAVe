@@ -52,7 +52,7 @@ import {
 } from '../components/ToolbarFilters';
 import { useSettings } from '../contexts/Settings';
 import { useDateFormat } from '../hooks/useDateFormat';
-import { formatShortDate } from '../lib/dateFormat';
+import { formatDateMaybeTime } from '../lib/dateFormat';
 import type { DateFormat } from '../lib/dateFormat';
 
 // ── localStorage helpers ──────────────────────────────────────────────────────
@@ -90,8 +90,9 @@ function bodyPreview(text: string, maxLen = 80): string {
   return stripped.substring(0, maxLen).trimEnd() + '…';
 }
 
+/** The journal's day, plus its time of day when DTSTART is a DATE-TIME. */
 function formatJournalDate(iso: string | null | undefined, fmt: DateFormat): string {
-  return iso ? formatShortDate(dateOnly(iso, fmt.timeZone), fmt) : '';
+  return iso ? formatDateMaybeTime(iso, fmt) : '';
 }
 
 // ── Timeline grouping ─────────────────────────────────────────────────────────

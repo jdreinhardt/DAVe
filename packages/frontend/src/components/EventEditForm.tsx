@@ -1,14 +1,23 @@
 import { useState } from 'react';
 import { Plus, Trash2, ChevronDown, ChevronUp } from 'lucide-react';
-import type { Calendar, EventJson, AlarmJson, RecurrenceRule } from '@dave/shared';
+import type { AlarmAction, Calendar, EventJson, RecurrenceRule } from '@dave/shared';
 import { RecurrenceEditor } from './RecurrenceEditor.js';
 import { cn } from '../lib/utils';
-import { formatDateTime } from '../lib/dateFormat';
-import type { DateFormat } from '../lib/dateFormat';
 import { useDateFormat } from '../hooks/useDateFormat';
 import { DateInput, DateTimeInput } from './DatePicker';
 import { TimeZonePicker } from './TimeZonePicker';
 import { displayZone, wallTimeInZone, wallTimeToIso } from '../lib/timeZone';
+import {
+  alarmActionLabel,
+  alarmToDraft,
+  draftToAlarm,
+  formatAlarmTrigger,
+  isAbsoluteTrigger,
+  isPlaceholderAlarm,
+  newAlarmDraft,
+  visibleAlarms,
+} from '../lib/alarms';
+import type { AlarmDraft, TriggerUnit } from '../lib/alarms';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -21,18 +30,6 @@ interface EventEditFormProps {
   onSave: (data: EventJson) => void;
   onDelete?: () => void;
   onCancel: () => void;
-}
-
-type TriggerUnit = 'minutes' | 'hours' | 'days' | 'weeks';
-
-interface AlarmDraft {
-  action: 'DISPLAY' | 'EMAIL';
-  triggerType: 'relative' | 'absolute';
-  n: number;
-  unit: TriggerUnit;
-  // `before` is always true for new alarms; existing "after" alarms are read-only.
-  before: boolean;
-  absoluteStr: string; // only populated when triggerType === 'absolute' (read-only display)
 }
 
 // ── Factory ───────────────────────────────────────────────────────────────────
@@ -60,76 +57,6 @@ export function emptyEventJson(
     calendarId,
     color: null,
   };
-}
-
-// ── Alarm draft helpers ───────────────────────────────────────────────────────
-
-function alarmToAlarmDraft(alarm: AlarmJson): AlarmDraft {
-  const parsed = parseDuration(alarm.trigger);
-  if (parsed) {
-    return {
-      action: alarm.action,
-      triggerType: 'relative',
-      n: parsed.n,
-      unit: parsed.unit,
-      before: parsed.before,
-      absoluteStr: '',
-    };
-  }
-  // Absolute trigger — preserved but shown read-only.
-  return {
-    action: alarm.action,
-    triggerType: 'absolute',
-    n: 15,
-    unit: 'minutes',
-    before: true,
-    absoluteStr: alarm.trigger,
-  };
-}
-
-function alarmDraftToAlarmJson(draft: AlarmDraft): AlarmJson {
-  let trigger: string;
-  if (draft.triggerType === 'relative') {
-    trigger = durationToIso(draft.n, draft.unit, draft.before);
-  } else {
-    // Absolute: emit the stored string as-is (already ISO or duration).
-    trigger = draft.absoluteStr || '-PT15M';
-  }
-  // Description intentionally omitted — serializer defaults to event title.
-  return { action: draft.action, trigger, description: '' };
-}
-
-function durationToIso(n: number, unit: TriggerUnit, before: boolean): string {
-  const sign = before ? '-' : '';
-  const abs = Math.max(1, n);
-  switch (unit) {
-    case 'minutes': return `${sign}PT${abs}M`;
-    case 'hours':   return `${sign}PT${abs}H`;
-    case 'days':    return `${sign}P${abs}D`;
-    case 'weeks':   return `${sign}P${abs}W`;
-  }
-}
-
-function parseDuration(trigger: string): { n: number; unit: TriggerUnit; before: boolean } | null {
-  const before = trigger.startsWith('-');
-  const raw = trigger.replace(/^[+-]/, '');
-  if (!raw.startsWith('P')) return null;
-
-  const w = raw.match(/^P(\d+)W$/);
-  if (w) return { n: parseInt(w[1] ?? '1'), unit: 'weeks', before };
-  const d = raw.match(/^P(\d+)D$/);
-  if (d) return { n: parseInt(d[1] ?? '1'), unit: 'days', before };
-  const h = raw.match(/^PT(\d+)H$/);
-  if (h) return { n: parseInt(h[1] ?? '1'), unit: 'hours', before };
-  const m = raw.match(/^PT(\d+)M$/);
-  if (m) return { n: parseInt(m[1] ?? '15'), unit: 'minutes', before };
-
-  return null;
-}
-
-function formatAbsoluteTrigger(isoStr: string, fmt: DateFormat): string {
-  const at = new Date(isoStr);
-  return Number.isNaN(at.getTime()) ? isoStr : formatDateTime(at, fmt);
 }
 
 // ── Date/time helpers ─────────────────────────────────────────────────────────
@@ -162,9 +89,16 @@ export default function EventEditForm({
   const [tzid, setTzid] = useState(initTzid);
   const [calendarId, setCalendarId] = useState(selectedCalendarId);
   const [summaryError, setSummaryError] = useState(false);
+  // Auto-expand if the event has any non-default "more" content.
   const [showMore, setShowMore] = useState(
-    // Auto-expand if the event has any non-default "more" content.
-    !!(initial.location || initial.description || initial.alarms.length || initial.recurrenceRule || (initial.tzid && initial.tzid !== viewZone)),
+    () =>
+      !!(
+        initial.location ||
+        initial.description ||
+        visibleAlarms(initial.alarms).length ||
+        initial.recurrenceRule ||
+        (initial.tzid && initial.tzid !== viewZone)
+      ),
   );
 
   const [startStr, setStartStr] = useState<string>(() => {
@@ -181,7 +115,7 @@ export default function EventEditForm({
   });
 
   const [alarms, setAlarms] = useState<AlarmDraft[]>(() =>
-    initial.alarms.map(alarmToAlarmDraft),
+    initial.alarms.map(alarmToDraft),
   );
 
   const [recurrenceRule, setRecurrenceRule] = useState<RecurrenceRule | null>(
@@ -202,10 +136,7 @@ export default function EventEditForm({
   };
 
   const addAlarm = () =>
-    setAlarms((a) => [
-      ...a,
-      { action: 'DISPLAY', triggerType: 'relative', n: 15, unit: 'minutes', before: true, absoluteStr: '' },
-    ]);
+    setAlarms((a) => [...a, newAlarmDraft()]);
 
   const updateAlarm = (i: number, patch: Partial<AlarmDraft>) =>
     setAlarms((a) => a.map((al, idx) => (idx === i ? { ...al, ...patch } : al)));
@@ -251,7 +182,7 @@ export default function EventEditForm({
       end,
       allDay,
       tzid: resolvedTzid,
-      alarms: alarms.map(alarmDraftToAlarmJson),
+      alarms: alarms.map((a) => draftToAlarm(a, initial.summary)),
       recurrenceRule,
     });
   };
@@ -412,21 +343,24 @@ export default function EventEditForm({
                     </button>
                   }
                 >
-                  {alarms.length === 0 && (
+                  {visibleAlarms(alarms).length === 0 && (
                     <p className="text-xs text-muted-foreground">
                       Reminders are fired by your other CalDAV clients (phone, desktop).
                     </p>
                   )}
-                  {alarms.map((alarm, i) => (
-                    <AlarmRow
-                      // Index key: stateless controlled rows; no id, may repeat.
-                      // eslint-disable-next-line @eslint-react/no-array-index-key
-                      key={i}
-                      alarm={alarm}
-                      onChange={(patch) => updateAlarm(i, patch)}
-                      onRemove={() => removeAlarm(i)}
-                    />
-                  ))}
+                  {alarms.map((alarm, i) =>
+                    // Placeholders stay in state (they're saved back) but aren't shown.
+                    isPlaceholderAlarm(alarm) ? null : (
+                      <AlarmRow
+                        // Index key: stateless controlled rows; no id, may repeat.
+                        // eslint-disable-next-line @eslint-react/no-array-index-key
+                        key={i}
+                        alarm={alarm}
+                        onChange={(patch) => updateAlarm(i, patch)}
+                        onRemove={() => removeAlarm(i)}
+                      />
+                    ),
+                  )}
                 </FormSection>
               </div>
             )}
@@ -481,12 +415,15 @@ function AlarmRow({
   onRemove: () => void;
 }) {
   const fmt = useDateFormat();
-  // Absolute triggers (from existing events) are displayed read-only.
-  if (alarm.triggerType === 'absolute') {
+  // Triggers the editor can't represent (absolute, compound durations) are read-only.
+  if (alarm.triggerType === 'fixed' && alarm.original) {
+    const { trigger, related } = alarm.original;
     return (
       <div className="flex items-center justify-between gap-2 rounded-md border border-border px-3 py-2">
         <span className="text-xs text-muted-foreground">
-          {alarm.action === 'EMAIL' ? 'Email' : 'Notification'} at {formatAbsoluteTrigger(alarm.absoluteStr, fmt)}
+          {alarmActionLabel(alarm.action)}{' '}
+          {isAbsoluteTrigger(trigger) ? 'at ' : ''}
+          {formatAlarmTrigger(trigger, fmt, related)}
         </span>
         <button
           type="button"
@@ -500,17 +437,19 @@ function AlarmRow({
   }
 
   // Relative trigger (the only type users can create).
-  const beforeLabel = alarm.before ? 'before start' : 'after start';
+  const relatedTo = alarm.related === 'END' ? 'end' : 'start';
+  const beforeLabel = `${alarm.before ? 'before' : 'after'} ${relatedTo}`;
 
   return (
     <div className="flex items-center gap-2 flex-wrap rounded-md border border-border px-3 py-2">
       <select
         value={alarm.action}
-        onChange={(e) => onChange({ action: e.target.value as 'DISPLAY' | 'EMAIL' })}
+        onChange={(e) => onChange({ action: e.target.value as AlarmAction })}
         className={smallSelectCls}
       >
         <option value="DISPLAY">Notification</option>
         <option value="EMAIL">Email</option>
+        {alarm.original?.action === 'AUDIO' && <option value="AUDIO">Sound</option>}
       </select>
 
       <input

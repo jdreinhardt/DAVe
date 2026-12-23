@@ -1,8 +1,17 @@
 import { createRequire } from 'node:module';
-import type { EventJson, AlarmJson, AttendeeJson, RecurrenceRule, TaskJson, NoteJson } from '@dave/shared';
+import type {
+  EventJson,
+  AlarmAction,
+  AlarmJson,
+  AttendeeJson,
+  RecurrenceRule,
+  TaskJson,
+  NoteJson,
+} from '@dave/shared';
 // crypto is available as a global in Node 19+; the import keeps older Node happy.
 import { randomUUID } from 'node:crypto';
 import { vtimezoneFromIntl } from './vtimezone.js';
+import { isValidTimeZone, wallTimeToMs } from './timeZone.js';
 
 const _req = createRequire(import.meta.url);
 // ical.js ships CommonJS only with no official TypeScript types.
@@ -220,24 +229,71 @@ function parseAlarms(vevent: any): AlarmJson[] {
   const valarms: any[] = vevent.getAllSubcomponents('valarm');
   return valarms.flatMap((valarm) => {
     try {
-      const rawAction = String(valarm.getFirstPropertyValue('action') ?? 'DISPLAY').toUpperCase();
-      const action: 'DISPLAY' | 'EMAIL' = rawAction === 'EMAIL' ? 'EMAIL' : 'DISPLAY';
-
-      const triggerProp = valarm.getFirstProperty('trigger');
-      const triggerVal = triggerProp?.getFirstValue();
-      let trigger = '';
-      if (triggerVal != null && typeof triggerVal.toICALString === 'function') {
-        trigger = String(triggerVal.toICALString());
-      } else if (triggerVal != null) {
-        trigger = String(triggerVal);
-      }
-
-      const description = String(valarm.getFirstPropertyValue('description') ?? '');
-      return [{ action, trigger, description }];
+      const alarm = parseValarm(valarm);
+      return alarm ? [alarm] : [];
     } catch {
       return [];
     }
   });
+}
+
+const ALARM_ACTIONS: readonly AlarmAction[] = ['DISPLAY', 'EMAIL', 'AUDIO', 'NONE'];
+
+/**
+ * One VALARM → AlarmJson, or null for a VALARM with no usable TRIGGER (invalid
+ * per RFC 5545, and nothing could write it back). A relative trigger stays an ISO
+ * 8601 duration and keeps its RELATED parameter; an absolute trigger
+ * (VALUE=DATE-TIME) becomes an ISO instant, which both the forms and
+ * serializeAlarm read. The action is kept as read, so an AUDIO alarm or a NONE
+ * placeholder isn't turned into a notification on save.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function parseValarm(valarm: any): AlarmJson | null {
+  const rawAction = String(valarm.getFirstPropertyValue('action') ?? 'DISPLAY').toUpperCase();
+  const action = ALARM_ACTIONS.find((a) => a === rawAction) ?? 'DISPLAY';
+
+  const triggerProp = valarm.getFirstProperty('trigger');
+  const triggerVal = triggerProp?.getFirstValue();
+  let trigger = '';
+  let related: 'START' | 'END' | undefined;
+  if (triggerVal instanceof ICAL.Time) {
+    trigger = absoluteTriggerToIso(triggerVal, triggerProp.getParameter('tzid'));
+  } else if (triggerVal != null && typeof triggerVal.toICALString === 'function') {
+    trigger = String(triggerVal.toICALString());
+    const rel = String(triggerProp.getParameter('related') ?? '').toUpperCase();
+    related = rel === 'END' ? 'END' : 'START';
+  } else if (triggerVal != null) {
+    trigger = String(triggerVal);
+  }
+
+  if (!trigger) return null;
+
+  const description = String(valarm.getFirstPropertyValue('description') ?? '');
+  return related ? { action, trigger, description, related } : { action, trigger, description };
+}
+
+/**
+ * An absolute trigger as a UTC ISO instant. RFC 5545 §3.8.6.3 requires UTC, but
+ * some clients write a TZID or a floating time. A TZID that names an IANA zone is
+ * honored; anything else is read as UTC. ical.js would otherwise read both in
+ * the server's own zone, so the alarm would move with the host's TZ setting.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function absoluteTriggerToIso(t: any, tzid: unknown): string {
+  const wall = {
+    year: t.year,
+    month: t.month,
+    day: t.day,
+    hour: t.hour,
+    minute: t.minute,
+    second: t.second,
+  };
+  const zone = typeof tzid === 'string' && isValidTimeZone(tzid) ? tzid : 'UTC';
+  const ms =
+    t.zone?.tzid === 'UTC' || zone === 'UTC'
+      ? Date.UTC(wall.year, wall.month - 1, wall.day, wall.hour, wall.minute, wall.second)
+      : wallTimeToMs(wall, zone);
+  return new Date(ms).toISOString();
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -839,29 +895,40 @@ function serializeAlarm(vevent: any, alarm: AlarmJson, eventSummary: string): vo
   valarm.addPropertyWithValue('action', alarm.action);
 
   const triggerProp = new ICAL.Property('trigger');
-  const raw = alarm.trigger;
+  const raw = alarm.trigger.trim();
 
-  if (/^-?P/.test(raw)) {
-    // ISO 8601 duration (relative trigger)
-    const dur = ICAL.Duration.fromString(raw);
+  if (/^[+-]?P/.test(raw)) {
+    // ISO 8601 duration (relative trigger). RELATED defaults to START (RFC 5545
+    // §3.2.14), but an alarm read with RELATED=END must keep it: dropping it
+    // moves the alarm by the item's length.
+    const dur = ICAL.Duration.fromString(raw.replace(/^\+/, ''));
     triggerProp.resetType('duration');
-    // RELATED=START is required for relative triggers per RFC 5545 §3.8.6.3
-    triggerProp.setParameter('related', 'START');
+    triggerProp.setParameter('related', alarm.related === 'END' ? 'END' : 'START');
     triggerProp.setValue(dur);
   } else {
-    // Absolute datetime trigger
-    try {
-      const absTime = ICAL.Time.fromJSDate(new Date(raw), true);
-      triggerProp.resetType('date-time');
-      triggerProp.setParameter('value', 'DATE-TIME');
-      triggerProp.setValue(absTime);
-    } catch {
-      triggerProp.setValue(raw);
+    // Absolute trigger: must be a UTC DATE-TIME (RFC 5545 §3.8.6.3). Accept an ISO
+    // instant or the iCalendar basic form (20260715T130000Z) so a value that
+    // reached the client in either shape saves; never write an unparseable one.
+    const at = new Date(
+      raw.replace(/^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z$/, '$1-$2-$3T$4:$5:$6Z'),
+    );
+    if (Number.isNaN(at.getTime())) {
+      // statusCode 400: the routes answer "Invalid request" rather than blaming
+      // the DAV server for a value the client sent.
+      throw Object.assign(new Error('Invalid alarm trigger'), { statusCode: 400 });
     }
+    triggerProp.resetType('date-time');
+    triggerProp.setValue(ICAL.Time.fromJSDate(at, true));
   }
   valarm.addProperty(triggerProp);
 
-  valarm.addPropertyWithValue('description', alarm.description || eventSummary || 'Reminder');
+  // DISPLAY and EMAIL require a DESCRIPTION (RFC 5545 §3.6.6); AUDIO and NONE
+  // don't, so they only carry one they were read with.
+  if (alarm.action === 'DISPLAY' || alarm.action === 'EMAIL') {
+    valarm.addPropertyWithValue('description', alarm.description || eventSummary || 'Reminder');
+  } else if (alarm.description) {
+    valarm.addPropertyWithValue('description', alarm.description);
+  }
   vevent.addSubcomponent(valarm);
 }
 
@@ -1076,17 +1143,15 @@ export function computeNextOccurrence(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let anchorTime: any = vtodo.getFirstPropertyValue('dtstart');
   if (!anchorTime && currentDtstart) {
-    anchorTime = /^\d{4}-\d{2}-\d{2}$/.test(currentDtstart)
-      ? ICAL.Time.fromDateString(currentDtstart)
-      : ICAL.Time.fromJSDate(new Date(currentDtstart), true);
+    anchorTime = apiValueToTime(currentDtstart, null);
   }
   const usingDue = !anchorTime;
 
   if (usingDue) {
     if (!currentDue) return null;
-    anchorTime = /^\d{4}-\d{2}-\d{2}$/.test(currentDue)
-      ? ICAL.Time.fromDateString(currentDue)
-      : ICAL.Time.fromJSDate(new Date(currentDue), true);
+    // Anchor on DUE in its own zone, not as a UTC instant: a daily 09:00 Chicago
+    // task must stay at 09:00 local across a DST change, not drift by an hour.
+    anchorTime = apiValueToTime(currentDue, vtodo.getFirstPropertyValue('due'));
   }
 
   // Build an expansion component. For DUE-only tasks, create a minimal one
@@ -1144,6 +1209,28 @@ export function computeNextOccurrence(
   }
 
   return { nextDtstart: null, nextDue: nextStr };
+}
+
+/**
+ * An API date value ("YYYY-MM-DD" or ISO instant) as an ICAL.Time. When `like` is
+ * the property's current value, it is returned as-is if it holds the same value,
+ * and a different instant is expressed in its zone; otherwise a DATE-TIME is UTC.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function apiValueToTime(value: string, like: any): any {
+  if (/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    if (like instanceof ICAL.Time && like.isDate && icaltimeToDateString(like) === value) return like;
+    return ICAL.Time.fromDateString(value);
+  }
+  const instant = new Date(value);
+  if (like instanceof ICAL.Time && !like.isDate) {
+    if ((like.toJSDate() as Date).getTime() === instant.getTime()) return like;
+    // ical.js reads floating (and unresolvable TZID) times in the process zone, and
+    // its convertToZone won't convert into that zone, so build it directly.
+    if (like.zone === ICAL.Timezone.localTimezone) return ICAL.Time.fromJSDate(instant, false);
+    return ICAL.Time.fromJSDate(instant, true).convertToZone(like.zone);
+  }
+  return ICAL.Time.fromJSDate(instant, true);
 }
 
 // Shift origDue by the same delta that separates nextDtstart from origDtstart.
@@ -1242,18 +1329,8 @@ export function parseAlarmsFromIcs(rawIcs: string | null): AlarmJson[] {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     return valarms.flatMap((valarm: any) => {
       try {
-        const rawAction = String(valarm.getFirstPropertyValue('action') ?? 'DISPLAY').toUpperCase();
-        const action: 'DISPLAY' | 'EMAIL' = rawAction === 'EMAIL' ? 'EMAIL' : 'DISPLAY';
-        const triggerProp = valarm.getFirstProperty('trigger');
-        const triggerVal = triggerProp?.getFirstValue();
-        let trigger = '';
-        if (triggerVal != null && typeof triggerVal.toICALString === 'function') {
-          trigger = String(triggerVal.toICALString());
-        } else if (triggerVal != null) {
-          trigger = String(triggerVal);
-        }
-        const description = String(valarm.getFirstPropertyValue('description') ?? '');
-        return [{ action, trigger, description }];
+        const alarm = parseValarm(valarm);
+        return alarm ? [alarm] : [];
       } catch { return []; }
     });
   } catch { return []; }
@@ -1335,6 +1412,36 @@ export function rollForwardTask(
 }
 
 /**
+ * The base for a recurring task's completed-occurrence copy: the task's own ICS
+ * without its recurrence (RRULE, RDATE, EXDATE) or alarms, so the copy keeps the
+ * original TZIDs and unknown properties but is a single, silent occurrence.
+ * serializeIcalTask leaves an existing RRULE and VALARMs alone when TaskJson
+ * omits them, so they have to go here. Overrides (further VTODOs with a
+ * RECURRENCE-ID) go too: they belong to the live series, and they would keep the
+ * original UID in a copy with a new one, which servers reject (RFC 4791 §4.1).
+ * Returns undefined when unparseable.
+ */
+export function completedCopyBaseIcs(rawIcs: string | null): string | undefined {
+  if (!rawIcs) return undefined;
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const vcal: any = new ICAL.Component(ICAL.parse(rawIcs));
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const vtodo: any = vcal.getFirstSubcomponent('vtodo');
+    if (!vtodo) return undefined;
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    for (const other of vcal.getAllSubcomponents('vtodo') as any[]) {
+      if (other !== vtodo) vcal.removeSubcomponent(other);
+    }
+    for (const name of ['rrule', 'rdate', 'exdate']) vtodo.removeAllProperties(name);
+    vtodo.removeAllSubcomponents('valarm');
+    return vcal.toString();
+  } catch {
+    return undefined;
+  }
+}
+
+/**
  * Serialize a TaskJson into a VCALENDAR > VTODO ICS string.
  *
  * When rawIcs is provided (update path), the existing ICS is parsed and only
@@ -1409,7 +1516,8 @@ export function serializeIcalTask(task: TaskJson, rawIcs?: string): string {
   // DTSTART — date-only if the value is a date string (no T), otherwise datetime
   setDateOrDatetime(vtodo, 'dtstart', task.dtstart);
   setDateOrDatetime(vtodo, 'due', task.due);
-  setDateOrDatetime(vtodo, 'completed', task.completed);
+  // RFC 5545 §3.8.2.1: COMPLETED is always UTC.
+  setDateOrDatetime(vtodo, 'completed', task.completed, { utc: true });
 
   // CATEGORIES — one CATEGORIES property with all values
   vtodo.removeAllProperties('categories');
@@ -1474,17 +1582,70 @@ function setPropText(comp: any, propName: string, value: string | null): void {
   }
 }
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-function setDateOrDatetime(comp: any, propName: string, isoStr: string | null): void {
+/**
+ * Write a DATE ("YYYY-MM-DD") or DATE-TIME (an ISO instant) into `propName`,
+ * keeping the form the property already had wherever possible, because the
+ * original TZID must survive a save (AGENTS.md, "Timezones"):
+ * - an unchanged value leaves the property untouched;
+ * - a changed instant on a TZID property whose VTIMEZONE is in the file is
+ *   written as wall time in that zone, TZID kept;
+ * - a changed instant on a floating property stays floating;
+ * - otherwise a DATE, or UTC. `utc` forces UTC for properties that require it.
+ */
+function setDateOrDatetime(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  comp: any,
+  propName: string,
+  isoStr: string | null,
+  opts: { utc?: boolean } = {},
+): void {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const existing: any = comp.getFirstProperty(propName);
+  if (!isoStr) {
+    comp.removeAllProperties(propName);
+    return;
+  }
+  const isDate = /^\d{4}-\d{2}-\d{2}$/.test(isoStr);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const old: any = existing?.getFirstValue();
+  const oldIsTime = old instanceof ICAL.Time;
+
+  // Same value as the server copy: leave the property as written (TZID, VTIMEZONE
+  // reference, floating form, parameters). Most saves change no dates at all.
+  if (oldIsTime) {
+    const same = isDate
+      ? old.isDate && icaltimeToDateString(old) === isoStr
+      : !old.isDate && (old.toJSDate() as Date).getTime() === new Date(isoStr).getTime();
+    if (same) return;
+  }
+
   comp.removeAllProperties(propName);
-  if (!isoStr) return;
   const prop = new ICAL.Property(propName);
-  if (/^\d{4}-\d{2}-\d{2}$/.test(isoStr)) {
+  if (isDate) {
     prop.resetType('date');
     prop.setValue(ICAL.Time.fromDateString(isoStr));
+    comp.addProperty(prop);
+    return;
+  }
+
+  const instant = new Date(isoStr);
+  prop.resetType('date-time');
+  const tzid: string | null = oldIsTime && !old.isDate ? (existing.getParameter('tzid') ?? null) : null;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const zone: any = tzid && !opts.utc ? comp.getTimeZoneByID(tzid) : null;
+  if (zone) {
+    // A zoned time moves within its own zone, as the file's VTIMEZONE defines it,
+    // so it keeps following that zone's DST rules for clients that read it.
+    prop.setParameter('tzid', tzid);
+    prop.setValue(ICAL.Time.fromJSDate(instant, true).convertToZone(zone));
+  } else if (!opts.utc && oldIsTime && !old.isDate && !tzid && old.zone === ICAL.Timezone.localTimezone) {
+    // Floating stays floating. ical.js read it as wall time in the process zone,
+    // so writing the new instant back in that zone round-trips.
+    prop.setValue(ICAL.Time.fromJSDate(instant, false));
   } else {
-    prop.resetType('date-time');
-    prop.setValue(ICAL.Time.fromJSDate(new Date(isoStr), true));
+    // New, previously a DATE, UTC, or a TZID without its VTIMEZONE (which we
+    // can't convert into): UTC is always valid.
+    prop.setValue(ICAL.Time.fromJSDate(instant, true));
   }
   comp.addProperty(prop);
 }

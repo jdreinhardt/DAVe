@@ -39,7 +39,7 @@ export function zoneOrUtc(name: string | undefined): string {
   return name && isValidTimeZone(name) ? name : 'UTC';
 }
 
-interface WallTime {
+export interface WallTime {
   year: number;
   month: number;
   day: number;
@@ -85,6 +85,19 @@ function offsetAt(ms: number, timeZone: string): number {
   const w = wallTime(ms, timeZone);
   const asUtc = Date.UTC(w.year, w.month - 1, w.day, w.hour, w.minute, w.second);
   return asUtc - Math.floor(ms / 1000) * 1000;
+}
+
+/**
+ * The instant a wall-clock time in `timeZone` names. A time that a DST change
+ * skips or repeats resolves to one of the instants either side of the gap.
+ */
+export function wallTimeToMs(w: WallTime, timeZone: string): number {
+  const wall = Date.UTC(w.year, w.month - 1, w.day, w.hour, w.minute, w.second);
+  // Two passes, as in startOfDayInZone: the offset at the first guess can differ
+  // from the offset at the real instant when a transition falls between them.
+  let ms = wall - offsetAt(wall, timeZone);
+  ms = wall - offsetAt(ms, timeZone);
+  return ms;
 }
 
 /**

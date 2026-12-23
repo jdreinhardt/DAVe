@@ -4,7 +4,8 @@ import remarkGfm from 'remark-gfm';
 import { Edit2, Calendar, Tag, Trash2, X } from 'lucide-react';
 import type { Note, NoteJson, Calendar as CalendarType } from '@dave/shared';
 import VJournalEditForm from './VJournalEditForm.js';
-import { parseFloatingDate } from '../lib/utils';
+import { formatDate, formatDateMaybeTime } from '../lib/dateFormat';
+import { useDateFormat } from '../hooks/useDateFormat';
 
 interface VJournalDetailProps {
   note: Note;
@@ -20,16 +21,6 @@ interface VJournalDetailProps {
   onConvertToNote?: (uid: string, data: NoteJson, etag: string) => void;
 }
 
-function formatDate(iso: string | null | undefined): string {
-  if (!iso) return '';
-  // A date-only value must not go through UTC, or it renders as the previous day
-  // in negative-offset timezones and stops matching the list/timeline (which key
-  // off the date string). parseFloatingDate pins it to local midnight.
-  const parsed = parseFloatingDate(iso);
-  if (!parsed) return iso;
-  return new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' }).format(parsed.date);
-}
-
 export default function VJournalDetail({
   note,
   mode,
@@ -43,6 +34,7 @@ export default function VJournalDetail({
 }: VJournalDetailProps) {
   const [editing, setEditing] = useState(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  const fmt = useDateFormat();
 
   const { data } = note;
 
@@ -134,13 +126,13 @@ export default function VJournalDetail({
           {mode === 'journal' && data.dtstart && (
             <span className="flex items-center gap-1">
               <Calendar className="h-3 w-3" />
-              {formatDate(data.dtstart)}
+              {formatDateMaybeTime(data.dtstart, fmt)}
             </span>
           )}
 
           {/* Last modified */}
           {data.lastModified && (
-            <span>Modified {formatDate(data.lastModified)}</span>
+            <span>Modified {formatDate(data.lastModified, fmt)}</span>
           )}
 
           {/* Categories */}
