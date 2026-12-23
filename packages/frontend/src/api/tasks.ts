@@ -1,18 +1,24 @@
 import type { Task, TaskJson, TasksResponse, TasksQueryParams, TaskWriteResponse, DeleteTaskResponse, CreateTaskRequest, UpdateTaskRequest, ArchivedTasksResponse, RestoreArchivedTaskRequest } from '@dave/shared';
 import { apiFetch, buildQueryString } from './client.js';
+import { displayZone } from '../lib/timeZone';
+
+// The server has no zone of its own for a user, so every tasks request says which
+// zone "today" is in: the due filters, a recurring task's default due, and where a
+// completed recurring task rolls forward to.
+const tzQuery = () => `tz=${encodeURIComponent(displayZone())}`;
 
 export async function fetchTasks(params?: TasksQueryParams): Promise<TasksResponse> {
-  const qs = params ? buildQueryString(params) : '';
-  return apiFetch<TasksResponse>(`/api/tasks${qs ? `?${qs}` : ''}`);
+  const qs = buildQueryString({ ...params, tz: params?.tz ?? displayZone() });
+  return apiFetch<TasksResponse>(`/api/tasks?${qs}`);
 }
 
 export async function fetchTask(uid: string): Promise<Task> {
-  return apiFetch<Task>(`/api/tasks/${encodeURIComponent(uid)}`);
+  return apiFetch<Task>(`/api/tasks/${encodeURIComponent(uid)}?${tzQuery()}`);
 }
 
 export async function createTask(data: TaskJson): Promise<TaskWriteResponse> {
   const body: CreateTaskRequest = { data };
-  return apiFetch<TaskWriteResponse>('/api/tasks', {
+  return apiFetch<TaskWriteResponse>(`/api/tasks?${tzQuery()}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
@@ -21,7 +27,7 @@ export async function createTask(data: TaskJson): Promise<TaskWriteResponse> {
 
 export async function updateTask(uid: string, data: TaskJson, etag: string): Promise<TaskWriteResponse> {
   const body: UpdateTaskRequest = { data, etag };
-  return apiFetch<TaskWriteResponse>(`/api/tasks/${encodeURIComponent(uid)}`, {
+  return apiFetch<TaskWriteResponse>(`/api/tasks/${encodeURIComponent(uid)}?${tzQuery()}`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),

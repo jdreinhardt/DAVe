@@ -282,8 +282,14 @@ export default function CalendarPage() {
 
   const taskParams = useMemo<TasksQueryParams>(() => {
     const urls = taskVisibleCalendars.map((c) => c.url);
-    return { collections: urls.length > 0 ? urls.join(',') : undefined, order: 'asc' };
-  }, [taskVisibleCalendars]);
+    // The zone is in the key so a zone change refetches: the server fills in a
+    // dateless recurring task's due from "today" in this zone.
+    return {
+      collections: urls.length > 0 ? urls.join(',') : undefined,
+      order: 'asc',
+      tz: fmt.timeZone,
+    };
+  }, [taskVisibleCalendars, fmt.timeZone]);
 
   const tasksQuery = useQuery({
     // Shares the ['tasks', …] key prefix with the Tasks tab, so task mutations
