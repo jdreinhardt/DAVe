@@ -51,7 +51,8 @@ packages/frontend/src/
                                HomeRedirect.tsx honors the default-page setting;
                                DatePicker.tsx = date/date-time fields (desktop picker);
                                TimeZonePicker.tsx = searchable zone field; floating.ts =
-                               shared popover positioning
+                               shared popover positioning; SettingsModal.tsx + AboutPane.tsx
+                               = settings (opens on the current view's section) and About
   contexts/                    Settings (server-persisted), CollectionVisibility, MobileHeader,
                                ContactDrag, NoteDrag
   hooks/                       useIsMobile, useHotkey, useSyncCollections, useViewNavItems,
@@ -60,6 +61,9 @@ packages/frontend/src/
                                overlay on FullCalendar), dateFormat.ts (date/time formatting
                                and parsing), timeZone.ts (display zone, luxon), calendarViews.ts
                                (custom FullCalendar views: the Agenda), utils.ts
+packages/frontend/vite-plugins/ Vite plugins run at build time: thirdPartyLicenses.ts writes
+                               third-party-licenses.{json,txt} from the modules actually bundled,
+                               plus LICENSE.txt (the root LICENSE; the build fails without it)
 packages/frontend/public/      favicons, home-screen icons, manifest.webmanifest (generated
                                from assets/dave-logo.svg by `npm run gen:icons`; outputs committed)
 assets/                        Master logo SVG
@@ -139,7 +143,8 @@ The project is **AGPL-3.0-only**. This shapes dependency choices:
 - Every new runtime dependency must be AGPL-compatible: MIT/ISC/BSD/Apache-2.0/MPL-2.0 are fine; proprietary or commercially-licensed packages are not. Check the license before adding, not after.
 - **FullCalendar premium plugins are off the table** (resource timeline, scheduler, etc. are commercial). If a feature needs premium-plugin behavior, build it custom — the gantt view (`TaskGantt.tsx` + `lib/gantt.ts`) is the precedent.
 - `ical.js` is MPL-2.0: fine as a dependency, but if its source files are ever vendored and modified, those files stay MPL.
-- The login page links to the source repo; AGPL §13 requires that offer to network users. Don't remove it.
+- The login page and Settings → About link to the source repo; AGPL §13 requires that offer to network users. Don't remove either.
+- Bundled third-party licenses are listed in Settings → About from `third-party-licenses.json`, which the build generates (`packages/frontend/vite-plugins/thirdPartyLicenses.ts`). Nothing to maintain by hand; a new dependency shows up on the next build. The same plugin ships the root `LICENSE` as `/LICENSE.txt`, which is why `.dockerignore` and the Dockerfile let that one file in.
 
 ## Library hard rules
 
