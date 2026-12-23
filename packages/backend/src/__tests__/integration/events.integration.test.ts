@@ -167,7 +167,7 @@ describe('event alarms', () => {
   // An absolute alarm used to come back from the parser in the iCalendar basic form,
   // which the next save turned into `TRIGGER:NaN-aNNaNTNN:aN`; Baikal answered 415
   // and Radicale 400, so the event could no longer be saved at all.
-  it('an event with absolute and RELATED=END alarms saves again unchanged', async () => {
+  it('an event with absolute, RELATED=END, NONE and AUDIO alarms saves again unchanged', async () => {
     const uid = `alarm-event-${Date.now()}`;
     const createRes = await app.inject({
       method: 'POST',
@@ -179,6 +179,10 @@ describe('event alarms', () => {
           alarms: [
             { action: 'DISPLAY', trigger: '2025-06-15T13:00:00.000Z', description: 'abs' },
             { action: 'DISPLAY', trigger: '-PT5M', description: 'end', related: 'END' },
+            // Apple's "no alert" placeholder and a sound alarm, both without a
+            // DESCRIPTION: they must survive as themselves, not become DISPLAY.
+            { action: 'NONE', trigger: '1976-04-01T00:55:45.000Z', description: '' },
+            { action: 'AUDIO', trigger: '-PT10M', description: '', related: 'START' },
           ],
         },
       },
@@ -198,6 +202,8 @@ describe('event alarms', () => {
     const expected = [
       { action: 'DISPLAY', trigger: '2025-06-15T13:00:00.000Z', description: 'abs' },
       { action: 'DISPLAY', trigger: '-PT5M', description: 'end', related: 'END' },
+      { action: 'NONE', trigger: '1976-04-01T00:55:45.000Z', description: '' },
+      { action: 'AUDIO', trigger: '-PT10M', description: '', related: 'START' },
     ];
     expect(read.data.alarms).toEqual(expected);
 

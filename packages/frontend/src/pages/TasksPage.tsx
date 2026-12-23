@@ -54,6 +54,7 @@ import { dateOnly } from '../lib/calendarLayers';
 import { hasZoneDesignator, todayInZone, wallTimeToIso } from '../lib/timeZone';
 import type { DateFormat } from '../lib/dateFormat';
 import BulkDeleteDialog from '../components/BulkDeleteDialog';
+import { visibleAlarms } from '../lib/alarms';
 import TaskBulkEditModal, { applyTaskBulkEdit } from '../components/TaskBulkEditModal';
 import type { TaskBulkEditConfig, TaskBulkEditFieldId } from '../components/TaskBulkEditModal';
 import {
@@ -673,7 +674,7 @@ function KanbanColumn({
         {tasks.map((task) => {
           const due = dueDateDisplay(task.data.due, dateFmt);
           const calColor = collectionColorMap.get(task.collectionUrl);
-          const hasAlarms = task.data.alarms.length > 0;
+          const hasAlarms = visibleAlarms(task.data.alarms).length > 0;
           const pct = task.data.percentComplete ?? 0;
           return (
             <div

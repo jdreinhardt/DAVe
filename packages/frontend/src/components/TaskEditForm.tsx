@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import { Plus, Trash2, ChevronDown, ChevronUp } from 'lucide-react';
-import type { Calendar, Task, TaskJson, RecurrenceRule } from '@dave/shared';
+import type { AlarmAction, Calendar, Task, TaskJson, RecurrenceRule } from '@dave/shared';
 import { cn } from '../lib/utils';
 import { useDateFormat } from '../hooks/useDateFormat';
 import { dateOnly } from '../lib/calendarLayers';
@@ -8,11 +8,14 @@ import { todayInZone, wallTimeInZone, wallTimeToIso } from '../lib/timeZone';
 import { RecurrenceEditor } from './RecurrenceEditor.js';
 import { DateInput, DateTimeInput } from './DatePicker';
 import {
+  alarmActionLabel,
   alarmToDraft,
   draftToAlarm,
   formatAlarmTrigger,
   isAbsoluteTrigger,
+  isPlaceholderAlarm,
   newAlarmDraft,
+  visibleAlarms,
 } from '../lib/alarms';
 import type { AlarmDraft, TriggerUnit } from '../lib/alarms';
 
@@ -138,7 +141,10 @@ export default function TaskEditForm({
   const [categoryStr, setCategoryStr] = useState(initial.categories.join(', '));
   const [collectionUrl, setCollectionUrl] = useState(initial.collectionUrl);
   const [alarms, setAlarms] = useState<AlarmDraft[]>(() => (initial.alarms ?? []).map(alarmToDraft));
-  const [showMore, setShowMore] = useState(!!(initial.alarms?.length || initial.dtstart || initial.percentComplete));
+  const [showMore, setShowMore] = useState(
+    () =>
+      !!(visibleAlarms(initial.alarms ?? []).length || initial.dtstart || initial.percentComplete),
+  );
   const [parentUid, setParentUid] = useState<string>(
     () => initial.relations.find((r) => r.reltype === 'PARENT')?.relatedUid ?? '',
   );
@@ -195,7 +201,7 @@ export default function TaskEditForm({
       categories: parseCategoryInput(categoryStr),
       relations,
       collectionUrl,
-      alarms: alarms.map(draftToAlarm),
+      alarms: alarms.map((a) => draftToAlarm(a, initial.summary)),
       rrule: rruleState?.raw ?? null,
     };
 
@@ -433,16 +439,19 @@ export default function TaskEditForm({
                 <Plus size={12} /> Add reminder
               </button>
             </div>
-            {alarms.map((alarm, i) => (
-              <AlarmRow
-                // Index key: stateless controlled rows; no id, may repeat.
-                // eslint-disable-next-line @eslint-react/no-array-index-key
-                key={i}
-                alarm={alarm}
-                onChange={(patch) => updateAlarm(i, patch)}
-                onRemove={() => removeAlarm(i)}
-              />
-            ))}
+            {alarms.map((alarm, i) =>
+              // Placeholders stay in state (they're saved back) but aren't shown.
+              isPlaceholderAlarm(alarm) ? null : (
+                <AlarmRow
+                  // Index key: stateless controlled rows; no id, may repeat.
+                  // eslint-disable-next-line @eslint-react/no-array-index-key
+                  key={i}
+                  alarm={alarm}
+                  onChange={(patch) => updateAlarm(i, patch)}
+                  onRemove={() => removeAlarm(i)}
+                />
+              ),
+            )}
           </div>
         </div>
       )}
@@ -502,6 +511,7 @@ function AlarmRow({
     return (
       <div className="flex items-center gap-2 mb-2 text-sm text-muted-foreground">
         <span className="flex-1">
+          {alarm.action === 'DISPLAY' ? '' : `${alarmActionLabel(alarm.action)}: `}
           {isAbsoluteTrigger(trigger)
             ? `At ${formatAlarmTrigger(trigger, fmt)} (fixed time)`
             : formatAlarmTrigger(trigger, fmt, related)}
@@ -539,11 +549,12 @@ function AlarmRow({
       </span>
       <select
         value={alarm.action}
-        onChange={(e) => onChange({ action: e.target.value as 'DISPLAY' | 'EMAIL' })}
+        onChange={(e) => onChange({ action: e.target.value as AlarmAction })}
         className="rounded-md border border-input px-2 py-1 text-sm bg-background"
       >
         <option value="DISPLAY">Notification</option>
         <option value="EMAIL">Email</option>
+        {alarm.original?.action === 'AUDIO' && <option value="AUDIO">Sound</option>}
       </select>
       <button type="button" onClick={onRemove} className="text-destructive hover:text-destructive/80 ml-auto">
         <Trash2 size={14} />

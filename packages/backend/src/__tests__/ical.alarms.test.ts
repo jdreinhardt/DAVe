@@ -129,4 +129,117 @@ describe('VALARM serialize', () => {
       withAlarms([{ action: 'DISPLAY', trigger: 'not a date', description: '' }]),
     ).toThrow('Invalid alarm trigger');
   });
+
+  it('marks an unparseable trigger as a client error, not a DAV failure', () => {
+    let err: unknown;
+    try {
+      withAlarms([{ action: 'DISPLAY', trigger: 'not a date', description: '' }]);
+    } catch (e) {
+      err = e;
+    }
+    expect((err as { statusCode?: number }).statusCode).toBe(400);
+  });
+
+  it('fills an empty description with the current title', () => {
+    const [ev] = parseIcalEvents(EVENT, 'cal');
+    const out = serializeIcalEvent({
+      ...ev!,
+      summary: 'Standup',
+      alarms: [{ action: 'DISPLAY', trigger: '-PT15M', description: '' }],
+    });
+    expect(out).toContain('DESCRIPTION:Standup');
+  });
+});
+
+// Actions other than DISPLAY and EMAIL. Apple Calendar writes ACTION:NONE with a
+// 1976 trigger to mean "no alert"; turning it into DISPLAY made a real alarm of it.
+describe('VALARM actions', () => {
+  const APPLE = cal(
+    'BEGIN:VEVENT',
+    'UID:ev-apple',
+    'DTSTAMP:20260101T000000Z',
+    'DTSTART:20260715T140000Z',
+    'DTEND:20260715T150000Z',
+    'SUMMARY:Meeting',
+    'BEGIN:VALARM',
+    'ACTION:NONE',
+    'TRIGGER;VALUE=DATE-TIME:19760401T005545Z',
+    'END:VALARM',
+    'BEGIN:VALARM',
+    'ACTION:AUDIO',
+    'TRIGGER:-PT10M',
+    'END:VALARM',
+    'END:VEVENT',
+  );
+
+  it('keeps NONE and AUDIO as read', () => {
+    const [ev] = parseIcalEvents(APPLE, 'cal');
+    expect(ev!.alarms.map((a) => a.action)).toEqual(['NONE', 'AUDIO']);
+  });
+
+  it('writes them back without inventing a DESCRIPTION', () => {
+    const [ev] = parseIcalEvents(APPLE, 'cal');
+    const out = serializeIcalEvent(ev!).replace(/\r\n[ \t]/g, '');
+    expect(out).toContain('ACTION:NONE');
+    expect(out).toContain('ACTION:AUDIO');
+    expect(out).not.toContain('ACTION:DISPLAY');
+    expect(out).not.toContain('DESCRIPTION');
+    expect(triggers(out)).toEqual([
+      'TRIGGER;VALUE=DATE-TIME:19760401T005545Z',
+      'TRIGGER;RELATED=START:-PT10M',
+    ]);
+  });
+
+  it('reads an unknown action as DISPLAY', () => {
+    const ics = EVENT.replace('ACTION:DISPLAY', 'ACTION:X-PROCEDURE');
+    const [ev] = parseIcalEvents(ics, 'cal');
+    expect(ev!.alarms[0]!.action).toBe('DISPLAY');
+  });
+});
+
+describe('VALARM absolute trigger zones', () => {
+  const withTrigger = (trigger: string) =>
+    parseIcalEvents(EVENT.replace('TRIGGER;VALUE=DATE-TIME:20260715T130000Z', trigger), 'cal')[0]!
+      .alarms[0]!.trigger;
+
+  // The parser used to read these in the server's zone, so the alarm moved with TZ.
+  const inServerZone = (fn: () => void) => {
+    const saved = process.env.TZ;
+    process.env.TZ = 'America/Denver';
+    try {
+      fn();
+    } finally {
+      if (saved === undefined) delete process.env.TZ;
+      else process.env.TZ = saved;
+    }
+  };
+
+  it('honors a TZID naming an IANA zone', () => {
+    inServerZone(() => {
+      expect(withTrigger('TRIGGER;VALUE=DATE-TIME;TZID=Europe/Berlin:20260715T130000')).toBe(
+        '2026-07-15T11:00:00.000Z',
+      );
+    });
+  });
+
+  it('reads a floating time, or a TZID it does not know, as UTC', () => {
+    inServerZone(() => {
+      expect(withTrigger('TRIGGER;VALUE=DATE-TIME:20260715T130000')).toBe(
+        '2026-07-15T13:00:00.000Z',
+      );
+      expect(
+        withTrigger('TRIGGER;VALUE=DATE-TIME;TZID=W. Europe Standard Time:20260715T130000'),
+      ).toBe('2026-07-15T13:00:00.000Z');
+    });
+  });
+});
+
+describe('VALARM without a trigger', () => {
+  const NO_TRIGGER = EVENT.replace('TRIGGER;VALUE=DATE-TIME:20260715T130000Z\r\n', '');
+
+  it('is dropped on parse, so the item still saves', () => {
+    const [ev] = parseIcalEvents(NO_TRIGGER, 'cal');
+    expect(ev!.alarms.map((a) => a.trigger)).toEqual(['-PT5M', '-PT15M']);
+    expect(() => serializeIcalEvent(ev!)).not.toThrow();
+  });
 });

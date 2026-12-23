@@ -1,7 +1,16 @@
 import { createRequire } from 'node:module';
-import type { EventJson, AlarmJson, AttendeeJson, RecurrenceRule, TaskJson, NoteJson } from '@dave/shared';
+import type {
+  EventJson,
+  AlarmAction,
+  AlarmJson,
+  AttendeeJson,
+  RecurrenceRule,
+  TaskJson,
+  NoteJson,
+} from '@dave/shared';
 // crypto is available as a global in Node 19+; the import keeps older Node happy.
 import { randomUUID } from 'node:crypto';
+import { isValidTimeZone, wallTimeToMs } from './timeZone.js';
 
 const _req = createRequire(import.meta.url);
 // ical.js ships CommonJS only with no official TypeScript types.
@@ -216,29 +225,35 @@ function parseAlarms(vevent: any): AlarmJson[] {
   const valarms: any[] = vevent.getAllSubcomponents('valarm');
   return valarms.flatMap((valarm) => {
     try {
-      return [parseValarm(valarm)];
+      const alarm = parseValarm(valarm);
+      return alarm ? [alarm] : [];
     } catch {
       return [];
     }
   });
 }
 
+const ALARM_ACTIONS: readonly AlarmAction[] = ['DISPLAY', 'EMAIL', 'AUDIO', 'NONE'];
+
 /**
- * One VALARM → AlarmJson. A relative trigger stays an ISO 8601 duration and keeps
- * its RELATED parameter; an absolute trigger (VALUE=DATE-TIME, UTC per RFC 5545
- * §3.8.6.3) becomes an ISO instant, which both the forms and serializeAlarm read.
+ * One VALARM → AlarmJson, or null for a VALARM with no usable TRIGGER (invalid
+ * per RFC 5545, and nothing could write it back). A relative trigger stays an ISO
+ * 8601 duration and keeps its RELATED parameter; an absolute trigger
+ * (VALUE=DATE-TIME) becomes an ISO instant, which both the forms and
+ * serializeAlarm read. The action is kept as read, so an AUDIO alarm or a NONE
+ * placeholder isn't turned into a notification on save.
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-function parseValarm(valarm: any): AlarmJson {
+function parseValarm(valarm: any): AlarmJson | null {
   const rawAction = String(valarm.getFirstPropertyValue('action') ?? 'DISPLAY').toUpperCase();
-  const action: 'DISPLAY' | 'EMAIL' = rawAction === 'EMAIL' ? 'EMAIL' : 'DISPLAY';
+  const action = ALARM_ACTIONS.find((a) => a === rawAction) ?? 'DISPLAY';
 
   const triggerProp = valarm.getFirstProperty('trigger');
   const triggerVal = triggerProp?.getFirstValue();
   let trigger = '';
   let related: 'START' | 'END' | undefined;
   if (triggerVal instanceof ICAL.Time) {
-    trigger = triggerVal.toJSDate().toISOString();
+    trigger = absoluteTriggerToIso(triggerVal, triggerProp.getParameter('tzid'));
   } else if (triggerVal != null && typeof triggerVal.toICALString === 'function') {
     trigger = String(triggerVal.toICALString());
     const rel = String(triggerProp.getParameter('related') ?? '').toUpperCase();
@@ -247,8 +262,34 @@ function parseValarm(valarm: any): AlarmJson {
     trigger = String(triggerVal);
   }
 
+  if (!trigger) return null;
+
   const description = String(valarm.getFirstPropertyValue('description') ?? '');
   return related ? { action, trigger, description, related } : { action, trigger, description };
+}
+
+/**
+ * An absolute trigger as a UTC ISO instant. RFC 5545 §3.8.6.3 requires UTC, but
+ * some clients write a TZID or a floating time. A TZID that names an IANA zone is
+ * honored; anything else is read as UTC. ical.js would otherwise read both in
+ * the server's own zone, so the alarm would move with the host's TZ setting.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function absoluteTriggerToIso(t: any, tzid: unknown): string {
+  const wall = {
+    year: t.year,
+    month: t.month,
+    day: t.day,
+    hour: t.hour,
+    minute: t.minute,
+    second: t.second,
+  };
+  const zone = typeof tzid === 'string' && isValidTimeZone(tzid) ? tzid : 'UTC';
+  const ms =
+    t.zone?.tzid === 'UTC' || zone === 'UTC'
+      ? Date.UTC(wall.year, wall.month - 1, wall.day, wall.hour, wall.minute, wall.second)
+      : wallTimeToMs(wall, zone);
+  return new Date(ms).toISOString();
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -729,14 +770,22 @@ function serializeAlarm(vevent: any, alarm: AlarmJson, eventSummary: string): vo
       raw.replace(/^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z$/, '$1-$2-$3T$4:$5:$6Z'),
     );
     if (Number.isNaN(at.getTime())) {
-      throw new Error('Invalid alarm trigger');
+      // statusCode 400: the routes answer "Invalid request" rather than blaming
+      // the DAV server for a value the client sent.
+      throw Object.assign(new Error('Invalid alarm trigger'), { statusCode: 400 });
     }
     triggerProp.resetType('date-time');
     triggerProp.setValue(ICAL.Time.fromJSDate(at, true));
   }
   valarm.addProperty(triggerProp);
 
-  valarm.addPropertyWithValue('description', alarm.description || eventSummary || 'Reminder');
+  // DISPLAY and EMAIL require a DESCRIPTION (RFC 5545 §3.6.6); AUDIO and NONE
+  // don't, so they only carry one they were read with.
+  if (alarm.action === 'DISPLAY' || alarm.action === 'EMAIL') {
+    valarm.addPropertyWithValue('description', alarm.description || eventSummary || 'Reminder');
+  } else if (alarm.description) {
+    valarm.addPropertyWithValue('description', alarm.description);
+  }
   vevent.addSubcomponent(valarm);
 }
 
@@ -1117,7 +1166,8 @@ export function parseAlarmsFromIcs(rawIcs: string | null): AlarmJson[] {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     return valarms.flatMap((valarm: any) => {
       try {
-        return [parseValarm(valarm)];
+        const alarm = parseValarm(valarm);
+        return alarm ? [alarm] : [];
       } catch { return []; }
     });
   } catch { return []; }

@@ -208,8 +208,13 @@ export interface Contact {
 
 // ── Events ────────────────────────────────────────────────────────────────────
 
+// AUDIO and NONE are only ever read from other clients and written back as they
+// came; the forms create DISPLAY and EMAIL. NONE (RFC 9074) is a placeholder that
+// means "no alert": Apple Calendar writes one to suppress its default alerts.
+export type AlarmAction = 'DISPLAY' | 'EMAIL' | 'AUDIO' | 'NONE';
+
 export interface AlarmJson {
-  action: 'DISPLAY' | 'EMAIL';
+  action: AlarmAction;
   trigger: string; // ISO 8601 duration (e.g. "-PT15M") or absolute UTC instant (ISO 8601)
   description: string;
   // What a relative trigger counts from: the start (DTSTART) or the end (DTEND/DUE).

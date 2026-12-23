@@ -1,16 +1,18 @@
-import type { AlarmJson } from '@dave/shared';
+import type { AlarmAction, AlarmJson } from '@dave/shared';
 import { formatDateTime } from './dateFormat';
 import type { DateFormat } from './dateFormat';
 
 // Alarm editing shared by the event and task forms. The forms can create and edit
 // "N units before the start" alarms. Anything else the server returned (an absolute
 // trigger, a compound duration like -PT1H30M) is kept as it came and shown
-// read-only, so saving the form writes it back unchanged.
+// read-only, so saving the form writes its trigger, action and description back
+// unchanged. A NONE alarm (another client's "no alert" placeholder) isn't shown at
+// all, but is still saved back.
 
 export type TriggerUnit = 'minutes' | 'hours' | 'days' | 'weeks';
 
 export interface AlarmDraft {
-  action: 'DISPLAY' | 'EMAIL';
+  action: AlarmAction;
   /** 'relative': editable N-units trigger. 'fixed': read-only, saved as `original`. */
   triggerType: 'relative' | 'fixed';
   n: number;
@@ -34,8 +36,18 @@ export function newAlarmDraft(): AlarmDraft {
   };
 }
 
+/** A NONE alarm: a placeholder meaning "no alert", hidden from every alarm list. */
+export function isPlaceholderAlarm(alarm: { action: AlarmAction }): boolean {
+  return alarm.action === 'NONE';
+}
+
+/** The alarms worth showing: everything but NONE placeholders. */
+export function visibleAlarms<T extends { action: AlarmAction }>(alarms: readonly T[]): T[] {
+  return alarms.filter((a) => !isPlaceholderAlarm(a));
+}
+
 export function alarmToDraft(alarm: AlarmJson): AlarmDraft {
-  const parsed = parseSimpleDuration(alarm.trigger);
+  const parsed = isPlaceholderAlarm(alarm) ? null : parseSimpleDuration(alarm.trigger);
   return {
     action: alarm.action,
     triggerType: parsed ? 'relative' : 'fixed',
@@ -48,17 +60,42 @@ export function alarmToDraft(alarm: AlarmJson): AlarmDraft {
   };
 }
 
-export function draftToAlarm(draft: AlarmDraft): AlarmJson {
+/**
+ * The alarm to save. `previousTitle` is the item's title as it was loaded: an
+ * alarm whose text is that title (which is what the serializer writes when an
+ * alarm has none) is sent with no text, so the server fills in the current title
+ * and a renamed item's alarms follow the rename. Text another client wrote is
+ * kept as is.
+ */
+export function draftToAlarm(draft: AlarmDraft, previousTitle: string): AlarmJson {
+  const description = followsTitle(draft.description, previousTitle) ? '' : draft.description;
   if (draft.triggerType === 'fixed' && draft.original) {
-    return { ...draft.original, action: draft.action };
+    return { ...draft.original, action: draft.action, description };
   }
   return {
     action: draft.action,
     trigger: durationToIso(draft.n, draft.unit, draft.before),
-    // Empty lets the serializer default it to the item's title.
-    description: draft.description,
+    description,
     related: draft.related,
   };
+}
+
+// Mirrors the backend's `description || title || 'Reminder'` default.
+function followsTitle(description: string, previousTitle: string): boolean {
+  const text = description.trim();
+  return text !== '' && text === (previousTitle.trim() || 'Reminder');
+}
+
+/** The form's label for an action. */
+export function alarmActionLabel(action: AlarmAction): string {
+  switch (action) {
+    case 'EMAIL':
+      return 'Email';
+    case 'AUDIO':
+      return 'Sound';
+    default:
+      return 'Notification';
+  }
 }
 
 function durationToIso(n: number, unit: TriggerUnit, before: boolean): string {

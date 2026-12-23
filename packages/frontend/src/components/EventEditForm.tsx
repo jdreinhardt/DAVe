@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Plus, Trash2, ChevronDown, ChevronUp } from 'lucide-react';
-import type { Calendar, EventJson, RecurrenceRule } from '@dave/shared';
+import type { AlarmAction, Calendar, EventJson, RecurrenceRule } from '@dave/shared';
 import { RecurrenceEditor } from './RecurrenceEditor.js';
 import { cn } from '../lib/utils';
 import { useDateFormat } from '../hooks/useDateFormat';
@@ -8,11 +8,14 @@ import { DateInput, DateTimeInput } from './DatePicker';
 import { TimeZonePicker } from './TimeZonePicker';
 import { displayZone, wallTimeInZone, wallTimeToIso } from '../lib/timeZone';
 import {
+  alarmActionLabel,
   alarmToDraft,
   draftToAlarm,
   formatAlarmTrigger,
   isAbsoluteTrigger,
+  isPlaceholderAlarm,
   newAlarmDraft,
+  visibleAlarms,
 } from '../lib/alarms';
 import type { AlarmDraft, TriggerUnit } from '../lib/alarms';
 
@@ -86,9 +89,16 @@ export default function EventEditForm({
   const [tzid, setTzid] = useState(initTzid);
   const [calendarId, setCalendarId] = useState(selectedCalendarId);
   const [summaryError, setSummaryError] = useState(false);
+  // Auto-expand if the event has any non-default "more" content.
   const [showMore, setShowMore] = useState(
-    // Auto-expand if the event has any non-default "more" content.
-    !!(initial.location || initial.description || initial.alarms.length || initial.recurrenceRule || (initial.tzid && initial.tzid !== viewZone)),
+    () =>
+      !!(
+        initial.location ||
+        initial.description ||
+        visibleAlarms(initial.alarms).length ||
+        initial.recurrenceRule ||
+        (initial.tzid && initial.tzid !== viewZone)
+      ),
   );
 
   const [startStr, setStartStr] = useState<string>(() => {
@@ -168,7 +178,7 @@ export default function EventEditForm({
       end,
       allDay,
       tzid: resolvedTzid,
-      alarms: alarms.map(draftToAlarm),
+      alarms: alarms.map((a) => draftToAlarm(a, initial.summary)),
       recurrenceRule,
     });
   };
@@ -329,21 +339,24 @@ export default function EventEditForm({
                     </button>
                   }
                 >
-                  {alarms.length === 0 && (
+                  {visibleAlarms(alarms).length === 0 && (
                     <p className="text-xs text-muted-foreground">
                       Reminders are fired by your other CalDAV clients (phone, desktop).
                     </p>
                   )}
-                  {alarms.map((alarm, i) => (
-                    <AlarmRow
-                      // Index key: stateless controlled rows; no id, may repeat.
-                      // eslint-disable-next-line @eslint-react/no-array-index-key
-                      key={i}
-                      alarm={alarm}
-                      onChange={(patch) => updateAlarm(i, patch)}
-                      onRemove={() => removeAlarm(i)}
-                    />
-                  ))}
+                  {alarms.map((alarm, i) =>
+                    // Placeholders stay in state (they're saved back) but aren't shown.
+                    isPlaceholderAlarm(alarm) ? null : (
+                      <AlarmRow
+                        // Index key: stateless controlled rows; no id, may repeat.
+                        // eslint-disable-next-line @eslint-react/no-array-index-key
+                        key={i}
+                        alarm={alarm}
+                        onChange={(patch) => updateAlarm(i, patch)}
+                        onRemove={() => removeAlarm(i)}
+                      />
+                    ),
+                  )}
                 </FormSection>
               </div>
             )}
@@ -404,7 +417,7 @@ function AlarmRow({
     return (
       <div className="flex items-center justify-between gap-2 rounded-md border border-border px-3 py-2">
         <span className="text-xs text-muted-foreground">
-          {alarm.action === 'EMAIL' ? 'Email' : 'Notification'}{' '}
+          {alarmActionLabel(alarm.action)}{' '}
           {isAbsoluteTrigger(trigger) ? 'at ' : ''}
           {formatAlarmTrigger(trigger, fmt, related)}
         </span>
@@ -427,11 +440,12 @@ function AlarmRow({
     <div className="flex items-center gap-2 flex-wrap rounded-md border border-border px-3 py-2">
       <select
         value={alarm.action}
-        onChange={(e) => onChange({ action: e.target.value as 'DISPLAY' | 'EMAIL' })}
+        onChange={(e) => onChange({ action: e.target.value as AlarmAction })}
         className={smallSelectCls}
       >
         <option value="DISPLAY">Notification</option>
         <option value="EMAIL">Email</option>
+        {alarm.original?.action === 'AUDIO' && <option value="AUDIO">Sound</option>}
       </select>
 
       <input

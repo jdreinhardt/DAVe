@@ -31,7 +31,7 @@ import TaskEditForm from '../components/TaskEditForm';
 import { taskToFcEvent, journalToFcEvent, computeTaskDrop, computeJournalDrop } from '../lib/calendarLayers';
 import { dateInZone } from '../lib/timeZone';
 import { AGENDA_VIEW, CUSTOM_VIEWS, restoredCalendarDate } from '../lib/calendarViews';
-import { formatAlarmTrigger } from '../lib/alarms';
+import { formatAlarmTrigger, visibleAlarms } from '../lib/alarms';
 import { useHotkey } from '../hooks/useHotkey';
 import { fcTimeFormats, formatEventTime, formatShortDate, formatTime } from '../lib/dateFormat';
 import type { DateFormat } from '../lib/dateFormat';
@@ -1299,11 +1299,11 @@ function EventPopup({
           )}
 
           {/* Alarms */}
-          {event.alarms.length > 0 && (
+          {visibleAlarms(event.alarms).length > 0 && (
             <div className="flex items-start gap-2 text-sm">
               <Bell className="h-3.5 w-3.5 shrink-0 mt-0.5 text-muted-foreground" />
               <div className="space-y-0.5">
-                {event.alarms.map((alarm, i) => (
+                {visibleAlarms(event.alarms).map((alarm, i) => (
                   // Index key: read-only popover list, never reordered.
                   // eslint-disable-next-line @eslint-react/no-array-index-key
                   <div key={i} className="text-muted-foreground">
