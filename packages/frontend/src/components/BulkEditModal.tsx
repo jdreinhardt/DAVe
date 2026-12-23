@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { ContactJson, VCardPhone, VCardEmail } from '@dave/shared';
 import { cn } from '../lib/utils';
+import { DateInput } from './DatePicker';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -224,11 +225,11 @@ export default function BulkEditModal({ count, onApply, onCancel, applying }: Pr
                   />
                 )}
                 {(fieldId === 'birthday' || fieldId === 'anniversary') && (
-                  <input
-                    type="date"
+                  <DateInput
+                    aria-label={fieldId === 'birthday' ? 'Birthday' : 'Anniversary'}
                     value={dateValue}
-                    onChange={(e) => setDateValue(e.target.value)}
-                    className="w-full rounded-md border border-input bg-background px-2.5 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-ring"
+                    onChange={setDateValue}
+                    className="w-full rounded-md border border-input bg-background px-2.5 py-1.5 text-sm"
                   />
                 )}
                 {fieldId === 'phones' && (

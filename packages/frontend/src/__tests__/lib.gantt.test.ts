@@ -1,5 +1,6 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, afterEach } from 'vitest';
 import type { Task, TaskJson } from '@dave/shared';
+import { setDisplayZone } from '../lib/timeZone';
 import {
   GANTT_ZOOMS,
   ZOOM_CONFIG,
@@ -61,30 +62,28 @@ const TODAY = '2026-06-15'; // a Monday
 // ── localTodayStr ─────────────────────────────────────────────────────────────
 
 describe('localTodayStr', () => {
+  afterEach(() => setDisplayZone('auto'));
+
   it('uses the local calendar date, not the UTC one', () => {
     // 03:00 UTC on July 1st is still 23:00 on June 30th in New York. The Gantt
     // anchors on the date the *user* sees, so toISOString().slice(0,10) — which
     // would say July 1st — is the wrong answer.
-    const tz = process.env.TZ;
-    try {
-      process.env.TZ = 'America/New_York';
-      const instant = new Date('2026-07-01T03:00:00Z');
-      expect(instant.toISOString().substring(0, 10)).toBe('2026-07-01');
-      expect(localTodayStr(instant)).toBe('2026-06-30');
-    } finally {
-      process.env.TZ = tz;
-    }
+    const instant = new Date('2026-07-01T03:00:00Z');
+    expect(instant.toISOString().substring(0, 10)).toBe('2026-07-01');
+    expect(localTodayStr(instant, 'America/New_York')).toBe('2026-06-30');
   });
 
   it('uses the local calendar date east of UTC too', () => {
-    const tz = process.env.TZ;
-    try {
-      process.env.TZ = 'Australia/Sydney';
-      // 22:00 UTC on June 30th is already 08:00 on July 1st in Sydney.
-      expect(localTodayStr(new Date('2026-06-30T22:00:00Z'))).toBe('2026-07-01');
-    } finally {
-      process.env.TZ = tz;
-    }
+    // 22:00 UTC on June 30th is already 08:00 on July 1st in Sydney.
+    expect(localTodayStr(new Date('2026-06-30T22:00:00Z'), 'Australia/Sydney')).toBe('2026-07-01');
+  });
+
+  it('follows the time zone setting rather than the browser', () => {
+    // The suite's browser is in New York, where this instant is still June 30th.
+    const instant = new Date('2026-06-30T22:00:00Z');
+    expect(localTodayStr(instant)).toBe('2026-06-30');
+    setDisplayZone('Australia/Sydney');
+    expect(localTodayStr(instant)).toBe('2026-07-01');
   });
 
   it('zero-pads month and day', () => {
@@ -103,6 +102,13 @@ describe('snapBackToBoundary', () => {
     expect(snapBackToBoundary('2026-06-17', 'week')).toBe('2026-06-15'); // Wed → Mon
     expect(snapBackToBoundary('2026-06-15', 'week')).toBe('2026-06-15'); // Mon → itself
     expect(snapBackToBoundary('2026-06-14', 'week')).toBe('2026-06-08'); // Sun → prior Mon
+  });
+
+  it('floors to the week-start setting when given one', () => {
+    expect(snapBackToBoundary('2026-06-17', 'week', 0)).toBe('2026-06-14'); // Wed → Sun
+    expect(snapBackToBoundary('2026-06-14', 'week', 0)).toBe('2026-06-14'); // Sun → itself
+    expect(snapBackToBoundary('2026-06-19', 'week', 6)).toBe('2026-06-13'); // Fri → prior Sat
+    expect(snapBackToBoundary('2026-06-20', 'week', 6)).toBe('2026-06-20'); // Sat → itself
   });
 
   it('floors to the first of the month', () => {

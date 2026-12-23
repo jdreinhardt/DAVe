@@ -57,6 +57,7 @@ export const integrationConfig: Config = {
   DATA_DIR: path.join(os.tmpdir(), 'dave-integration-test'),
   SYNC_INTERVAL_SECONDS: 60,
   MAX_CACHED_ENTRIES_PER_USER: 10000,
+  RATE_LIMIT_MAX: 1000,
   COMPLETED_TASK_RETENTION_DAYS: 7,
   DAV_ARCHIVE_SEARCH_MAX_AGE_DAYS: 365,
   EVENT_SEARCH_RANGE_DAYS: 60,
@@ -68,8 +69,8 @@ export const integrationConfig: Config = {
 
 /**
  * Where the header-trusting server lives: Radicale on 8803
- * (docker-compose.test.radicale-oidc.yml) or Baikal on 8804
- * (docker-compose.test.baikal-oidc.yml).
+ * (test/compose/radicale-oidc.yml) or Baikal on 8804
+ * (test/compose/baikal-oidc.yml).
  *
  * Deliberately not a third `DavServer`: that type distinguishes *server shapes*
  * the whole suite must handle identically, and adding a value would make every

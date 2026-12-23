@@ -35,6 +35,8 @@ import {
   ToolbarPrimaryEnd,
 } from '../components/ToolbarFilters';
 import { useSettings } from '../contexts/Settings';
+import { DateInput } from '../components/DatePicker';
+import { displayZone, todayInZone } from '../lib/timeZone';
 
 // ── localStorage helpers ──────────────────────────────────────────────────────
 
@@ -78,6 +80,7 @@ function formatRelative(iso: string | null | undefined): string {
     month: 'short',
     day: 'numeric',
     year: diffDays > 365 ? 'numeric' : undefined,
+    timeZone: displayZone(),
   });
 }
 
@@ -333,7 +336,7 @@ export default function NotesPage() {
     navigate(location.pathname + location.search, { replace: true, state: null });
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [location]);
-  const [selectedUids, setSelectedUids] = useState<Set<string>>(new Set());
+  const [selectedUids, setSelectedUids] = useState<Set<string>>(() => new Set());
   const [showBulkDelete, setShowBulkDelete] = useState(false);
   const [showBulkEdit, setShowBulkEdit] = useState(false);
   const [bulkEditInitialField, setBulkEditInitialField] = useState<NoteBulkEditFieldId | undefined>(
@@ -1213,8 +1216,7 @@ function ConvertToJournalDialog({
   onConfirm: (dtstart: string) => void;
   onCancel: () => void;
 }) {
-  const today = new Date().toISOString().slice(0, 10);
-  const [date, setDate] = useState(today);
+  const [date, setDate] = useState(() => todayInZone());
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
@@ -1226,11 +1228,11 @@ function ConvertToJournalDialog({
         <div className="space-y-3">
           <div>
             <label className="text-xs font-medium text-muted-foreground">Journal date</label>
-            <input
-              type="date"
+            <DateInput
+              aria-label="Journal date"
               value={date}
-              onChange={(e) => setDate(e.target.value)}
-              className="mt-1 w-full rounded-md border border-input bg-background px-2.5 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-ring"
+              onChange={setDate}
+              className="mt-1 w-full rounded-md border border-input bg-background px-2.5 py-1.5 text-sm"
             />
           </div>
         </div>

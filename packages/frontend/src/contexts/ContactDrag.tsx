@@ -1,4 +1,4 @@
-import { createContext, useContext, useState } from 'react';
+import { createContext, use, useState } from 'react';
 import type { Contact } from '@dave/shared';
 
 interface DragState {
@@ -22,7 +22,7 @@ export function ContactDragProvider({ children }: { children: React.ReactNode })
   const [dragging, setDragging] = useState<DragState | null>(null);
 
   return (
-    <ContactDragContext.Provider
+    <ContactDragContext
       value={{
         dragging,
         startDrag: (contact, onMove) => setDragging({ contact, onMove }),
@@ -30,8 +30,8 @@ export function ContactDragProvider({ children }: { children: React.ReactNode })
       }}
     >
       {children}
-    </ContactDragContext.Provider>
+    </ContactDragContext>
   );
 }
 
-export const useContactDrag = () => useContext(ContactDragContext);
+export const useContactDrag = () => use(ContactDragContext);

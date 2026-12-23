@@ -5,6 +5,8 @@ import { ArrowRightLeft, Bold, Code, Edit2, Eye, EyeOff, Italic, Link, List, Tab
 import type { Calendar, NoteJson, TaskRelation } from '@dave/shared';
 import { cn } from '../lib/utils';
 import { dateOnly } from '../lib/calendarLayers';
+import { todayInZone } from '../lib/timeZone';
+import { DateInput } from './DatePicker';
 
 interface VJournalEditFormProps {
   initial: NoteJson;
@@ -41,7 +43,7 @@ export function emptyJournalJson(collectionUrl: string, uid: string, dtstart?: s
     uid,
     summary: '',
     description: '',
-    dtstart: dtstart ?? new Date().toISOString().substring(0, 10),
+    dtstart: dtstart ?? todayInZone(),
     lastModified: null,
     categories: [],
     relations: [] as TaskRelation[],
@@ -72,13 +74,13 @@ export default function VJournalEditForm({
   const [description, setDescription] = useState(initial.description);
   const [categoryStr, setCategoryStr] = useState(initial.categories.join(', '));
   const [collectionUrl, setCollectionUrl] = useState(initial.collectionUrl);
-  const [dtstart, setDtstart] = useState<string>(
-    initial.dtstart ? dateOnly(initial.dtstart) : new Date().toISOString().substring(0, 10),
+  const [dtstart, setDtstart] = useState<string>(() =>
+    initial.dtstart ? dateOnly(initial.dtstart) : todayInZone(),
   );
   const [mobileTab, setMobileTab] = useState<'edit' | 'preview'>('edit');
   const [showPreview, setShowPreview] = useState(false);
   const [showConvertPicker, setShowConvertPicker] = useState(false);
-  const [convertDate, setConvertDate] = useState(new Date().toISOString().substring(0, 10));
+  const [convertDate, setConvertDate] = useState(() => todayInZone());
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   // Intentionally depend only on uid — changing uid means a new entry, not a mid-edit refresh.
@@ -88,7 +90,7 @@ export default function VJournalEditForm({
     setCategoryStr(initial.categories.join(', '));
     setCollectionUrl(initial.collectionUrl);
     setDtstart(
-      initial.dtstart ? dateOnly(initial.dtstart) : new Date().toISOString().substring(0, 10),
+      initial.dtstart ? dateOnly(initial.dtstart) : todayInZone(),
     );
     setShowPreview(false);
   }, [initial.uid]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -202,11 +204,11 @@ export default function VJournalEditForm({
           {mode === 'journal' && (
             <div className="shrink-0">
               <label className="block text-xs font-medium text-muted-foreground mb-1">Date</label>
-              <input
-                type="date"
+              <DateInput
+                aria-label="Date"
                 value={dtstart}
-                onChange={(e) => setDtstart(e.target.value)}
-                className="text-sm rounded-md border border-input bg-background px-2 py-1 text-foreground outline-none focus:ring-2 focus:ring-ring"
+                onChange={setDtstart}
+                className="text-sm rounded-md border border-input bg-background px-2 py-1 text-foreground"
                 required
               />
             </div>
@@ -218,11 +220,11 @@ export default function VJournalEditForm({
           <div className="mt-2">
             {showConvertPicker ? (
               <div className="flex items-center gap-2">
-                <input
-                  type="date"
+                <DateInput
+                  aria-label="Journal date"
                   value={convertDate}
-                  onChange={(e) => setConvertDate(e.target.value)}
-                  className="text-xs rounded border border-input bg-background px-2 py-1 text-foreground outline-none focus:ring-2 focus:ring-ring"
+                  onChange={setConvertDate}
+                  className="text-xs rounded border border-input bg-background px-2 py-1 text-foreground"
                 />
                 <button
                   type="button"

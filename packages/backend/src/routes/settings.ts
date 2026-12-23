@@ -2,9 +2,10 @@ import type { FastifyInstance } from 'fastify';
 import {
   SORT_BY, SORT_DIR, CONTACT_SUBTITLE_FIELDS, MAP_SERVICES,
   DARK_MODES, TASK_LAYOUTS, NOTES_VIEWS, JOURNALS_VIEWS, CALENDAR_TASK_DATES,
-  CALENDAR_LAYER_TOGGLE, CALENDAR_DEFAULT_VIEWS, HOME_VIEWS,
+  CALENDAR_LAYER_TOGGLE, CALENDAR_DEFAULT_VIEWS, WEEK_STARTS, TIME_FORMATS, HOME_VIEWS,
 } from '@dave/shared';
 import type { DbInstance } from '../db/index.js';
+import { isValidTimeZone } from '../lib/timeZone.js';
 import { requireAuth } from '../plugins/session.js';
 
 interface SettingsRow {
@@ -21,6 +22,9 @@ interface SettingsRow {
   calendar_show_tasks: string;
   calendar_show_journals: string;
   calendar_default_view: string;
+  week_start: string;
+  time_format: string;
+  time_zone: string;
   home_view: string;
   updated_at: number;
 }
@@ -38,6 +42,9 @@ interface SettingsBody {
   calendarShowTasks: string;
   calendarShowJournals: string;
   calendarDefaultView: string;
+  weekStart: string;
+  timeFormat: string;
+  timeZone: string;
   homeView: string;
   updatedAt: number;
 }
@@ -70,6 +77,9 @@ export async function settingsRoutes(
       calendarShowTasks: row.calendar_show_tasks,
       calendarShowJournals: row.calendar_show_journals,
       calendarDefaultView: row.calendar_default_view,
+      weekStart:      row.week_start,
+      timeFormat:     row.time_format,
+      timeZone:       row.time_zone,
       homeView:       row.home_view,
       updatedAt:      row.updated_at,
     } satisfies SettingsBody);
@@ -96,6 +106,10 @@ export async function settingsRoutes(
           calendarShowTasks: { type: 'string', enum: [...CALENDAR_LAYER_TOGGLE] },
           calendarShowJournals: { type: 'string', enum: [...CALENDAR_LAYER_TOGGLE] },
           calendarDefaultView: { type: 'string', enum: [...CALENDAR_DEFAULT_VIEWS] },
+          weekStart:       { type: 'string', enum: [...WEEK_STARTS] },
+          timeFormat:      { type: 'string', enum: [...TIME_FORMATS] },
+          // Shape check here; whether the runtime knows the zone is checked below.
+          timeZone:        { type: 'string', minLength: 1, maxLength: 64, pattern: '^[A-Za-z0-9_+/-]+$' },
           homeView:        { type: 'string', enum: [...HOME_VIEWS] },
           updatedAt:       { type: 'integer', minimum: 0 },
         },
@@ -103,6 +117,9 @@ export async function settingsRoutes(
     },
   }, async (req, reply) => {
     const body = req.body as SettingsBody;
+    if (body.timeZone !== undefined && body.timeZone !== 'auto' && !isValidTimeZone(body.timeZone)) {
+      return reply.status(400).send({ error: 'Unknown time zone' });
+    }
 
     // Clamp to now (+ small clock-skew tolerance) so a client can't pin its
     // settings against future writes with an arbitrarily large timestamp.
@@ -113,8 +130,9 @@ export async function settingsRoutes(
         (username, contact_sort_by, contact_sort_dir, contact_subtitle,
          map_service, dark_mode, task_layout, notes_view, journals_view,
          calendar_task_date, calendar_show_tasks, calendar_show_journals,
-         calendar_default_view, home_view, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         calendar_default_view, week_start, time_format, time_zone,
+         home_view, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(username) DO UPDATE SET
         contact_sort_by  = excluded.contact_sort_by,
         contact_sort_dir = excluded.contact_sort_dir,
@@ -128,6 +146,9 @@ export async function settingsRoutes(
         calendar_show_tasks = excluded.calendar_show_tasks,
         calendar_show_journals = excluded.calendar_show_journals,
         calendar_default_view = excluded.calendar_default_view,
+        week_start       = excluded.week_start,
+        time_format      = excluded.time_format,
+        time_zone        = excluded.time_zone,
         home_view        = excluded.home_view,
         updated_at       = excluded.updated_at
       WHERE excluded.updated_at > user_settings.updated_at
@@ -145,6 +166,9 @@ export async function settingsRoutes(
       body.calendarShowTasks ?? 'on',
       body.calendarShowJournals ?? 'on',
       body.calendarDefaultView ?? 'dayGridMonth',
+      body.weekStart      ?? 'auto',
+      body.timeFormat     ?? 'auto',
+      body.timeZone       ?? 'auto',
       body.homeView       ?? 'contacts',
       updatedAt,
     );

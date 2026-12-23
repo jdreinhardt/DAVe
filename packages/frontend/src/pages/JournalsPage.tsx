@@ -3,6 +3,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import FullCalendar from '@fullcalendar/react';
 import dayGridPlugin from '@fullcalendar/daygrid';
 import interactionPlugin from '@fullcalendar/interaction';
+import luxonPlugin from '@fullcalendar/luxon3';
 import type { EventInput, DatesSetArg, EventClickArg, EventContentArg } from '@fullcalendar/core';
 import type { DateClickArg } from '@fullcalendar/interaction';
 import {
@@ -50,6 +51,9 @@ import {
   ToolbarPrimaryEnd,
 } from '../components/ToolbarFilters';
 import { useSettings } from '../contexts/Settings';
+import { useDateFormat } from '../hooks/useDateFormat';
+import { formatShortDate } from '../lib/dateFormat';
+import type { DateFormat } from '../lib/dateFormat';
 
 // ── localStorage helpers ──────────────────────────────────────────────────────
 
@@ -86,11 +90,8 @@ function bodyPreview(text: string, maxLen = 80): string {
   return stripped.substring(0, maxLen).trimEnd() + '…';
 }
 
-function formatJournalDate(iso: string | null | undefined): string {
-  if (!iso) return '';
-  const isDateOnly = /^\d{4}-\d{2}-\d{2}$/.test(iso);
-  const d = isDateOnly ? new Date(iso + 'T00:00:00') : new Date(iso);
-  return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+function formatJournalDate(iso: string | null | undefined, fmt: DateFormat): string {
+  return iso ? formatShortDate(dateOnly(iso, fmt.timeZone), fmt) : '';
 }
 
 // ── Timeline grouping ─────────────────────────────────────────────────────────
@@ -107,13 +108,13 @@ interface MonthGroup {
   days: DayGroup[];
 }
 
-function groupByMonthDay(journals: Note[]): MonthGroup[] {
+function groupByMonthDay(journals: Note[], zone: string): MonthGroup[] {
   const monthMap = new Map<string, Map<string, Note[]>>();
 
   for (const j of journals) {
     const dtstart = j.data.dtstart;
     if (!dtstart) continue;
-    const dateKey = dateOnly(dtstart);
+    const dateKey = dateOnly(dtstart, zone);
     const yearMonth = dateKey.substring(0, 7);
     if (!monthMap.has(yearMonth)) monthMap.set(yearMonth, new Map());
     const dayMap = monthMap.get(yearMonth)!;
@@ -200,6 +201,7 @@ function JournalMultiSelectPanel({
   onDelete: () => void;
   onBack: () => void;
 }) {
+  const fmt = useDateFormat();
   const [moveOpen, setMoveOpen] = useState(false);
   const busy = deleting || editing || moving;
   const sharedCategories = computeSharedCategories(journals);
@@ -320,7 +322,7 @@ function JournalMultiSelectPanel({
                 {j.data.summary || <span className="italic text-muted-foreground">(no title)</span>}
               </p>
               {j.data.dtstart && (
-                <p className="text-xs text-muted-foreground">{formatJournalDate(j.data.dtstart)}</p>
+                <p className="text-xs text-muted-foreground">{formatJournalDate(j.data.dtstart, fmt)}</p>
               )}
               {j.data.categories.length > 0 && (
                 <div className="flex flex-wrap gap-1">
@@ -388,6 +390,7 @@ function JournalCard({
   collectionName,
   collectionColor,
 }: JournalCardProps) {
+  const fmt = useDateFormat();
   const [menuOpen, setMenuOpen] = useState(false);
   const [showMoveSubmenu, setShowMoveSubmenu] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -650,7 +653,7 @@ function JournalCard({
             </span>
           )}
           <span className="text-xs text-muted-foreground/60">
-            {formatJournalDate(data.dtstart)}
+            {formatJournalDate(data.dtstart, fmt)}
           </span>
           {data.categories.slice(0, 2).map((c) => (
             <span
@@ -839,6 +842,8 @@ function JournalCalendarView({
   onDatesSet: (from: string, to: string) => void;
   calendarRef: React.RefObject<FullCalendar | null>;
 }) {
+  const fmt = useDateFormat();
+
   const events: EventInput[] = useMemo(
     () =>
       journals.map((j) => {
@@ -847,14 +852,14 @@ function JournalCalendarView({
         return {
           id: j.uid,
           title: j.data.summary || '(Untitled)',
-          start: j.data.dtstart ? dateOnly(j.data.dtstart) : '',
+          start: j.data.dtstart ? dateOnly(j.data.dtstart, fmt.timeZone) : '',
           allDay: true,
           backgroundColor: color,
           borderColor: color,
           extendedProps: { componentType: 'journal', collectionUrl: j.data.collectionUrl },
         };
       }),
-    [journals, collectionColorMap],
+    [journals, collectionColorMap, fmt.timeZone],
   );
 
   const handleEventClick = useCallback(
@@ -902,9 +907,12 @@ function JournalCalendarView({
     <div className="h-full p-3 overflow-hidden">
       <FullCalendar
         ref={calendarRef}
-        plugins={[dayGridPlugin, interactionPlugin]}
+        plugins={[dayGridPlugin, interactionPlugin, luxonPlugin]}
+        timeZone={fmt.timeZone}
         initialView="dayGridMonth"
         headerToolbar={{ left: 'prev,next today', center: 'title', right: '' }}
+        locale={fmt.locale}
+        firstDay={fmt.firstDay}
         buttonText={{ today: 'Today' }}
         events={events}
         eventContent={renderEventContent}
@@ -925,6 +933,7 @@ export default function JournalsPage() {
   const queryClient = useQueryClient();
   const isMobile = useIsMobile();
   const navigate = useNavigate();
+  const displayZone = useDateFormat().timeZone;
   const { startDrag, endDrag } = useNoteDrag();
 
   const { journalsDefaultView } = useSettings();
@@ -968,7 +977,7 @@ export default function JournalsPage() {
     null,
   );
   const calendarRef = useRef<FullCalendar>(null);
-  const [selectedUids, setSelectedUids] = useState<Set<string>>(new Set());
+  const [selectedUids, setSelectedUids] = useState<Set<string>>(() => new Set());
   const [showBulkDelete, setShowBulkDelete] = useState(false);
   const [showBulkEdit, setShowBulkEdit] = useState(false);
   const [bulkEditInitialField, setBulkEditInitialField] = useState<NoteBulkEditFieldId | undefined>(
@@ -1226,8 +1235,8 @@ export default function JournalsPage() {
 
   // Timeline grouping (computed for timeline and calendar views — calendar may auto-switch to timeline)
   const monthGroups = useMemo(
-    () => (view !== 'list' ? groupByMonthDay(journals) : []),
-    [journals, view],
+    () => (view !== 'list' ? groupByMonthDay(journals, displayZone) : []),
+    [journals, view, displayZone],
   );
 
   // ── Mutations ─────────────────────────────────────────────────────────────

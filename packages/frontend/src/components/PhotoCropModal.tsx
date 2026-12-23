@@ -1,7 +1,7 @@
 import { useState, useCallback } from 'react';
 import Cropper from 'react-easy-crop';
 import type { Area } from 'react-easy-crop';
-import Pica from 'pica';
+import { Pica } from 'pica';
 import { RotateCw, X, Check, AlertTriangle } from 'lucide-react';
 import { cn } from '../lib/utils';
 
@@ -13,6 +13,10 @@ interface PhotoCropModalProps {
 
 const MAX_SIZE = 1500;
 const WARN_BYTES = 1_000_000; // 1 MB base64 threshold
+
+// One instance for the page: since pica 10, instances no longer share a worker
+// pool, so a fresh `new Pica()` per crop would spin up workers every time.
+let picaInstance: Pica | undefined;
 
 // Turn the react-easy-crop pixel area into a canvas blob via pica.
 async function cropAndResize(
@@ -49,8 +53,9 @@ async function cropAndResize(
   outCanvas.height = outH;
 
   if (outW < pixelCrop.width || outH < pixelCrop.height) {
-    const pica = new Pica();
-    await pica.resize(cropCanvas, outCanvas, { quality: 3 });
+    picaInstance ??= new Pica();
+    // lanczos3 is what pica 9's `quality: 3` selected; kept so output is unchanged.
+    await picaInstance.resize(cropCanvas, outCanvas, { filter: 'lanczos3' });
   } else {
     const outCtx = outCanvas.getContext('2d')!;
     outCtx.drawImage(cropCanvas, 0, 0, outW, outH);

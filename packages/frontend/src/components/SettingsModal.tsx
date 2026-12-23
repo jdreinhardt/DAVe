@@ -1,27 +1,36 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   X, ArrowUpAZ, ArrowDownAZ, Sun, Moon, Monitor, List, LayoutGrid, Columns3, Grid, GanttChartSquare,
   AlignLeft, CalendarDays, CalendarClock, CalendarRange,
   BookUser, Calendar, CheckSquare, NotebookPen, ScrollText,
-  Info, Eye, EyeOff,
+  Info, Eye, EyeOff, ChevronLeft, ChevronRight, Scale,
 } from 'lucide-react';
+import { useLocation } from 'react-router-dom';
+import AboutPane from './AboutPane';
 import { cn } from '../lib/utils';
 import { useSettings } from '../contexts/Settings';
 import { useIsMobile } from '../hooks/useIsMobile';
 import { VIEW_NAV_ITEMS, useViewCapabilities, isViewSupported } from '../hooks/useViewNavItems';
 import SegmentedControl from './SegmentedControl';
-import type { SortBy, SortDir, ContactSubtitleField, MapService, DarkMode, TaskLayout, NotesView, JournalsView, CalendarTaskDate, CalendarLayerToggle, CalendarDefaultView, HomeView } from '../contexts/Settings';
+import Switch from './Switch';
+import { resolveDateFormat, weekStartForDay } from '../lib/dateFormat';
+import { BROWSER_ZONE, zoneLabel } from '../lib/timeZone';
+import { TimeZonePicker } from './TimeZonePicker';
+import type { SortBy, SortDir, ContactSubtitleField, MapService, DarkMode, TaskLayout, NotesView, JournalsView, CalendarTaskDate, CalendarLayerToggle, CalendarDefaultView, WeekStart, TimeFormat, TimeZoneSetting, HomeView } from '../contexts/Settings';
 
 const LAYER_TOGGLE_OPTIONS = [
   { value: 'on'  as CalendarLayerToggle, label: 'On',  icon: <Eye className="h-3.5 w-3.5" /> },
   { value: 'off' as CalendarLayerToggle, label: 'Off', icon: <EyeOff className="h-3.5 w-3.5" /> },
 ];
 
+// English names to match the rest of the UI; translation is its own piece of work.
+const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
 interface SettingsModalProps {
   onClose: () => void;
 }
 
-type TabId = 'general' | 'contacts' | 'calendar' | 'tasks' | 'notes' | 'journals';
+type TabId = 'general' | 'contacts' | 'calendar' | 'tasks' | 'notes' | 'journals' | 'about';
 
 const TABS: { id: TabId; label: string; icon: React.ReactNode }[] = [
   { id: 'general',    label: 'General',    icon: <Info className="h-4 w-4" /> },
@@ -31,6 +40,20 @@ const TABS: { id: TabId; label: string; icon: React.ReactNode }[] = [
   { id: 'notes',      label: 'Notes',      icon: <NotebookPen className="h-4 w-4" /> },
   { id: 'journals',   label: 'Journals',   icon: <ScrollText className="h-4 w-4" /> },
 ];
+
+// Kept apart from the settings tabs: pinned to the bottom of the rail on
+// desktop, last and set off in the section list on phones.
+const ABOUT_TAB: { id: TabId; label: string; icon: React.ReactNode } = {
+  id: 'about', label: 'About', icon: <Scale className="h-4 w-4" />,
+};
+
+const ALL_TABS = [...TABS, ABOUT_TAB];
+
+/** The section for the view the user is on ("/calendar" → Calendar), else General. */
+function tabForPath(pathname: string): TabId {
+  const first = pathname.split('/')[1] ?? '';
+  return TABS.some((t) => t.id === first) ? (first as TabId) : 'general';
+}
 
 // A labelled settings row: label on its own line, the control in a div beneath it
 // so every control shares the same left edge regardless of label width.
@@ -51,12 +74,19 @@ const SELECT_CLASS =
   'flex-1 rounded-md border border-input bg-background px-2 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-ring';
 
 export default function SettingsModal({ onClose }: SettingsModalProps) {
-  const { contactSort, updateContactSort, contactSubtitleField, updateContactSubtitleField, mapService, updateMapService, darkMode, updateDarkMode, taskDefaultLayout, updateTaskDefaultLayout, notesDefaultView, updateNotesDefaultView, journalsDefaultView, updateJournalsDefaultView, calendarTaskDate, updateCalendarTaskDate, calendarShowTasks, updateCalendarShowTasks, calendarShowJournals, updateCalendarShowJournals, calendarDefaultView, updateCalendarDefaultView, homeView, updateHomeView } =
+  const { contactSort, updateContactSort, contactSubtitleField, updateContactSubtitleField, mapService, updateMapService, darkMode, updateDarkMode, taskDefaultLayout, updateTaskDefaultLayout, notesDefaultView, updateNotesDefaultView, journalsDefaultView, updateJournalsDefaultView, calendarTaskDate, updateCalendarTaskDate, calendarShowTasks, updateCalendarShowTasks, calendarShowJournals, updateCalendarShowJournals, calendarDefaultView, updateCalendarDefaultView, weekStart, updateWeekStart, timeFormat, updateTimeFormat, timeZone, updateTimeZone, homeView, updateHomeView } =
     useSettings();
   const isMobile = useIsMobile();
   const caps = useViewCapabilities();
+  // What each 'Follow the browser' switch resolves to, shown next to it.
+  const browserFormat = useMemo(() => resolveDateFormat('auto', 'auto'), []);
 
-  const [activeTab, setActiveTab] = useState<TabId>('contacts');
+  const location = useLocation();
+  const [activeTab, setActiveTab] = useState<TabId>(() => tabForPath(location.pathname));
+  // Phones show one thing at a time: the list of sections, or one section.
+  // It opens on the current view's section; Back goes to the list.
+  const [showSectionList, setShowSectionList] = useState(false);
+  const activeLabel = ALL_TABS.find((t) => t.id === activeTab)?.label ?? 'Settings';
   const [sortBy, setSortBy] = useState<SortBy>(contactSort.sortBy);
   const [sortDir, setSortDir] = useState<SortDir>(contactSort.sortDir);
   const [subtitleField, setSubtitleField] = useState<ContactSubtitleField>(contactSubtitleField);
@@ -69,6 +99,9 @@ export default function SettingsModal({ onClose }: SettingsModalProps) {
   const [showTasks, setShowTasks] = useState<CalendarLayerToggle>(calendarShowTasks);
   const [showJournals, setShowJournals] = useState<CalendarLayerToggle>(calendarShowJournals);
   const [calView, setCalView] = useState<CalendarDefaultView>(calendarDefaultView);
+  const [weekStartDay, setWeekStartDay] = useState<WeekStart>(weekStart);
+  const [timeFmt, setTimeFmt] = useState<TimeFormat>(timeFormat);
+  const [tz, setTz] = useState<TimeZoneSetting>(timeZone);
   const [home, setHome] = useState<HomeView>(homeView);
 
   // Only offer views the account can actually reach. The saved value stays in the
@@ -89,6 +122,9 @@ export default function SettingsModal({ onClose }: SettingsModalProps) {
     updateCalendarShowTasks(showTasks);
     updateCalendarShowJournals(showJournals);
     updateCalendarDefaultView(calView);
+    updateWeekStart(weekStartDay);
+    updateTimeFormat(timeFmt);
+    updateTimeZone(tz);
     updateHomeView(home);
     onClose();
   };
@@ -106,64 +142,13 @@ export default function SettingsModal({ onClose }: SettingsModalProps) {
     showTasks !== calendarShowTasks ||
     showJournals !== calendarShowJournals ||
     calView !== calendarDefaultView ||
+    weekStartDay !== weekStart ||
+    timeFmt !== timeFormat ||
+    tz !== timeZone ||
     home !== homeView;
 
-  return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-    >
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="settings-title"
-        className="flex flex-col w-full max-w-2xl h-[30rem] max-h-[90vh] mx-4 rounded-lg border border-border bg-card shadow-lg"
-      >
-        {/* Header */}
-        <div className="flex items-center justify-between border-b border-border px-4 py-3 shrink-0">
-          <h2 id="settings-title" className="text-sm font-semibold">Settings</h2>
-          <button
-            onClick={onClose}
-            className="text-muted-foreground hover:text-foreground transition-colors"
-            aria-label="Close"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-
-        {/* Body: tab rail + content */}
-        <div className={cn('flex-1 min-h-0 flex', isMobile ? 'flex-col' : 'flex-row')}>
-          {/* Tab rail — vertical on desktop, horizontal scroll row on mobile */}
-          <div
-            className={cn(
-              'shrink-0',
-              isMobile
-                ? 'flex flex-row gap-1 overflow-x-auto border-b border-border px-2 py-2'
-                : 'flex flex-col gap-0.5 w-44 border-r border-border p-2',
-            )}
-          >
-            {TABS.map((tab) => (
-              <button
-                key={tab.id}
-                onClick={() => setActiveTab(tab.id)}
-                className={cn(
-                  'flex items-center gap-2 rounded-md px-3 py-2 text-sm font-medium transition-colors shrink-0',
-                  isMobile ? 'whitespace-nowrap' : 'w-full',
-                  activeTab === tab.id
-                    ? 'bg-primary/10 text-primary'
-                    : 'text-muted-foreground hover:bg-muted hover:text-foreground',
-                )}
-              >
-                {tab.icon}
-                {tab.label}
-              </button>
-            ))}
-          </div>
-
-          {/* Content pane */}
-          <div className="flex-1 min-w-0 overflow-y-auto px-4 py-4 space-y-6">
+  const panes = (
+    <>
             {activeTab === 'contacts' && (
               <>
                 <SettingRow label="Sort order" htmlFor="contact-sort-by">
@@ -232,6 +217,7 @@ export default function SettingsModal({ onClose }: SettingsModalProps) {
                       { value: 'dayGridMonth', label: 'Month', icon: <CalendarDays className="h-3.5 w-3.5" /> },
                       { value: 'timeGridWeek', label: 'Week',  icon: <CalendarRange className="h-3.5 w-3.5" /> },
                       { value: 'timeGridDay',  label: 'Day',   icon: <CalendarClock className="h-3.5 w-3.5" /> },
+                      { value: 'listAgenda',   label: 'Agenda', icon: <List className="h-3.5 w-3.5" /> },
                     ]}
                   />
                 </SettingRow>
@@ -349,13 +335,224 @@ export default function SettingsModal({ onClose }: SettingsModalProps) {
                     ))}
                   </select>
                 </SettingRow>
+
+                <SettingRow label="Week starts on">
+                  <div className="flex-1 space-y-2">
+                    <Switch
+                      id="week-start-auto"
+                      checked={weekStartDay === 'auto'}
+                      onChange={(on) =>
+                        setWeekStartDay(on ? 'auto' : weekStartForDay(browserFormat.firstDay))
+                      }
+                      label={`Follow the browser (${DAY_NAMES[browserFormat.firstDay]})`}
+                    />
+                    {weekStartDay !== 'auto' && (
+                      <SegmentedControl<WeekStart>
+                        value={weekStartDay}
+                        onChange={setWeekStartDay}
+                        options={[
+                          { value: 'saturday', label: 'Saturday' },
+                          { value: 'sunday',   label: 'Sunday' },
+                          { value: 'monday',   label: 'Monday' },
+                        ]}
+                      />
+                    )}
+                  </div>
+                </SettingRow>
+
+                <SettingRow label="Time format">
+                  <div className="flex-1 space-y-2">
+                    <Switch
+                      id="time-format-auto"
+                      checked={timeFmt === 'auto'}
+                      onChange={(on) =>
+                        setTimeFmt(on ? 'auto' : browserFormat.hour12 ? '12h' : '24h')
+                      }
+                      label={`Follow the browser (${browserFormat.hour12 ? '12-hour' : '24-hour'})`}
+                    />
+                    {timeFmt !== 'auto' && (
+                      <SegmentedControl<TimeFormat>
+                        value={timeFmt}
+                        onChange={setTimeFmt}
+                        options={[
+                          { value: '12h', label: '12-hour (3:30 PM)' },
+                          { value: '24h', label: '24-hour (15:30)' },
+                        ]}
+                      />
+                    )}
+                  </div>
+                </SettingRow>
+
+                <SettingRow label="Time zone">
+                  <div className="flex-1 min-w-0 space-y-2">
+                    <Switch
+                      id="time-zone-auto"
+                      checked={tz === 'auto'}
+                      onChange={(on) => setTz(on ? 'auto' : BROWSER_ZONE)}
+                      label={`Follow the browser (${zoneLabel(BROWSER_ZONE)})`}
+                    />
+                    {tz !== 'auto' && (
+                      <>
+                        <TimeZonePicker
+                          value={tz}
+                          onChange={setTz}
+                          ariaLabel="Time zone"
+                          className="w-full rounded-md border border-input bg-background px-2 py-1.5 text-sm"
+                        />
+                        <p className="text-xs text-muted-foreground">
+                          Times show in this zone. Events keep the zone they were created in.
+                        </p>
+                      </>
+                    )}
+                  </div>
+                </SettingRow>
               </>
             )}
-          </div>
+      {activeTab === 'about' && <AboutPane />}
+    </>
+  );
+
+  const tabButton = (tab: { id: TabId; label: string; icon: React.ReactNode }) => (
+    <button
+      key={tab.id}
+      onClick={() => setActiveTab(tab.id)}
+      aria-current={activeTab === tab.id ? 'page' : undefined}
+      className={cn(
+        'flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm font-medium transition-colors',
+        activeTab === tab.id
+          ? 'bg-primary/10 text-primary'
+          : 'text-muted-foreground hover:bg-muted hover:text-foreground',
+      )}
+    >
+      {tab.icon}
+      {tab.label}
+    </button>
+  );
+
+  const closeButton = (
+    <button
+      onClick={onClose}
+      className="text-muted-foreground hover:text-foreground transition-colors"
+      aria-label="Close"
+    >
+      <X className="h-4 w-4" />
+    </button>
+  );
+
+  // ── Phone: a full-screen sheet, one level at a time ─────────────────────────
+  if (isMobile) {
+    const sectionRow = (tab: { id: TabId; label: string; icon: React.ReactNode }) => (
+      <button
+        key={tab.id}
+        onClick={() => {
+          setActiveTab(tab.id);
+          setShowSectionList(false);
+        }}
+        className="flex w-full items-center gap-3 px-4 py-3 text-sm text-foreground hover:bg-muted"
+      >
+        <span className="text-muted-foreground">{tab.icon}</span>
+        <span className="flex-1 text-left">{tab.label}</span>
+        <ChevronRight className="h-4 w-4 text-muted-foreground" />
+      </button>
+    );
+    return (
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="settings-title"
+        className="fixed inset-0 z-50 flex h-dvh flex-col bg-card pt-[env(safe-area-inset-top)]"
+      >
+        <div className="flex items-center gap-2 border-b border-border px-4 py-3 shrink-0">
+          {!showSectionList && (
+            <button
+              onClick={() => setShowSectionList(true)}
+              className="-ml-1 text-muted-foreground hover:text-foreground transition-colors"
+              aria-label="All settings"
+            >
+              <ChevronLeft className="h-5 w-5" />
+            </button>
+          )}
+          <h2 id="settings-title" className="flex-1 text-sm font-semibold">
+            {showSectionList ? 'Settings' : activeLabel}
+          </h2>
+          {closeButton}
+        </div>
+
+        {showSectionList ? (
+          <nav aria-label="Settings sections" className="flex-1 min-h-0 overflow-y-auto pb-2">
+            {/* No top border: the header's own bottom border closes the first row. */}
+            <div className="divide-y divide-border border-b border-border">{TABS.map(sectionRow)}</div>
+            <div className="mt-6 border-y border-border">{sectionRow(ABOUT_TAB)}</div>
+          </nav>
+        ) : (
+          <div className="flex-1 min-h-0 overflow-y-auto px-4 py-4 space-y-6">{panes}</div>
+        )}
+
+        {/* Footer */}
+        <div
+          className={cn(
+            'flex justify-end gap-2 border-t border-border px-4 pt-3 shrink-0',
+            // Clear of the home indicator on phones.
+            isMobile ? 'pb-[max(0.75rem,env(safe-area-inset-bottom))]' : 'pb-3',
+          )}
+        >
+          <button
+            onClick={onClose}
+            className="rounded-md border border-input bg-background px-3 py-1.5 text-sm hover:bg-muted"
+          >
+            Cancel
+          </button>
+          <button
+            onClick={handleSave}
+            disabled={!isDirty}
+            className={cn(
+              'rounded-md px-3 py-1.5 text-sm text-primary-foreground transition-colors',
+              isDirty ? 'bg-primary hover:bg-primary/90' : 'bg-primary/40 cursor-not-allowed',
+            )}
+          >
+            Save
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  // ── Desktop: a dialog with the section rail on the left ─────────────────────
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="settings-title"
+        className="flex flex-col w-full max-w-2xl h-[38rem] max-h-[85vh] mx-4 rounded-lg border border-border bg-card shadow-lg"
+      >
+        <div className="flex items-center justify-between border-b border-border px-4 py-3 shrink-0">
+          <h2 id="settings-title" className="text-sm font-semibold">Settings</h2>
+          {closeButton}
+        </div>
+
+        <div className="flex-1 min-h-0 flex flex-row">
+          <nav aria-label="Settings sections" className="flex w-44 shrink-0 flex-col border-r border-border p-2">
+            <div className="flex flex-col gap-0.5">{TABS.map(tabButton)}</div>
+            <div className="mt-auto border-t border-border pt-2">{tabButton(ABOUT_TAB)}</div>
+          </nav>
+
+          <div className="flex-1 min-w-0 overflow-y-auto px-4 py-4 space-y-6">{panes}</div>
         </div>
 
         {/* Footer */}
-        <div className="flex justify-end gap-2 border-t border-border px-4 py-3 shrink-0">
+        <div
+          className={cn(
+            'flex justify-end gap-2 border-t border-border px-4 pt-3 shrink-0',
+            // Clear of the home indicator on phones.
+            isMobile ? 'pb-[max(0.75rem,env(safe-area-inset-bottom))]' : 'pb-3',
+          )}
+        >
           <button
             onClick={onClose}
             className="rounded-md border border-input bg-background px-3 py-1.5 text-sm hover:bg-muted"

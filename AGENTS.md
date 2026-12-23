@@ -11,6 +11,7 @@ Project docs:
 - `docs/ARCHITECTURE.md` — how the pieces connect (request flow, session model, cache/sync model, data pipelines). Read it before any non-trivial backend work.
 - `docs/ROADMAP.md` — planned features by release. The "what's next" list. Deliberately high-level: no implementation detail. When you finish a roadmap item, mark it done here.
 - `docs/CONTRIBUTING.md` — human-facing setup and test instructions.
+- `docs/examples/` — deployable reference configs. The test stacks mount these directly rather than keeping their own copies, so the suites test what the README tells users to deploy; only test secrets live in `test/stack/`.
 - `README.md` — user-facing configuration and deployment, including reverse proxies and the optional OIDC sign-in setup.
 - `SECURITY.md` — vulnerability reporting, the security-sensitive areas, and trade-offs accepted by design.
 - `.env.example` — the authoritative list of env vars, with comments.
@@ -32,6 +33,7 @@ packages/backend/src/
   lib/entryParser.ts           Raw ICS → cache-row shape for tasks/notes/journals
   lib/routeUtils.ts            Cache-row → API JSON helpers shared by task/note/journal routes
   lib/crypto.ts                AES-256-GCM credential encryption
+  lib/timeZone.ts              Day boundaries in a user's zone (task "today"/"this week" filters)
   lib/oidc.ts                  OIDC relying party (openid-client); routes/oidc.ts = login + callback
   db/index.ts                  sessions.sqlite: sessions, user_settings, address_book_colors
   db/cache.ts + cacheOps.ts    cache.db: entries, entry_categories, entry_relations, collection_sync
@@ -46,14 +48,32 @@ packages/frontend/src/
   pages/                       One page per view: Contacts, Calendar, Tasks, Notes, Journals,
                                Login, AppLayout (shell: sidebar, topbar, bottom nav)
   components/                  Modals, forms, detail panes; TaskGantt.tsx = gantt view;
-                               HomeRedirect.tsx honors the default-page setting
+                               HomeRedirect.tsx honors the default-page setting;
+                               DatePicker.tsx = date/date-time fields (desktop picker);
+                               TimeZonePicker.tsx = searchable zone field; floating.ts =
+                               shared popover positioning; SettingsModal.tsx + AboutPane.tsx
+                               = settings (opens on the current view's section) and About
   contexts/                    Settings (server-persisted), CollectionVisibility, MobileHeader,
                                ContactDrag, NoteDrag
-  hooks/                       useIsMobile, useHotkey, useSyncCollections, useViewNavItems
+  hooks/                       useIsMobile, useHotkey, useSyncCollections, useViewNavItems,
+                               useDateFormat (week-start, clock + time zone settings, resolved)
   lib/                         gantt.ts (gantt layout math), calendarLayers.ts (task/journal
-                               overlay on FullCalendar), utils.ts
-e2e/                           Playwright specs; auth.setup.ts logs in once, specs share the session
-scripts/                       seed.sh (dev), seed-test-*.sh (test stacks), gen-test-oidc-cert.sh,
+                               overlay on FullCalendar), dateFormat.ts (date/time formatting
+                               and parsing), timeZone.ts (display zone, luxon), calendarViews.ts
+                               (custom FullCalendar views: the Agenda), utils.ts
+packages/frontend/vite-plugins/ Vite plugins run at build time: thirdPartyLicenses.ts writes
+                               third-party-licenses.{json,txt} from the modules actually bundled,
+                               plus LICENSE.txt (the root LICENSE; the build fails without it)
+packages/frontend/public/      favicons, home-screen icons, manifest.webmanifest (generated
+                               from assets/dave-logo.svg by `npm run gen:icons`; outputs committed)
+assets/                        Master logo SVG
+test/                          Test stacks + the e2e suite (unit and integration specs live
+                               in packages/*/src/__tests__; integration needs these stacks)
+  e2e/                         Playwright specs; auth.setup.ts logs in once, specs share the session
+  compose/                     Test stacks: baikal, radicale, baikal-oidc, radicale-oidc (.yml)
+  stack/                       Their seed scripts, OIDC cert generator, mock-provider users,
+                               Baikal OIDC test secret, e2e-oidc-app.sh
+scripts/                       seed.sh (dev), gen-icons.sh, demo/screenshot capture,
                                diagnose/timing helpers (see package.json "diagnose:*")
 .github/workflows/             ci.yml (PR checks), docker-publish.yml (gated image publish),
                                codeql.yml (code scanning, fork PRs included)
@@ -70,7 +90,7 @@ Settings are persisted server-side (`user_settings` table) via `/api/settings` a
 
 ## Common commands
 
-Requires Node 22.12+ (the project uses the built-in `node:sqlite`, and Vitest needs ≥22.12; CI and the Docker image use Node 22). Integration and e2e suites also need Docker + Docker Compose.
+Requires Node 26 (the project uses the built-in `node:sqlite`). CI and the Docker images use Node 26, and `engines` in the root `package.json` says so; it's the only version the suites run on. Integration and e2e suites also need Docker + Docker Compose.
 
 ```
 npm ci                            # install all workspaces exactly as locked (use this to verify)
@@ -87,7 +107,8 @@ npm run stack:radicale            # Radicale test stack on :8802 (seeded)
 npm run stack:oidc                # trusted-header Radicale :8803 + Baikal :8804 (generates a test cert)
 npm run test:integration:all      # integration suite against both servers, plus OIDC/remote-user
 npm run test:integration:oidc     # remote-user integration only (needs stack:oidc)
-npm run test:e2e                  # Playwright (app must be running); test:e2e:all for both servers
+npm run test:e2e                  # Playwright (app must be running, with RATE_LIMIT_MAX=10000);
+                                  # test:e2e:all for both servers
 npm run stack:down                # tear down all test stacks
 ```
 
@@ -101,7 +122,7 @@ npm ci && npm run lint && npm run typecheck && npm test && npm run build
 
 `npm ci` catches a `package.json`/`package-lock.json` mismatch; `build` catches a broken frontend build, which the unit tests don't. All of it must pass; never skip, delete or weaken a test to get there.
 
-CI does **not** run the integration or e2e suites, and `npm run lint`/`typecheck` don't cover `e2e/` or `scripts/`. When a change touches DAV interaction, sync, auth, or a user-visible flow, run the relevant suites locally against **both** Baikal and Radicale, and say which ones you ran.
+CI does **not** run the integration or e2e suites, and `npm run lint`/`typecheck` don't cover `test/` or `scripts/`. When a change touches DAV interaction, sync, auth, or a user-visible flow, run the relevant suites locally against **both** Baikal and Radicale, and say which ones you ran.
 
 When a change touches backend imports from `@dave/shared` or `packages/backend/tsup.config.ts`, also check that `from "@dave/shared"` is absent from `packages/backend/dist/server.js` (see Gotchas).
 
@@ -110,9 +131,9 @@ When a change touches backend imports from `@dave/shared` or `packages/backend/t
 - **Language:** TypeScript everywhere, `strict: true`. No `any` without a comment justifying it (eslint enforces `no-explicit-any`).
 - **Style:** prettier, configured in `.prettierrc` (single quotes, width 100, trailing commas); eslint config is `eslint.config.js`. Formatting isn't checked in CI, so format the code you touch. Markdown docs aren't prettier-formatted; don't reformat them wholesale.
 - **Commits:** Conventional Commits (`feat:`, `fix:`, `chore:`, `refactor:`, `test:`, `docs:`). Subject in imperative mood, under 72 chars. Body explains *why*, not *what*. Don't knowingly commit code in a broken state: lint, typecheck and tests should pass at every commit.
-- **Branches:** `main` is stable and releasable; `next` is the long-lived integration/testing branch. `feat/short-description` branches come off `next` and PR back into it. `fix/short-description` branches are for bug fixes that must ship now: they come off `main` and PR into `main`, then `main` is merged back into `next` immediately so the fix isn't lost. Don't merge to either branch with failing lint/tests.
-- **Releases:** version bumps and release prep happen on `next`. When `next` is ready, merge it into `main` with a merge commit (never squash — it makes the branches diverge) and tag `vX.Y.Z` on `main`. Pre-release testing builds are tagged `vX.Y.Z-rc.N` from `next`.
-- **Images:** `docker-publish.yml` publishes `:latest` from `main`, `:next` from `next`, and `:vX.Y.Z` / `:vX.Y.Z-rc.N` from tags of exactly that shape. `:latest` stays on `main` — existing deployments pull it.
+- **Branches:** `main` is stable and releasable; `next` is the long-lived integration/testing branch. `feat/short-description` branches come off `next` and PR back into it. `fix/short-description` branches are for bug fixes that must ship now: they come off `main` and PR into `main`, then `main` is merged back into `next` immediately so the fix isn't lost. `chore/short-description` is for work that is neither a feature nor a fix — file moves, version bumps, dependency batches, tooling and docs housekeeping; it comes off `next` and PRs into `next` like a feature. Don't merge to either branch with failing lint/tests.
+- **Releases:** version bumps and release prep happen on `next`, in a `chore/` branch. When `next` is ready, merge it into `main` with a merge commit (never squash — it makes the branches diverge) and tag `vX.Y.Z` on `main`. Pre-release testing builds are tagged `vX.Y.Z-rc.N` from `next`.
+- **Images:** `docker-publish.yml` publishes `:latest` from `main`, `:next` from `next`, and `:vX.Y.Z` / `:vX.Y.Z-rc.N` from tags of exactly that shape. `:latest` stays on `main` — existing deployments pull it. A version tag also gets a **draft** GitHub release (pre-release for rc tags) with generated notes once its image is published; a person adds the highlights and publishes it. Never have it publish automatically.
 - **Tests:** anything load-bearing gets a test — vCard/iCal conversion, ETag handling, RRULE expansion, timezone round-tripping, session lifecycle, sync-token handling, and every security guard (a guard without a test is one refactor from gone). Don't pad coverage with trivial tests.
 - **Comments:** explain non-obvious *intent*. Don't restate the code in prose.
 
@@ -123,7 +144,8 @@ The project is **AGPL-3.0-only**. This shapes dependency choices:
 - Every new runtime dependency must be AGPL-compatible: MIT/ISC/BSD/Apache-2.0/MPL-2.0 are fine; proprietary or commercially-licensed packages are not. Check the license before adding, not after.
 - **FullCalendar premium plugins are off the table** (resource timeline, scheduler, etc. are commercial). If a feature needs premium-plugin behavior, build it custom — the gantt view (`TaskGantt.tsx` + `lib/gantt.ts`) is the precedent.
 - `ical.js` is MPL-2.0: fine as a dependency, but if its source files are ever vendored and modified, those files stay MPL.
-- The login page links to the source repo; AGPL §13 requires that offer to network users. Don't remove it.
+- The login page and Settings → About link to the source repo; AGPL §13 requires that offer to network users. Don't remove either.
+- Bundled third-party licenses are listed in Settings → About from `third-party-licenses.json`, which the build generates (`packages/frontend/vite-plugins/thirdPartyLicenses.ts`). Nothing to maintain by hand; a new dependency shows up on the next build. The same plugin ships the root `LICENSE` as `/LICENSE.txt`, which is why `.dockerignore` and the Dockerfile let that one file in.
 
 ## Library hard rules
 
@@ -141,7 +163,9 @@ These decisions are made; don't relitigate them mid-task.
 
 - **ETags everywhere.** Every PUT/DELETE must honor `If-Match`. Treat 412 Precondition Failed as an expected case to handle, not an edge case.
 - **Round-trip fidelity.** Both vCard and iCalendar carry properties this app doesn't render. Read → mutate → write must preserve unknown fields and parameters. Don't drop what you don't recognize.
-- **Timezones.** Store original `TZID` + `VTIMEZONE` unchanged. Display in browser TZ. If you find yourself rewriting timezone data on save, stop — that's the wrong path.
+- **Timezones.** Store original `TZID` + `VTIMEZONE` unchanged. Display in the user's zone: the time zone setting, which defaults to the browser's. If you find yourself rewriting timezone data on save, stop — that's the wrong path.
+- **"Today" and day boundaries come from the display zone, not the browser.** Use `lib/timeZone.ts` (`todayInZone`, `dateInZone`, `wallTimeInZone`/`wallTimeToIso`) or `calendarLayers.ts` (`dateOnly`, `applyNewDate`), never `new Date().toISOString().slice(0, 10)` (UTC's today) or `getDate()`/`getHours()` (the browser's zone). FullCalendar gets the zone through its `timeZone` prop and the `@fullcalendar/luxon3` plugin; without the plugin it shows a named zone's times as UTC. The backend has no zone of its own for a user: anything date-relative (the tasks `due` filters) takes the zone from the client's `tz` param.
+- **Week start, clock and time zone are user settings.** Show times through `lib/dateFormat.ts` with the format from `useDateFormat()`, never `toLocaleString()`/`toLocaleTimeString()`, which ignore the 12/24-hour and zone choices; lay out weeks from its `firstDay`. Take dates with `DateInput`/`DateTimeInput` from `components/DatePicker.tsx`, not a raw `<input type="date">`: native pickers follow the OS and can't be told otherwise. Phones keep the native inputs, by design.
 - **CORS / proxy.** All DAV traffic goes through the backend. The browser never talks to the DAV server directly. If you're tempted to add a CORS workaround, reconsider; the architecture exists specifically to avoid that.
 - **No server-specific branches.** The integration and e2e suites run unchanged against Baikal and Radicale. If a test (or the app) needs to know which server it's talking to, that's a portability regression to fix, not accommodate. The known shape differences (path-served vs root-served base URL, shared vs distinct home sets, sync-token pruning, redirect/trailing-slash behavior) are handled generically in `lib/dav.ts` and `services/cacheSync.ts`.
 - **Sync tokens expire.** Radicale prunes tokens after ~30 days; `cacheSync` handles `SyncTokenInvalidError` by clearing the collection's cache rows and re-syncing from scratch. Preserve that rebuild path when touching sync.
@@ -158,7 +182,7 @@ These are enforced in code, and some fail silently if broken. `SECURITY.md` list
 - **Never hand a client-supplied collection URL to the DAV layer.** Resolve it with `services/collectionResolver.ts`, which returns a URL read back from this session's own collections. `assertDavTarget` alone proves only "somewhere on the server", and another user's collection is too.
 - **`lib/secureFetch.ts` must stay the first import in `server.ts`.** tsdav captures `globalThis.fetch` when its module loads, so the downgrade guard only works if it is installed before anything reaches tsdav. Moving or lazy-loading that import disables it with no error; `secureFetch.test.ts` pins the ordering.
 - **Production refuses unsafe OIDC config** (e.g. `OIDC_ISSUER_URL` without `TRUST_PROXY`). Keep startup checks like that fatal rather than downgrading them to warnings.
-- **Data at rest.** `sessions.sqlite` holds encrypted credentials; `cache.db` holds calendar/contact content in plaintext. Neither, nor `.env`, `.dev-data/`, `data/` or `.test-oidc-certs/`, is ever committed or copied into an image.
+- **Data at rest.** `sessions.sqlite` holds encrypted credentials; `cache.db` holds calendar/contact content in plaintext. Neither, nor `.env`, `.dev-data/`, `data/` or `test/.oidc-certs/`, is ever committed or copied into an image.
 - **Test secrets** committed in `package.json`, compose files or seed scripts must be obviously fake and say so (e.g. `…-not-for-production`). Never reuse one as a default in app code.
 
 ## Security posture
@@ -171,7 +195,7 @@ The project is pre-1.0 with a small user base. When weighing a hardening change,
 - **Docker build context is an allowlist** (`.dockerignore`): only the root manifests, `tsconfig.json` and `packages/` reach the builder, minus host `node_modules`/`dist`. If the image needs a new file, re-include it there deliberately; don't widen the allowlist to `.`.
 - **CI workflows.** Keep `permissions:` least-privilege per job. Use `npm ci`. Never use `pull_request_target`, and never interpolate `${{ }}` expressions holding user-controlled values (branch/tag names, PR titles) directly into `run:` scripts; pass them through `env:`. No image is published without the `check` job passing. Pin any newly added action to a full commit SHA. Code scanning runs from `codeql.yml`, so GitHub's CodeQL default setup stays off (it skips fork PRs, and while on it rejects the workflow's results).
 - **Vulnerable dependencies** are handled in manual, verified batches, one PR per batch. Don't add Dependabot auto-update config (`.github/dependabot.yml`); unreviewed PRs stacking up is the failure mode to avoid.
-- **Prefer an in-range lockfile refresh or bumping the direct parent over npm `overrides`.** Overrides have broken `npm ci` here before. The one current override, `tsup > esbuild`, exists to pull in a patched esbuild; drop it once tsup's own range includes the fix, and verify any override change with a clean `npm ci`.
+- **Prefer an in-range lockfile refresh or bumping the direct parent over npm `overrides`.** Overrides have broken `npm ci` here before. There are none today (the old `tsup > esbuild` one went when tsup 9 started depending on a patched esbuild itself); if one becomes unavoidable, verify it with a clean `npm ci`.
 - **No upstream fix?** Flag it as accepted risk (and record it in `SECURITY.md`) instead of overriding it.
 
 ## Docs and optional modes

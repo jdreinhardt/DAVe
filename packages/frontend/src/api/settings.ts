@@ -13,6 +13,9 @@ export interface ServerSettings {
   calendarShowTasks: string;
   calendarShowJournals: string;
   calendarDefaultView: string;
+  weekStart: string;
+  timeFormat: string;
+  timeZone: string;
   homeView: string;
   updatedAt: number;
 }

@@ -2,6 +2,9 @@ import { useState } from 'react';
 import { Repeat } from 'lucide-react';
 import type { RecurrenceRule } from '@dave/shared';
 import { cn } from '../lib/utils';
+import { DateInput } from './DatePicker';
+import { dayOfWeek } from '../lib/dateFormat';
+import { dateOnly } from '../lib/calendarLayers';
 
 type FreqPreset = 'NONE' | 'DAILY' | 'WEEKLY' | 'MONTHLY' | 'YEARLY' | 'CUSTOM';
 type EndType = 'never' | 'until' | 'count';
@@ -39,7 +42,7 @@ const DOW_LABELS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
 function defaultByDay(dtstart: string): string[] {
   try {
-    const day = new Date(dtstart.length === 10 ? dtstart + 'T00:00:00' : dtstart).getDay();
+    const day = dayOfWeek(dateOnly(dtstart));
     return [DOW_CODES[day] ?? 'MO'];
   } catch {
     return ['MO'];
@@ -215,11 +218,11 @@ export function RecurrenceEditor({
               <option value="count">After N times</option>
             </select>
             {endType === 'until' && (
-              <input
-                type="date"
+              <DateInput
+                aria-label="Ends on"
                 value={until}
-                onChange={(e) => handleUntil(e.target.value)}
-                className={cn(smallSelectCls, 'w-36')}
+                onChange={handleUntil}
+                className={cn(smallSelectCls, 'w-40')}
               />
             )}
             {endType === 'count' && (

@@ -10,6 +10,7 @@ import type {
 } from '@dave/shared';
 import { cn } from '../lib/utils';
 import PhotoCropModal from './PhotoCropModal';
+import { DateInput } from './DatePicker';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -316,6 +317,8 @@ export default function ContactEditForm({
             action={<AddRowButton onClick={addPhone} />}
           >
             {data.phones.map((p, i) => (
+              // Index key: stateless controlled rows; no id, may repeat.
+              // eslint-disable-next-line @eslint-react/no-array-index-key
               <div key={i} className="flex gap-2 items-start">
                 <TypeSelect
                   options={PHONE_TYPES}
@@ -349,6 +352,8 @@ export default function ContactEditForm({
             action={<AddRowButton onClick={addEmail} />}
           >
             {data.emails.map((e, i) => (
+              // Index key: stateless controlled rows; no id, may repeat.
+              // eslint-disable-next-line @eslint-react/no-array-index-key
               <div key={i} className="flex gap-2 items-start">
                 <TypeSelect
                   options={EMAIL_TYPES}
@@ -382,6 +387,8 @@ export default function ContactEditForm({
             action={<AddRowButton onClick={addAddress} />}
           >
             {data.addresses.map((a, i) => (
+              // Index key: stateless controlled rows; no id, may repeat.
+              // eslint-disable-next-line @eslint-react/no-array-index-key
               <div key={i} className="space-y-2 border border-border rounded-md p-3">
                 <div className="flex gap-2 items-center">
                   <TypeSelect
@@ -447,6 +454,8 @@ export default function ContactEditForm({
             action={<AddRowButton onClick={addUrl} />}
           >
             {data.urls.map((url, i) => (
+              // Index key: stateless controlled rows; no id, may repeat.
+              // eslint-disable-next-line @eslint-react/no-array-index-key
               <div key={i} className="flex gap-2">
                 <input
                   type="url"
@@ -465,19 +474,19 @@ export default function ContactEditForm({
             <div className="grid grid-cols-2 gap-2">
               <div>
                 <label className={labelCls}>Birthday</label>
-                <input
-                  type="date"
+                <DateInput
+                  aria-label="Birthday"
                   value={data.birthday ?? ''}
-                  onChange={(e) => set('birthday', e.target.value || null)}
+                  onChange={(v) => set('birthday', v || null)}
                   className={inputCls}
                 />
               </div>
               <div>
                 <label className={labelCls}>Anniversary</label>
-                <input
-                  type="date"
+                <DateInput
+                  aria-label="Anniversary"
                   value={data.anniversary ?? ''}
-                  onChange={(e) => set('anniversary', e.target.value || null)}
+                  onChange={(v) => set('anniversary', v || null)}
                   className={inputCls}
                 />
               </div>
@@ -501,6 +510,8 @@ export default function ContactEditForm({
             action={<AddRowButton onClick={addCustomField} />}
           >
             {data.customFields.map((cf, i) => (
+              // Index key: stateless controlled rows; no id, may repeat.
+              // eslint-disable-next-line @eslint-react/no-array-index-key
               <div key={i} className="flex gap-2 items-start">
                 <input
                   type="text"

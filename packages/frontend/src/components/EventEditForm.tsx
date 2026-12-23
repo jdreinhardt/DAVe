@@ -3,6 +3,12 @@ import { Plus, Trash2, ChevronDown, ChevronUp } from 'lucide-react';
 import type { Calendar, EventJson, AlarmJson, RecurrenceRule } from '@dave/shared';
 import { RecurrenceEditor } from './RecurrenceEditor.js';
 import { cn } from '../lib/utils';
+import { formatDateTime } from '../lib/dateFormat';
+import type { DateFormat } from '../lib/dateFormat';
+import { useDateFormat } from '../hooks/useDateFormat';
+import { DateInput, DateTimeInput } from './DatePicker';
+import { TimeZonePicker } from './TimeZonePicker';
+import { displayZone, wallTimeInZone, wallTimeToIso } from '../lib/timeZone';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -45,7 +51,8 @@ export function emptyEventJson(
     start,
     end,
     allDay,
-    tzid: allDay ? null : Intl.DateTimeFormat().resolvedOptions().timeZone,
+    // New timed events are written in the zone the user sees them in.
+    tzid: allDay ? null : displayZone(),
     recurrenceRule: null,
     recurrenceId: null,
     alarms: [],
@@ -120,71 +127,18 @@ function parseDuration(trigger: string): { n: number; unit: TriggerUnit; before:
   return null;
 }
 
-function formatAbsoluteTrigger(isoStr: string): string {
-  try { return new Date(isoStr).toLocaleString(); } catch { return isoStr; }
+function formatAbsoluteTrigger(isoStr: string, fmt: DateFormat): string {
+  const at = new Date(isoStr);
+  return Number.isNaN(at.getTime()) ? isoStr : formatDateTime(at, fmt);
 }
 
 // ── Date/time helpers ─────────────────────────────────────────────────────────
-
-const BROWSER_TZ = Intl.DateTimeFormat().resolvedOptions().timeZone;
-
-function utcToLocalInput(utcIso: string, tzid: string): string {
-  try {
-    const date = new Date(utcIso);
-    const parts = new Intl.DateTimeFormat('en-CA', {
-      timeZone: tzid,
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-      hour: '2-digit',
-      minute: '2-digit',
-      hour12: false,
-    }).formatToParts(date);
-    const p: Record<string, string> = {};
-    for (const part of parts) p[part.type] = part.value;
-    const h = p.hour === '24' ? '00' : p.hour;
-    return `${p.year}-${p.month}-${p.day}T${h}:${p.minute}`;
-  } catch {
-    return utcIso.substring(0, 16);
-  }
-}
-
-function localInputToUTC(localStr: string, tzid: string): string {
-  const approx = new Date(localStr + ':00Z');
-  try {
-    const parts = new Intl.DateTimeFormat('en-CA', {
-      timeZone: tzid,
-      year: 'numeric', month: '2-digit', day: '2-digit',
-      hour: '2-digit', minute: '2-digit', second: '2-digit',
-      hour12: false,
-    }).formatToParts(approx);
-    const p: Record<string, string> = {};
-    for (const part of parts) p[part.type] = part.value;
-    const h = p.hour === '24' ? '00' : p.hour;
-    const localAsUTC = new Date(`${p.year}-${p.month}-${p.day}T${h}:${p.minute}:${p.second}Z`);
-    const offsetMs = localAsUTC.getTime() - approx.getTime();
-    return new Date(approx.getTime() - offsetMs).toISOString();
-  } catch {
-    return new Date(localStr).toISOString();
-  }
-}
 
 function addDays(dateStr: string, n: number): string {
   const d = new Date(dateStr + 'T00:00:00Z');
   d.setUTCDate(d.getUTCDate() + n);
   return d.toISOString().substring(0, 10);
 }
-
-// ── Available timezones ───────────────────────────────────────────────────────
-
-const TZ_LIST: string[] = (() => {
-  try {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    return (Intl as any).supportedValuesOf('timeZone') as string[];
-  } catch {
-    return [BROWSER_TZ];
-  }
-})();
 
 // ── Main component ────────────────────────────────────────────────────────────
 
@@ -198,7 +152,8 @@ export default function EventEditForm({
   onDelete,
   onCancel,
 }: EventEditFormProps) {
-  const initTzid = initial.tzid ?? BROWSER_TZ;
+  const viewZone = useDateFormat().timeZone;
+  const initTzid = initial.tzid ?? viewZone;
 
   const [summary, setSummary] = useState(initial.summary);
   const [description, setDescription] = useState(initial.description);
@@ -209,12 +164,12 @@ export default function EventEditForm({
   const [summaryError, setSummaryError] = useState(false);
   const [showMore, setShowMore] = useState(
     // Auto-expand if the event has any non-default "more" content.
-    !!(initial.location || initial.description || initial.alarms.length || initial.recurrenceRule || (initial.tzid && initial.tzid !== BROWSER_TZ)),
+    !!(initial.location || initial.description || initial.alarms.length || initial.recurrenceRule || (initial.tzid && initial.tzid !== viewZone)),
   );
 
   const [startStr, setStartStr] = useState<string>(() => {
     if (initial.allDay) return initial.start.substring(0, 10);
-    return utcToLocalInput(initial.start, initTzid);
+    return wallTimeInZone(initial.start, initTzid);
   });
   const [endStr, setEndStr] = useState<string>(() => {
     if (initial.allDay) {
@@ -222,7 +177,7 @@ export default function EventEditForm({
       const incl = addDays(exc.substring(0, 10), -1);
       return incl >= initial.start.substring(0, 10) ? incl : initial.start.substring(0, 10);
     }
-    return utcToLocalInput(initial.end || initial.start, initTzid);
+    return wallTimeInZone(initial.end || initial.start, initTzid);
   });
 
   const [alarms, setAlarms] = useState<AlarmDraft[]>(() =>
@@ -276,8 +231,8 @@ export default function EventEditForm({
       end = addDays(inclEnd >= start ? inclEnd : start, 1);
       resolvedTzid = null;
     } else {
-      start = localInputToUTC(startStr, tzid);
-      end = localInputToUTC(endStr, tzid);
+      start = wallTimeToIso(startStr, tzid);
+      end = wallTimeToIso(endStr, tzid);
       resolvedTzid = tzid;
     }
 
@@ -361,24 +316,19 @@ export default function EventEditForm({
               <div className="grid grid-cols-2 gap-3 mt-1">
                 <div>
                   <label className={labelCls}>Start</label>
-                  <input
-                    type={allDay ? 'date' : 'datetime-local'}
-                    value={startStr}
-                    onChange={(e) => setStartStr(e.target.value)}
-                    className={inputCls}
-                    required
-                  />
+                  {allDay ? (
+                    <DateInput aria-label="Start" value={startStr} onChange={setStartStr} className={inputCls} required />
+                  ) : (
+                    <DateTimeInput aria-label="Start" value={startStr} onChange={setStartStr} className={inputCls} required />
+                  )}
                 </div>
                 <div>
                   <label className={labelCls}>End{allDay ? ' (inclusive)' : ''}</label>
-                  <input
-                    type={allDay ? 'date' : 'datetime-local'}
-                    value={endStr}
-                    onChange={(e) => setEndStr(e.target.value)}
-                    min={startStr}
-                    className={inputCls}
-                    required
-                  />
+                  {allDay ? (
+                    <DateInput aria-label="End" value={endStr} onChange={setEndStr} min={startStr} className={inputCls} required />
+                  ) : (
+                    <DateTimeInput aria-label="End" value={endStr} onChange={setEndStr} min={startStr} className={inputCls} required />
+                  )}
                 </div>
               </div>
             </FormSection>
@@ -399,15 +349,12 @@ export default function EventEditForm({
                 {/* Timezone */}
                 {!allDay && (
                   <FormSection title="Timezone">
-                    <select
+                    <TimeZonePicker
                       value={tzid}
-                      onChange={(e) => setTzid(e.target.value)}
+                      onChange={setTzid}
+                      ariaLabel="Time zone"
                       className={inputCls}
-                    >
-                      {TZ_LIST.map((tz) => (
-                        <option key={tz} value={tz}>{tz}</option>
-                      ))}
-                    </select>
+                    />
                   </FormSection>
                 )}
 
@@ -468,6 +415,8 @@ export default function EventEditForm({
                   )}
                   {alarms.map((alarm, i) => (
                     <AlarmRow
+                      // Index key: stateless controlled rows; no id, may repeat.
+                      // eslint-disable-next-line @eslint-react/no-array-index-key
                       key={i}
                       alarm={alarm}
                       onChange={(patch) => updateAlarm(i, patch)}
@@ -527,12 +476,13 @@ function AlarmRow({
   onChange: (patch: Partial<AlarmDraft>) => void;
   onRemove: () => void;
 }) {
+  const fmt = useDateFormat();
   // Absolute triggers (from existing events) are displayed read-only.
   if (alarm.triggerType === 'absolute') {
     return (
       <div className="flex items-center justify-between gap-2 rounded-md border border-border px-3 py-2">
         <span className="text-xs text-muted-foreground">
-          {alarm.action === 'EMAIL' ? 'Email' : 'Notification'} at {formatAbsoluteTrigger(alarm.absoluteStr)}
+          {alarm.action === 'EMAIL' ? 'Email' : 'Notification'} at {formatAbsoluteTrigger(alarm.absoluteStr, fmt)}
         </span>
         <button
           type="button"

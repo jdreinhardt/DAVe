@@ -2,7 +2,7 @@
 
 ## Prerequisites
 
-- Node.js 22+ (project uses `node:sqlite` built-in)
+- Node.js 26 (project uses the `node:sqlite` built-in; CI and the Docker images run 26)
 - Docker + Docker Compose (integration tests and dev stack)
 - `npm` (workspaces)
 
@@ -75,11 +75,16 @@ opts in via `DAV_OIDC_URL` and skips during the password-mode runs, so `test:int
 ### E2E tests (Playwright)
 
 ```bash
-npm run dev &                        # app must be running on localhost:3000
+RATE_LIMIT_MAX=10000 npm run dev &  # app must be running on localhost:3000
 npx playwright install --with-deps  # first run only
 npm run test:e2e
 npm run test:e2e:ui                  # interactive mode
 ```
+
+Start the app with `RATE_LIMIT_MAX=10000` however you run it. A full run makes about a thousand
+requests from one IP within seconds, which is the default per-minute cap, so against a default app
+random tests fail with 429s. Setup checks the app's limit first and stops with a clear message if
+it's too low. The login throttle stays at 10 attempts per 15 minutes either way.
 
 OIDC sign-in is a separate Playwright project, because OIDC mode disables password login and so
 cannot share an app instance with the suite above. It runs against a second DAVe on port 3500:
@@ -131,6 +136,11 @@ Don't merge to either branch with failing lint or tests.
 
 Images are published to GHCR only after the CI checks pass: `:latest` from `main`, `:next` from
 `next`, and `:vX.Y.Z` / `:vX.Y.Z-rc.N` from tags.
+
+Pushing a version tag also creates a draft GitHub release once its image is published: a
+pre-release for rc tags, with the merged PRs listed automatically. Add the highlights (new
+features, breaking changes, upgrade steps) above that list, then publish it. If a release for the
+tag already exists, the workflow leaves it alone.
 
 ## Key invariants
 

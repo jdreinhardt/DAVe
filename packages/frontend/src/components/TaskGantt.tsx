@@ -11,6 +11,7 @@ import {
 import type { Task, TaskJson } from '@dave/shared';
 import { cn } from '../lib/utils';
 import { useIsMobile } from '../hooks/useIsMobile';
+import { useDateFormat } from '../hooks/useDateFormat';
 import {
   GANTT_ZOOMS,
   ROW_H,
@@ -470,8 +471,9 @@ export default function TaskGantt({
 
   // The chart anchors on the date the user sees; recomputing per render would
   // re-anchor the window if the tab is left open across midnight, which is fine.
-  const todayStr = useMemo(() => localTodayStr(), []);
-  const win = useMemo(() => computeWindow(todayStr, zoom, page), [todayStr, zoom, page]);
+  const { firstDay, timeZone } = useDateFormat();
+  const todayStr = useMemo(() => localTodayStr(new Date(), timeZone), [timeZone]);
+  const win = useMemo(() => computeWindow(todayStr, zoom, page, firstDay), [todayStr, zoom, page, firstDay]);
   const rows = useMemo(() => flattenGanttRows(roots, childrenOf, collapsed), [roots, childrenOf, collapsed]);
 
   const sidebarW = sidebarOpen ? SIDEBAR_W : 0;
@@ -498,27 +500,27 @@ export default function TaskGantt({
   );
 
   // Open on today. Runs once per mount; paging and zoom handle their own scrolling.
-  const didInitialScroll = useRef(false);
+  const didInitialScrollRef = useRef(false);
   useEffect(() => {
-    if (didInitialScroll.current) return;
-    didInitialScroll.current = true;
+    if (didInitialScrollRef.current) return;
+    didInitialScrollRef.current = true;
     scrollToDate(todayStr);
   }, [scrollToDate, todayStr]);
 
   // Keep the left-most visible date put across a zoom change, so zooming reads as
   // zooming rather than jumping somewhere else in the timeline.
-  const anchorDate = useRef<string | null>(null);
-  const prevZoom = useRef(zoom);
-  if (prevZoom.current !== zoom) {
+  const anchorDateRef = useRef<string | null>(null);
+  const prevZoomRef = useRef(zoom);
+  if (prevZoomRef.current !== zoom) {
     const el = scrollRef.current;
-    anchorDate.current = el ? xToDateStr(computeWindow(todayStr, prevZoom.current, page), el.scrollLeft) : null;
-    prevZoom.current = zoom;
+    anchorDateRef.current = el ? xToDateStr(computeWindow(todayStr, prevZoomRef.current, page, firstDay), el.scrollLeft) : null;
+    prevZoomRef.current = zoom;
   }
   useLayoutEffect(() => {
     const el = scrollRef.current;
-    if (!el || !anchorDate.current) return;
-    el.scrollLeft = Math.max(0, dateToX(win, anchorDate.current));
-    anchorDate.current = null;
+    if (!el || !anchorDateRef.current) return;
+    el.scrollLeft = Math.max(0, dateToX(win, anchorDateRef.current));
+    anchorDateRef.current = null;
   }, [win]);
 
   const goToday = useCallback(() => {
@@ -569,7 +571,7 @@ export default function TaskGantt({
 
   // A completed drag is still followed by a click event; selection stays on click
   // (so taps work where pointerdown bails out) and that one click is swallowed.
-  const suppressClick = useRef(false);
+  const suppressClickRef = useRef(false);
 
   const handleDragEnd = useCallback(
     (_e: React.PointerEvent, task: Task) => {
@@ -578,7 +580,7 @@ export default function TaskGantt({
       // Capture is released implicitly on pointerup/pointercancel, so there is
       // nothing to undo here beyond clearing our own state.
       if (!drag || !drag.moved || drag.deltaDays === 0) return;
-      suppressClick.current = true;
+      suppressClickRef.current = true;
       const next = computeBarDrag(task.data, drag.mode, drag.deltaDays);
       if (next) onCommitDates(task, next);
     },
@@ -587,8 +589,8 @@ export default function TaskGantt({
 
   const handleBarClick = useCallback(
     (uid: string) => {
-      if (suppressClick.current) {
-        suppressClick.current = false;
+      if (suppressClickRef.current) {
+        suppressClickRef.current = false;
         return;
       }
       onSelect(uid);
@@ -610,7 +612,7 @@ export default function TaskGantt({
   // HTML5 DnD rather than pointer events: this is a cross-container drag, and the
   // wire format matches the kanban board's so the two are interchangeable sources.
 
-  const dragCounter = useRef(0);
+  const dragCounterRef = useRef(0);
 
   /** Which day column a viewport x lands on. Shared by the drop and sweep paths. */
   const dayFromClientX = useCallback(
@@ -635,7 +637,7 @@ export default function TaskGantt({
 
   const handleDrop = useCallback(
     (e: React.DragEvent) => {
-      dragCounter.current = 0;
+      dragCounterRef.current = 0;
       setDropHoverDay(null);
       const raw = e.dataTransfer.getData(TASK_DND_TYPE);
       if (!raw) return;
@@ -853,12 +855,12 @@ export default function TaskGantt({
                 if (!e.dataTransfer.types.includes(TASK_DND_TYPE)) return;
                 // Counter rather than a boolean: bars and labels inside the body
                 // fire their own enter/leave pairs, which would flicker the hint.
-                dragCounter.current += 1;
+                dragCounterRef.current += 1;
               }}
               onDragLeave={() => {
-                dragCounter.current -= 1;
-                if (dragCounter.current <= 0) {
-                  dragCounter.current = 0;
+                dragCounterRef.current -= 1;
+                if (dragCounterRef.current <= 0) {
+                  dragCounterRef.current = 0;
                   setDropHoverDay(null);
                 }
               }}

@@ -126,6 +126,75 @@ describe('PUT /api/settings validation', () => {
     expect(get.json()).toMatchObject({ calendarDefaultView: 'timeGridWeek', homeView: 'tasks' });
   });
 
+  it('round-trips the week start and time format', async () => {
+    const put = await app.inject({
+      method: 'PUT',
+      url: '/api/settings',
+      headers: { cookie },
+      payload: { ...VALID_BODY, weekStart: 'monday', timeFormat: '24h' },
+    });
+    expect(put.statusCode).toBe(204);
+
+    const get = await app.inject({ method: 'GET', url: '/api/settings', headers: { cookie } });
+    expect(get.json()).toMatchObject({ weekStart: 'monday', timeFormat: '24h' });
+  });
+
+  it('defaults the calendar format settings for clients that do not send them', async () => {
+    // An older tab still open after an upgrade pushes a body without these keys;
+    // it must not be rejected, and must not store NULLs.
+    const put = await app.inject({
+      method: 'PUT',
+      url: '/api/settings',
+      headers: { cookie },
+      payload: VALID_BODY,
+    });
+    expect(put.statusCode).toBe(204);
+
+    const get = await app.inject({ method: 'GET', url: '/api/settings', headers: { cookie } });
+    expect(get.json()).toMatchObject({ weekStart: 'auto', timeFormat: 'auto', timeZone: 'auto' });
+  });
+
+  it('round-trips a time zone', async () => {
+    const put = await app.inject({
+      method: 'PUT',
+      url: '/api/settings',
+      headers: { cookie },
+      payload: { ...VALID_BODY, timeZone: 'Asia/Tokyo' },
+    });
+    expect(put.statusCode).toBe(204);
+
+    const get = await app.inject({ method: 'GET', url: '/api/settings', headers: { cookie } });
+    expect(get.json()).toMatchObject({ timeZone: 'Asia/Tokyo' });
+  });
+
+  it.each([
+    ['a name the runtime does not know', 'Mars/Olympus_Mons'],
+    ['an empty string', ''],
+    ['a name with disallowed characters', "Europe/Berlin'; DROP TABLE"],
+    ['an overlong name', `Etc/${'A'.repeat(80)}`],
+  ])('rejects a time zone that is %s', async (_label, timeZone) => {
+    const res = await app.inject({
+      method: 'PUT',
+      url: '/api/settings',
+      headers: { cookie },
+      payload: { ...VALID_BODY, timeZone },
+    });
+    expect(res.statusCode).toBe(400);
+  });
+
+  it.each([
+    ['weekStart', 'tuesday'],
+    ['timeFormat', '24'],
+  ])('rejects an unknown %s', async (key, value) => {
+    const res = await app.inject({
+      method: 'PUT',
+      url: '/api/settings',
+      headers: { cookie },
+      payload: { ...VALID_BODY, [key]: value },
+    });
+    expect(res.statusCode).toBe(400);
+  });
+
   it('requires authentication', async () => {
     const res = await app.inject({
       method: 'PUT',

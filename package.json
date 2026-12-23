@@ -1,9 +1,12 @@
 {
   "name": "dave",
-  "version": "0.4.1",
+  "version": "0.5.0",
   "private": true,
   "license": "AGPL-3.0-only",
   "type": "module",
+  "engines": {
+    "node": ">=26"
+  },
   "workspaces": [
     "packages/*"
   ],
@@ -24,32 +27,28 @@
     "test:e2e:radicale": "DAV_SERVER=radicale playwright test",
     "test:e2e:all": "npm run test:e2e:baikal && npm run test:e2e:radicale",
     "test:e2e:oidc": "E2E_OIDC_BASE_URL=http://localhost:3500 playwright test --project=oidc",
-    "e2e:oidc:app": "sh scripts/e2e-oidc-app.sh",
+    "e2e:oidc:app": "sh test/stack/e2e-oidc-app.sh",
     "test:e2e:ui": "playwright test --ui",
-    "stack:baikal": "docker compose -f docker-compose.test.baikal.yml up --wait",
-    "stack:radicale": "docker compose -f docker-compose.test.radicale.yml up --wait",
-    "stack:oidc": "sh scripts/gen-test-oidc-cert.sh && docker compose -f docker-compose.test.radicale-oidc.yml up --wait && docker compose -f docker-compose.test.baikal-oidc.yml up --wait",
+    "stack:baikal": "docker compose -f test/compose/baikal.yml up --wait",
+    "stack:radicale": "docker compose -f test/compose/radicale.yml up --wait",
+    "stack:oidc": "sh test/stack/gen-oidc-cert.sh && docker compose -f test/compose/radicale-oidc.yml up --wait && docker compose -f test/compose/baikal-oidc.yml up --wait",
+    "gen:icons": "sh scripts/gen-icons.sh",
     "diagnose:collections": "tsx scripts/diagnose-collections.ts",
     "diagnose:sync-timing": "tsx scripts/time-initial-sync.ts",
     "diagnose:discovery": "tsx scripts/check-discovery-scheme.ts",
-    "stack:down": "docker compose -f docker-compose.test.baikal.yml down -v && docker compose -f docker-compose.test.radicale.yml down -v && docker compose -f docker-compose.test.radicale-oidc.yml down -v && docker compose -f docker-compose.test.baikal-oidc.yml down -v",
+    "stack:down": "docker compose -f test/compose/baikal.yml down -v && docker compose -f test/compose/radicale.yml down -v && docker compose -f test/compose/radicale-oidc.yml down -v && docker compose -f test/compose/baikal-oidc.yml down -v",
     "lint": "eslint packages/*/src",
     "typecheck": "npm run typecheck --workspaces --if-present"
   },
-  "overrides": {
-    "tsup": {
-      "esbuild": "^0.28.2"
-    }
-  },
   "devDependencies": {
-    "@eslint/js": "^9.0.0",
+    "@eslint-react/eslint-plugin": "^5.30.9",
+    "@eslint/js": "^10.0.1",
     "@playwright/test": "^1.48.0",
     "concurrently": "^10.0.4",
-    "eslint": "^9.0.0",
-    "eslint-plugin-react": "^7.37.0",
-    "eslint-plugin-react-hooks": "^5.0.0",
+    "eslint": "^10.17.0",
+    "eslint-plugin-react-hooks": "^7.1.1",
     "prettier": "^3.0.0",
-    "typescript": "^5.7.0",
+    "typescript": "^6.0.3",
     "typescript-eslint": "^8.0.0"
   }
 }

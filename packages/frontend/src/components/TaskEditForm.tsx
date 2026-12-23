@@ -2,8 +2,12 @@ import { useState, useEffect, useRef } from 'react';
 import { Plus, Trash2, ChevronDown, ChevronUp } from 'lucide-react';
 import type { Calendar, Task, TaskJson, AlarmJson, RecurrenceRule } from '@dave/shared';
 import { cn } from '../lib/utils';
+import { formatDateTime } from '../lib/dateFormat';
+import { useDateFormat } from '../hooks/useDateFormat';
 import { dateOnly } from '../lib/calendarLayers';
+import { todayInZone, wallTimeInZone, wallTimeToIso } from '../lib/timeZone';
 import { RecurrenceEditor } from './RecurrenceEditor.js';
+import { DateInput, DateTimeInput } from './DatePicker';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -128,18 +132,13 @@ function isoToDateInput(iso: string | null): string {
   return dateOnly(iso);
 }
 
+// Date-time fields show and take wall time in the display zone.
 function isoToDatetimeInput(iso: string | null): string {
-  if (!iso) return '';
-  const d = new Date(iso);
-  // Format as YYYY-MM-DDTHH:MM in local time for datetime-local input.
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  return iso ? wallTimeInZone(iso) : '';
 }
 
 function datetimeInputToIso(localStr: string): string | null {
-  if (!localStr) return null;
-  // datetime-local gives "YYYY-MM-DDTHH:MM"; new Date() parses as local time.
-  return new Date(localStr).toISOString();
+  return localStr ? wallTimeToIso(localStr) : null;
 }
 
 // ── Recurrence helpers ────────────────────────────────────────────────────────
@@ -178,10 +177,10 @@ export default function TaskEditForm({
   const [status, setStatus] = useState<string>(initial.status ?? 'NEEDS-ACTION');
   const [hasPriority, setHasPriority] = useState(initial.priority != null);
   const [priority, setPriority] = useState<number>(initial.priority ?? 5);
-  const [dtstartStr, setDtstartStr] = useState(isoToDateInput(initial.dtstart));
-  const [dueAllDay, setDueAllDay] = useState(!isDatetime(initial.due));
-  const [dueDateStr, setDueDateStr] = useState(isoToDateInput(initial.due));
-  const [dueDatetimeStr, setDueDatetimeStr] = useState(
+  const [dtstartStr, setDtstartStr] = useState(() => isoToDateInput(initial.dtstart));
+  const [dueAllDay, setDueAllDay] = useState(() => !isDatetime(initial.due));
+  const [dueDateStr, setDueDateStr] = useState(() => isoToDateInput(initial.due));
+  const [dueDatetimeStr, setDueDatetimeStr] = useState(() =>
     isDatetime(initial.due) ? isoToDatetimeInput(initial.due) : '',
   );
   const [percentComplete, setPercentComplete] = useState<number>(initial.percentComplete ?? 0);
@@ -352,17 +351,17 @@ export default function TaskEditForm({
           </label>
         </div>
         {dueAllDay ? (
-          <input
-            type="date"
+          <DateInput
+            aria-label="Due"
             value={dueDateStr}
-            onChange={(e) => setDueDateStr(e.target.value)}
+            onChange={setDueDateStr}
             className="w-full rounded-md border border-input px-3 py-2 text-sm bg-background"
           />
         ) : (
-          <input
-            type="datetime-local"
+          <DateTimeInput
+            aria-label="Due"
             value={dueDatetimeStr}
-            onChange={(e) => setDueDatetimeStr(e.target.value)}
+            onChange={setDueDatetimeStr}
             className="w-full rounded-md border border-input px-3 py-2 text-sm bg-background"
           />
         )}
@@ -437,10 +436,10 @@ export default function TaskEditForm({
           {/* Start date */}
           <div>
             <label className="block text-sm font-medium mb-1">Start date</label>
-            <input
-              type="date"
+            <DateInput
+              aria-label="Start date"
               value={dtstartStr}
-              onChange={(e) => setDtstartStr(e.target.value)}
+              onChange={setDtstartStr}
               className="w-full rounded-md border border-input px-3 py-2 text-sm bg-background"
             />
           </div>
@@ -467,7 +466,7 @@ export default function TaskEditForm({
             <RecurrenceEditor
               value={rruleState}
               onChange={setRruleState}
-              dtstart={dtstartStr || dueDateStr || new Date().toISOString().substring(0, 10)}
+              dtstart={dtstartStr || dueDateStr || todayInZone()}
             />
           </div>
 
@@ -485,6 +484,8 @@ export default function TaskEditForm({
             </div>
             {alarms.map((alarm, i) => (
               <AlarmRow
+                // Index key: stateless controlled rows; no id, may repeat.
+                // eslint-disable-next-line @eslint-react/no-array-index-key
                 key={i}
                 alarm={alarm}
                 onChange={(patch) => updateAlarm(i, patch)}
@@ -543,10 +544,11 @@ function AlarmRow({
   onChange: (patch: Partial<AlarmDraft>) => void;
   onRemove: () => void;
 }) {
+  const fmt = useDateFormat();
   if (alarm.triggerType === 'absolute') {
     return (
       <div className="flex items-center gap-2 mb-2 text-sm text-muted-foreground">
-        <span className="flex-1">At {new Date(alarm.absoluteStr).toLocaleString()} (fixed time)</span>
+        <span className="flex-1">At {formatDateTime(new Date(alarm.absoluteStr), fmt)} (fixed time)</span>
         <button type="button" onClick={onRemove} className="text-destructive hover:text-destructive/80">
           <Trash2 size={14} />
         </button>

@@ -14,6 +14,8 @@ import {
 import type { Contact, AddressBook, GlobalSearchResult } from '@dave/shared';
 import { searchGlobal } from '../api/search';
 import { cn } from '../lib/utils';
+import { formatDate } from '../lib/dateFormat';
+import { useDateFormat } from '../hooks/useDateFormat';
 
 // ── Contact client-side search ────────────────────────────────────────────────
 
@@ -79,15 +81,16 @@ function ResultSection({
   activeIdx,
   globalOffset,
   onSelect,
-  itemRefs,
+  itemsRef,
 }: {
   label: string;
   results: UnifiedResult[];
   activeIdx: number;
   globalOffset: number;
   onSelect: (r: UnifiedResult) => void;
-  itemRefs: React.RefObject<(HTMLButtonElement | null)[]>;
+  itemsRef: React.RefObject<(HTMLButtonElement | null)[]>;
 }) {
+  const fmt = useDateFormat();
   if (results.length === 0) return null;
   return (
     <div>
@@ -99,8 +102,10 @@ function ResultSection({
         const isActive = idx === activeIdx;
         return (
           <button
+            // Index key: a recurring series' overridden instances share one uid.
+            // eslint-disable-next-line @eslint-react/no-array-index-key
             key={`${r.type}-${r.uid}-${i}`}
-            ref={(el) => { if (itemRefs.current) itemRefs.current[idx] = el; }}
+            ref={(el) => { if (itemsRef.current) itemsRef.current[idx] = el; }}
             onMouseDown={(e) => { e.preventDefault(); onSelect(r); }}
             className={cn(
               'w-full text-left px-3 py-2 flex items-start gap-2.5 text-sm transition-colors',
@@ -132,7 +137,7 @@ function ResultSection({
             </span>
             {r.date && (
               <span className="shrink-0 text-xs text-muted-foreground mt-0.5">
-                {new Date(r.date).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}
+                {formatDate(r.date, fmt, { month: 'short', day: 'numeric' })}
               </span>
             )}
           </button>
@@ -156,7 +161,7 @@ export default function GlobalSearchModal({ open, onClose }: Props) {
   const [debouncedQ, setDebouncedQ] = useState('');
   const [activeIdx, setActiveIdx] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
-  const itemRefs = useRef<(HTMLButtonElement | null)[]>([]);
+  const itemsRef = useRef<(HTMLButtonElement | null)[]>([]);
 
   // Debounce the search query 200ms
   useEffect(() => {
@@ -173,7 +178,9 @@ export default function GlobalSearchModal({ open, onClose }: Props) {
       setQuery('');
       setDebouncedQ('');
       setActiveIdx(0);
-      setTimeout(() => inputRef.current?.focus(), 10);
+      // Cleared if the modal closes (or unmounts) within the delay.
+      const t = setTimeout(() => inputRef.current?.focus(), 10);
+      return () => clearTimeout(t);
     }
   }, [open]);
 
@@ -290,14 +297,14 @@ export default function GlobalSearchModal({ open, onClose }: Props) {
         e.preventDefault();
         setActiveIdx((i) => {
           const next = Math.min(i + 1, totalResults - 1);
-          itemRefs.current[next]?.scrollIntoView({ block: 'nearest' });
+          itemsRef.current[next]?.scrollIntoView({ block: 'nearest' });
           return next;
         });
       } else if (e.key === 'ArrowUp') {
         e.preventDefault();
         setActiveIdx((i) => {
           const next = Math.max(i - 1, 0);
-          itemRefs.current[next]?.scrollIntoView({ block: 'nearest' });
+          itemsRef.current[next]?.scrollIntoView({ block: 'nearest' });
           return next;
         });
       } else if (e.key === 'Enter') {
@@ -395,7 +402,7 @@ export default function GlobalSearchModal({ open, onClose }: Props) {
               activeIdx={activeIdx}
               globalOffset={offsets[si] ?? 0}
               onSelect={handleSelect}
-              itemRefs={itemRefs}
+              itemsRef={itemsRef}
             />
           ))}
 

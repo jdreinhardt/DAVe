@@ -5,11 +5,11 @@ The features coming in the future. Generally sorted and grouped. Subject to chan
 ## rev4
 Release version: 0.4.0
 
-- [ ] Agenda view in Calendar
-- [ ] Settings additions
-  - [ ] Specify timezone (default to system local)
-  - [ ] Time view (12/24h)
-  - [ ] Start of week (Sunday/Monday)
+- [x] Agenda view in Calendar
+- [x] Settings additions
+  - [x] Specify timezone (default to system local)
+  - [x] Time view (12/24h)
+  - [x] Start of week (Sunday/Monday)
 - [ ] Automatically generated birthday calendar
   - [ ] Update calendar when contact is updated
   - [ ] Option for calendar per address book or single calendar

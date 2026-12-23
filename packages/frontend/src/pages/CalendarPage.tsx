@@ -6,8 +6,10 @@ import FullCalendar from '@fullcalendar/react';
 import dayGridPlugin from '@fullcalendar/daygrid';
 import timeGridPlugin from '@fullcalendar/timegrid';
 import interactionPlugin from '@fullcalendar/interaction';
+import luxonPlugin from '@fullcalendar/luxon3';
+import listPlugin from '@fullcalendar/list';
 import type { EventInput, DatesSetArg, EventClickArg, EventContentArg } from '@fullcalendar/core';
-import { X, MapPin, AlignLeft, Clock, Repeat, Users, Bell, Pencil, Trash2, CalendarDays, Flag, Tag, ChevronLeft, ChevronRight, ChevronDown, CalendarRange, CalendarClock } from 'lucide-react';
+import { X, MapPin, AlignLeft, Clock, Repeat, Users, Bell, Pencil, Trash2, CalendarDays, Flag, Tag, ChevronLeft, ChevronRight, ChevronDown, CalendarRange, CalendarClock, List } from 'lucide-react';
 import type { Calendar, CalendarEvent, EventJson, RecurrenceRule, AttendeeJson, RecurrenceScope, Task, TaskJson, TasksQueryParams, Note, NoteJson, JournalsQueryParams } from '@dave/shared';
 import {
   getCalendars,
@@ -27,7 +29,12 @@ import DateJumpButton, { useDateJumper } from '../components/DateJumper';
 import EventEditForm, { emptyEventJson } from '../components/EventEditForm';
 import TaskEditForm from '../components/TaskEditForm';
 import { taskToFcEvent, journalToFcEvent, computeTaskDrop, computeJournalDrop } from '../lib/calendarLayers';
+import { dateInZone } from '../lib/timeZone';
+import { AGENDA_VIEW, CUSTOM_VIEWS, restoredCalendarDate } from '../lib/calendarViews';
 import { useHotkey } from '../hooks/useHotkey';
+import { fcTimeFormats, formatDateTime, formatEventTime, formatShortDate, formatTime } from '../lib/dateFormat';
+import type { DateFormat } from '../lib/dateFormat';
+import { useDateFormat } from '../hooks/useDateFormat';
 
 // Small localStorage helpers for persisting the calendar's current view + date.
 function readLs(key: string, fallback: string): string {
@@ -43,14 +50,16 @@ const CALENDAR_VIEWS = [
   { type: 'dayGridMonth', label: 'Month', Icon: CalendarDays },
   { type: 'timeGridWeek', label: 'Week', Icon: CalendarRange },
   { type: 'timeGridDay', label: 'Day', Icon: CalendarClock },
+  { type: AGENDA_VIEW, label: 'Agenda', Icon: List },
 ] as const;
 
-function formatAlarmTrigger(trigger: string): string {
+function formatAlarmTrigger(trigger: string, fmt: DateFormat): string {
   const negative = trigger.startsWith('-');
   const raw = negative ? trigger.slice(1) : trigger.startsWith('+') ? trigger.slice(1) : trigger;
 
   if (!raw.startsWith('P')) {
-    try { return new Date(trigger).toLocaleString(); } catch { return trigger; }
+    const at = new Date(trigger);
+    return Number.isNaN(at.getTime()) ? trigger : formatDateTime(at, fmt);
   }
 
   const match = raw.match(/^P(?:(\d+)W)?(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$/);
@@ -84,34 +93,18 @@ function formatAlarmTrigger(trigger: string): string {
 
 // ── Timezone helpers ──────────────────────────────────────────────────────────
 
-const BROWSER_TZ = Intl.DateTimeFormat().resolvedOptions().timeZone;
-
-function formatEventTime(isoStr: string, allDay: boolean): string {
-  if (allDay) {
-    return new Intl.DateTimeFormat('en-US', {
-      weekday: 'long',
-      month: 'long',
-      day: 'numeric',
-      year: 'numeric',
-    }).format(new Date(isoStr + 'T00:00:00'));
+/**
+ * The start time in the zone the event was written in. Names the day too when
+ * that zone is already on another date ("Originally: Sat 1:00 AM Asia/Tokyo"),
+ * since the time alone would read as the same day.
+ */
+function formatOriginalTime(isoStr: string, tzid: string, fmt: DateFormat): string {
+  const date = new Date(isoStr);
+  let time = formatTime(date, fmt, tzid);
+  if (dateInZone(date, tzid) !== dateInZone(date, fmt.timeZone)) {
+    const day = new Intl.DateTimeFormat(fmt.locale, { weekday: 'short', timeZone: tzid }).format(date);
+    time = `${day} ${time}`;
   }
-  return new Intl.DateTimeFormat('en-US', {
-    weekday: 'short',
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  }).format(new Date(isoStr));
-}
-
-function formatOriginalTime(isoStr: string, tzid: string): string {
-  const time = new Intl.DateTimeFormat('en-US', {
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-    timeZone: tzid,
-  }).format(new Date(isoStr));
   return `Originally: ${time} ${tzid}`;
 }
 
@@ -126,7 +119,7 @@ function dayLabel(byday: string): string {
   return DAY_NAMES[code] ?? byday;
 }
 
-function formatRecurrence(rule: RecurrenceRule): string {
+function formatRecurrence(rule: RecurrenceRule, fmt: DateFormat): string {
   const interval = rule.interval ?? 1;
 
   const freqWord: Record<RecurrenceRule['freq'], [string, string]> = {
@@ -144,10 +137,7 @@ function formatRecurrence(rule: RecurrenceRule): string {
   }
 
   if (rule.until) {
-    const until = new Intl.DateTimeFormat('en-US', {
-      month: 'short', day: 'numeric', year: 'numeric',
-    }).format(new Date(rule.until + 'T00:00:00'));
-    base += `, until ${until}`;
+    base += `, until ${formatShortDate(rule.until, fmt)}`;
   } else if (rule.count != null) {
     base += `, ${rule.count} time${rule.count === 1 ? '' : 's'}`;
   }
@@ -228,6 +218,8 @@ function errorMessage(e: unknown, is412Special = false): string {
 export default function CalendarPage() {
   const { hiddenCalendars, hiddenCalendarTasks, hiddenCalendarJournals } = useCollectionVisibility();
   const { calendarTaskDate, calendarShowTasks, calendarShowJournals, calendarDefaultView } = useSettings();
+  const fmt = useDateFormat();
+  const timeFormats = useMemo(() => fcTimeFormats(fmt.hour12), [fmt.hour12]);
   const queryClient = useQueryClient();
   const isMobile = useIsMobile();
 
@@ -237,12 +229,14 @@ export default function CalendarPage() {
   // Restore the view type + date the user last had, so leaving and returning to
   // the Calendar tab doesn't reset to the current month. Read once on mount.
   // With nothing remembered, fall back to the configured default view.
-  const initialCalView = useRef<string>(readLs('calendar.view', calendarDefaultView));
-  const initialCalDate = useRef<string | undefined>(readLs('calendar.date', '') || undefined);
+  const initialCalViewRef = useRef<string>(readLs('calendar.view', calendarDefaultView));
+  const initialCalDateRef = useRef<string | undefined>(
+    restoredCalendarDate(readLs('calendar.view', calendarDefaultView), readLs('calendar.date', '')),
+  );
   const [pendingSelectEventId, setPendingSelectEventId] = useState<string | null>(null);
   // Mirrors of FullCalendar's own view state, kept in sync from datesSet. The mobile
   // toolbar is ours rather than FullCalendar's, so it needs these to render.
-  const [viewType, setViewType] = useState<string>(initialCalView.current);
+  const [viewType, setViewType] = useState<string>(initialCalViewRef.current);
   const [viewTitle, setViewTitle] = useState('');
   const [todayEnabled, setTodayEnabled] = useState(false);
 
@@ -568,7 +562,7 @@ export default function CalendarPage() {
       // Tint tasks a slightly lighter shade of their calendar's color so they
       // read as related to that calendar but distinct from its events.
       const color = lightenHex(calendarById.get(task.collectionId)?.color ?? '#6C757D');
-      const input = taskToFcEvent(task, color, calendarTaskDate);
+      const input = taskToFcEvent(task, color, calendarTaskDate, fmt.timeZone);
       return input ? [input] : [];
     });
 
@@ -576,12 +570,12 @@ export default function CalendarPage() {
       // Journals are tinted a shade darker than their calendar (mirror of tasks,
       // which are lighter) so the three layers are easy to tell apart.
       const color = darkenHex(calendarById.get(journal.collectionId)?.color ?? '#6C757D');
-      const input = journalToFcEvent(journal, color);
+      const input = journalToFcEvent(journal, color, fmt.timeZone);
       return input ? [input] : [];
     });
 
     return [...eventInputs, ...taskInputs, ...journalInputs];
-  }, [visibleCalendars, eventQueries, allTasks, allJournals, calendarById, calendarTaskDate]);
+  }, [visibleCalendars, eventQueries, allTasks, allJournals, calendarById, calendarTaskDate, fmt.timeZone]);
 
   // ── Distinct rendering for the task layer ──────────────────────────────────
   // We deliberately do NOT override `eventContent`: returning undefined from a
@@ -641,7 +635,10 @@ export default function CalendarPage() {
     setTodayEnabled(now < arg.view.currentStart || now >= arg.view.currentEnd);
     // Remember where the user is so we can restore it after navigating away.
     writeLs('calendar.view', arg.view.type);
-    writeLs('calendar.date', arg.view.currentStart.toISOString());
+    // The calendar's current date rather than the view's first day: a month
+    // remembered as its 1st would reopen Week or Agenda on the 1st, not on the
+    // day the user was looking at.
+    writeLs('calendar.date', arg.view.calendar.getDate().toISOString());
   };
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -858,9 +855,17 @@ export default function CalendarPage() {
       <div className="flex-1 overflow-hidden">
         <FullCalendar
           ref={calRef}
-          plugins={[dayGridPlugin, timeGridPlugin, interactionPlugin]}
-          initialView={initialCalView.current}
-          initialDate={initialCalDate.current}
+          // luxon: FullCalendar can only place events in a named zone with a
+          // zone plugin; without one it shows that zone's times as UTC.
+          plugins={[dayGridPlugin, timeGridPlugin, listPlugin, interactionPlugin, luxonPlugin]}
+          views={CUSTOM_VIEWS}
+          timeZone={fmt.timeZone}
+          initialView={initialCalViewRef.current}
+          initialDate={initialCalDateRef.current}
+          locale={fmt.locale}
+          firstDay={fmt.firstDay}
+          eventTimeFormat={timeFormats.eventTimeFormat}
+          slotLabelFormat={timeFormats.slotLabelFormat}
           // Mobile gets MobileCalendarToolbar above instead — one row rather than two.
           headerToolbar={isMobile ? false : {
             left: 'prev,today,next',
@@ -1245,9 +1250,10 @@ function EventPopup({
   onDelete: () => void;
 }) {
   const { mapService } = useSettings();
+  const fmt = useDateFormat();
   const event = calendarEvent.data;
   const showOriginalTz =
-    !event.allDay && event.tzid !== null && event.tzid !== BROWSER_TZ;
+    !event.allDay && event.tzid !== null && event.tzid !== fmt.timeZone;
 
   return (
     <div
@@ -1307,16 +1313,16 @@ function EventPopup({
           <div className="space-y-0.5">
             <div className="flex items-center gap-2 text-sm">
               <Clock className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-              <span>{formatEventTime(event.start, event.allDay)}</span>
+              <span>{formatEventTime(event.start, event.allDay, fmt)}</span>
             </div>
             {!event.allDay && event.start !== event.end && (
               <div className="pl-6 text-xs text-muted-foreground">
-                → {formatEventTime(event.end, false)}
+                → {formatEventTime(event.end, false, fmt)}
               </div>
             )}
             {showOriginalTz && event.tzid && (
               <div className="pl-6 text-xs text-muted-foreground italic">
-                {formatOriginalTime(event.start, event.tzid)}
+                {formatOriginalTime(event.start, event.tzid, fmt)}
               </div>
             )}
           </div>
@@ -1325,7 +1331,7 @@ function EventPopup({
           {event.recurrenceRule && (
             <div className="flex items-center gap-2 text-sm">
               <Repeat className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-              <span className="text-muted-foreground">{formatRecurrence(event.recurrenceRule)}</span>
+              <span className="text-muted-foreground">{formatRecurrence(event.recurrenceRule, fmt)}</span>
             </div>
           )}
 
@@ -1335,8 +1341,10 @@ function EventPopup({
               <Bell className="h-3.5 w-3.5 shrink-0 mt-0.5 text-muted-foreground" />
               <div className="space-y-0.5">
                 {event.alarms.map((alarm, i) => (
+                  // Index key: read-only popover list, never reordered.
+                  // eslint-disable-next-line @eslint-react/no-array-index-key
                   <div key={i} className="text-muted-foreground">
-                    {formatAlarmTrigger(alarm.trigger)}
+                    {formatAlarmTrigger(alarm.trigger, fmt)}
                   </div>
                 ))}
               </div>
@@ -1374,6 +1382,8 @@ function EventPopup({
               <Users className="h-3.5 w-3.5 shrink-0 mt-0.5 text-muted-foreground" />
               <div className="flex-1 space-y-1.5 min-w-0">
                 {event.attendees.slice(0, MAX_ATTENDEES_VISIBLE).map((a, i) => (
+                  // Index key: read-only popover list, never reordered.
+                  // eslint-disable-next-line @eslint-react/no-array-index-key
                   <AttendeeRow key={i} attendee={a} />
                 ))}
                 {event.attendees.length > MAX_ATTENDEES_VISIBLE && (
@@ -1392,9 +1402,9 @@ function EventPopup({
 
 // ── Task detail popup ─────────────────────────────────────────────────────────
 
-function formatTaskDate(iso: string): string {
+function formatTaskDate(iso: string, fmt: DateFormat): string {
   // Task dates may be date-only ('YYYY-MM-DD') or datetime; treat the former as all-day.
-  return formatEventTime(iso, !iso.includes('T'));
+  return formatEventTime(iso, !iso.includes('T'), fmt);
 }
 
 function priorityLabel(p: number): string {
@@ -1423,6 +1433,7 @@ function TaskPopup({
   onClose: () => void;
   onEdit: () => void;
 }) {
+  const fmt = useDateFormat();
   const t = task.data;
   const accent = calendar ? lightenHex(calendar.color) : '#6C757D';
   const status = taskStatusStyle(t.status);
@@ -1481,7 +1492,7 @@ function TaskPopup({
           {t.due && (
             <div className="flex items-center gap-2 text-sm">
               <Clock className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-              <span>Due {formatTaskDate(t.due)}</span>
+              <span>Due {formatTaskDate(t.due, fmt)}</span>
             </div>
           )}
 
@@ -1489,7 +1500,7 @@ function TaskPopup({
           {t.dtstart && (
             <div className="flex items-center gap-2 text-sm">
               <CalendarDays className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-              <span>Starts {formatTaskDate(t.dtstart)}</span>
+              <span>Starts {formatTaskDate(t.dtstart, fmt)}</span>
             </div>
           )}
 
