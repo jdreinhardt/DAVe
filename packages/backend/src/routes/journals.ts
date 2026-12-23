@@ -329,7 +329,9 @@ export async function journalsRoutes(
           const target = await resolveCollectionUrl(
             session, session.username, data.collectionUrl, cacheDb, config,
           );
-          result = await davCreateJournal(session, target, entryData, config);
+          result = await davCreateJournal(
+            session, target, entryData, config, existing.raw_ics ?? undefined,
+          );
           try {
             await davDeleteJournal(session, existing.object_url, etag);
           } catch (err) {

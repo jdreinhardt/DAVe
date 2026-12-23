@@ -9,6 +9,7 @@ import { resolveCollectionUrl, matchObjectUrl } from '../services/collectionReso
 import {
   applyCompletion, rollForwardTask, serializeIcalTask, parseVTodoToTaskJson,
   parseDateStringsFromIcs, parseAlarmsFromIcs, parseRruleFromIcs, parseRecurringInstanceFromIcs,
+  completedCopyBaseIcs,
 } from '../lib/ical.js';
 import { createTask as davCreateTask, updateTask as davUpdateTask, deleteTask as davDeleteTask, createTaskRaw, fetchArchivedCompletedTasks, archiveSearchWindow, restoreArchivedTask as davRestoreArchivedTask } from '../lib/dav.js';
 import { parseEntry } from '../lib/entryParser.js';
@@ -616,7 +617,9 @@ export async function tasksRoutes(
             const copyTarget = await resolveCollectionUrl(
               session, session.username, completedCopy.collectionUrl, cacheDb, config,
             );
-            const copyResult = await davCreateTask(session, copyTarget, completedCopy, config);
+            const copyResult = await davCreateTask(
+              session, copyTarget, completedCopy, config, completedCopyBaseIcs(existing.raw_ics),
+            );
             // Upsert into local cache immediately so the copy appears in the
             // next GET without waiting for a background sync.
             const copyParsed = parseEntry(
@@ -654,7 +657,9 @@ export async function tasksRoutes(
           moveTarget = await resolveCollectionUrl(
             session, session.username, data.collectionUrl, cacheDb, config,
           );
-          result = await davCreateTask(session, moveTarget, taskData, config);
+          result = await davCreateTask(
+            session, moveTarget, taskData, config, existing.raw_ics ?? undefined,
+          );
           try {
             await davDeleteTask(session, existing.object_url, etag);
           } catch (err) {

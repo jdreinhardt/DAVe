@@ -1000,17 +1000,15 @@ export function computeNextOccurrence(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let anchorTime: any = vtodo.getFirstPropertyValue('dtstart');
   if (!anchorTime && currentDtstart) {
-    anchorTime = /^\d{4}-\d{2}-\d{2}$/.test(currentDtstart)
-      ? ICAL.Time.fromDateString(currentDtstart)
-      : ICAL.Time.fromJSDate(new Date(currentDtstart), true);
+    anchorTime = apiValueToTime(currentDtstart, null);
   }
   const usingDue = !anchorTime;
 
   if (usingDue) {
     if (!currentDue) return null;
-    anchorTime = /^\d{4}-\d{2}-\d{2}$/.test(currentDue)
-      ? ICAL.Time.fromDateString(currentDue)
-      : ICAL.Time.fromJSDate(new Date(currentDue), true);
+    // Anchor on DUE in its own zone, not as a UTC instant: a daily 09:00 Chicago
+    // task must stay at 09:00 local across a DST change, not drift by an hour.
+    anchorTime = apiValueToTime(currentDue, vtodo.getFirstPropertyValue('due'));
   }
 
   // Build an expansion component. For DUE-only tasks, create a minimal one
@@ -1068,6 +1066,28 @@ export function computeNextOccurrence(
   }
 
   return { nextDtstart: null, nextDue: nextStr };
+}
+
+/**
+ * An API date value ("YYYY-MM-DD" or ISO instant) as an ICAL.Time. When `like` is
+ * the property's current value, it is returned as-is if it holds the same value,
+ * and a different instant is expressed in its zone; otherwise a DATE-TIME is UTC.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function apiValueToTime(value: string, like: any): any {
+  if (/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    if (like instanceof ICAL.Time && like.isDate && icaltimeToDateString(like) === value) return like;
+    return ICAL.Time.fromDateString(value);
+  }
+  const instant = new Date(value);
+  if (like instanceof ICAL.Time && !like.isDate) {
+    if ((like.toJSDate() as Date).getTime() === instant.getTime()) return like;
+    // ical.js reads floating (and unresolvable TZID) times in the process zone, and
+    // its convertToZone won't convert into that zone, so build it directly.
+    if (like.zone === ICAL.Timezone.localTimezone) return ICAL.Time.fromJSDate(instant, false);
+    return ICAL.Time.fromJSDate(instant, true).convertToZone(like.zone);
+  }
+  return ICAL.Time.fromJSDate(instant, true);
 }
 
 // Shift origDue by the same delta that separates nextDtstart from origDtstart.
@@ -1249,6 +1269,36 @@ export function rollForwardTask(
 }
 
 /**
+ * The base for a recurring task's completed-occurrence copy: the task's own ICS
+ * without its recurrence (RRULE, RDATE, EXDATE) or alarms, so the copy keeps the
+ * original TZIDs and unknown properties but is a single, silent occurrence.
+ * serializeIcalTask leaves an existing RRULE and VALARMs alone when TaskJson
+ * omits them, so they have to go here. Overrides (further VTODOs with a
+ * RECURRENCE-ID) go too: they belong to the live series, and they would keep the
+ * original UID in a copy with a new one, which servers reject (RFC 4791 §4.1).
+ * Returns undefined when unparseable.
+ */
+export function completedCopyBaseIcs(rawIcs: string | null): string | undefined {
+  if (!rawIcs) return undefined;
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const vcal: any = new ICAL.Component(ICAL.parse(rawIcs));
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const vtodo: any = vcal.getFirstSubcomponent('vtodo');
+    if (!vtodo) return undefined;
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    for (const other of vcal.getAllSubcomponents('vtodo') as any[]) {
+      if (other !== vtodo) vcal.removeSubcomponent(other);
+    }
+    for (const name of ['rrule', 'rdate', 'exdate']) vtodo.removeAllProperties(name);
+    vtodo.removeAllSubcomponents('valarm');
+    return vcal.toString();
+  } catch {
+    return undefined;
+  }
+}
+
+/**
  * Serialize a TaskJson into a VCALENDAR > VTODO ICS string.
  *
  * When rawIcs is provided (update path), the existing ICS is parsed and only
@@ -1323,7 +1373,8 @@ export function serializeIcalTask(task: TaskJson, rawIcs?: string): string {
   // DTSTART — date-only if the value is a date string (no T), otherwise datetime
   setDateOrDatetime(vtodo, 'dtstart', task.dtstart);
   setDateOrDatetime(vtodo, 'due', task.due);
-  setDateOrDatetime(vtodo, 'completed', task.completed);
+  // RFC 5545 §3.8.2.1: COMPLETED is always UTC.
+  setDateOrDatetime(vtodo, 'completed', task.completed, { utc: true });
 
   // CATEGORIES — one CATEGORIES property with all values
   vtodo.removeAllProperties('categories');
@@ -1388,17 +1439,70 @@ function setPropText(comp: any, propName: string, value: string | null): void {
   }
 }
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-function setDateOrDatetime(comp: any, propName: string, isoStr: string | null): void {
+/**
+ * Write a DATE ("YYYY-MM-DD") or DATE-TIME (an ISO instant) into `propName`,
+ * keeping the form the property already had wherever possible, because the
+ * original TZID must survive a save (AGENTS.md, "Timezones"):
+ * - an unchanged value leaves the property untouched;
+ * - a changed instant on a TZID property whose VTIMEZONE is in the file is
+ *   written as wall time in that zone, TZID kept;
+ * - a changed instant on a floating property stays floating;
+ * - otherwise a DATE, or UTC. `utc` forces UTC for properties that require it.
+ */
+function setDateOrDatetime(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  comp: any,
+  propName: string,
+  isoStr: string | null,
+  opts: { utc?: boolean } = {},
+): void {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const existing: any = comp.getFirstProperty(propName);
+  if (!isoStr) {
+    comp.removeAllProperties(propName);
+    return;
+  }
+  const isDate = /^\d{4}-\d{2}-\d{2}$/.test(isoStr);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const old: any = existing?.getFirstValue();
+  const oldIsTime = old instanceof ICAL.Time;
+
+  // Same value as the server copy: leave the property as written (TZID, VTIMEZONE
+  // reference, floating form, parameters). Most saves change no dates at all.
+  if (oldIsTime) {
+    const same = isDate
+      ? old.isDate && icaltimeToDateString(old) === isoStr
+      : !old.isDate && (old.toJSDate() as Date).getTime() === new Date(isoStr).getTime();
+    if (same) return;
+  }
+
   comp.removeAllProperties(propName);
-  if (!isoStr) return;
   const prop = new ICAL.Property(propName);
-  if (/^\d{4}-\d{2}-\d{2}$/.test(isoStr)) {
+  if (isDate) {
     prop.resetType('date');
     prop.setValue(ICAL.Time.fromDateString(isoStr));
+    comp.addProperty(prop);
+    return;
+  }
+
+  const instant = new Date(isoStr);
+  prop.resetType('date-time');
+  const tzid: string | null = oldIsTime && !old.isDate ? (existing.getParameter('tzid') ?? null) : null;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const zone: any = tzid && !opts.utc ? comp.getTimeZoneByID(tzid) : null;
+  if (zone) {
+    // A zoned time moves within its own zone, as the file's VTIMEZONE defines it,
+    // so it keeps following that zone's DST rules for clients that read it.
+    prop.setParameter('tzid', tzid);
+    prop.setValue(ICAL.Time.fromJSDate(instant, true).convertToZone(zone));
+  } else if (!opts.utc && oldIsTime && !old.isDate && !tzid && old.zone === ICAL.Timezone.localTimezone) {
+    // Floating stays floating. ical.js read it as wall time in the process zone,
+    // so writing the new instant back in that zone round-trips.
+    prop.setValue(ICAL.Time.fromJSDate(instant, false));
   } else {
-    prop.resetType('date-time');
-    prop.setValue(ICAL.Time.fromJSDate(new Date(isoStr), true));
+    // New, previously a DATE, UTC, or a TZID without its VTIMEZONE (which we
+    // can't convert into): UTC is always valid.
+    prop.setValue(ICAL.Time.fromJSDate(instant, true));
   }
   comp.addProperty(prop);
 }
