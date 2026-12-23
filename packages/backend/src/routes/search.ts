@@ -105,6 +105,8 @@ function rowToResult(
  * sent as msToIso was an instant at UTC midnight, the previous day west of UTC.
  */
 function resultDate(row: CacheRow, type: GlobalSearchResult['type']): string | null {
+  // A note is a VJOURNAL without DTSTART, so there is nothing to parse.
+  if (type === 'note') return null;
   if (type === 'task') return parseDateStringsFromIcs(row.raw_ics).due ?? msToIso(row.due);
   return parseDtstartFromVJournalIcs(row.raw_ics) ?? msToIso(row.dtstart);
 }

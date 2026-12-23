@@ -33,6 +33,8 @@ const ENTRIES: Record<string, string> = {
     'DTSTART;VALUE=DATE:20261222', 'END:VJOURNAL'),
   j2: cal('BEGIN:VJOURNAL', 'UID:j2', 'DTSTAMP:20261201T000000Z', 'SUMMARY:needle timed journal',
     'DTSTART:20261223T020000Z', 'END:VJOURNAL'),
+  n1: cal('BEGIN:VJOURNAL', 'UID:n1', 'DTSTAMP:20261201T000000Z', 'SUMMARY:needle note',
+    'END:VJOURNAL'),
 };
 
 describe('search result dates', () => {
@@ -66,7 +68,7 @@ describe('search result dates', () => {
     await app.close();
   });
 
-  it('a DATE is a plain date and a DATE-TIME an instant, for tasks and journals', async () => {
+  it('a DATE is a plain date and a DATE-TIME an instant; a note has no date', async () => {
     const res = await app.inject({ method: 'GET', url: '/api/search?q=needle', headers: { cookie } });
     expect(res.statusCode).toBe(200);
     const body = res.json() as GlobalSearchResponse;
@@ -74,5 +76,6 @@ describe('search result dates', () => {
       Object.fromEntries(list.map((r) => [r.uid, r.date]));
     expect(dates(body.tasks)).toEqual({ t1: '2026-12-22', t2: '2026-12-23T02:00:00.000Z' });
     expect(dates(body.journals)).toEqual({ j1: '2026-12-22', j2: '2026-12-23T02:00:00.000Z' });
+    expect(dates(body.notes)).toEqual({ n1: null });
   });
 });
