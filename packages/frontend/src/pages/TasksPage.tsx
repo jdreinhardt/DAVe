@@ -1943,8 +1943,9 @@ export default function TasksPage() {
       sort: sort ?? undefined,
       order,
       collections: visibleCollectionUrls.length > 0 ? visibleCollectionUrls.join(',') : undefined,
-      // The server measures "today" and "this week" in this zone.
-      tz: filterDue ? dateFmt.timeZone : undefined,
+      // The server measures "today" in this zone: the due filters, and the due it
+      // fills in for a dateless recurring task. In the key, so a zone change refetches.
+      tz: dateFmt.timeZone,
     }),
     [filterStatus, filterDue, filterPriority, search, sort, order, visibleCollectionUrls, dateFmt.timeZone],
   );

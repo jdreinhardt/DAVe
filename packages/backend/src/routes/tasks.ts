@@ -474,7 +474,7 @@ export async function tasksRoutes(
     },
   );
 
-  app.get<{ Params: { uid: string } }>(
+  app.get<{ Params: { uid: string }; Querystring: { tz?: string } }>(
     '/api/tasks/:uid',
     { preHandler: requireAuth },
     async (req, reply) => {
@@ -507,6 +507,7 @@ export async function tasksRoutes(
         catRows.map((c) => c.category),
         relRows.map((r) => ({ relatedUid: r.related_uid, reltype: r.reltype })),
         alarms,
+        zoneOrUtc(req.query.tz),
       );
 
       return reply.send(task);

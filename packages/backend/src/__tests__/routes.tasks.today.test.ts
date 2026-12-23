@@ -6,7 +6,7 @@
 // The DAV layer is mocked: createTask/updateTask serialize the TaskJson they
 // are given, so the test sees exactly what would be PUT.
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import type { TaskJson, TasksResponse, TaskWriteResponse } from '@dave/shared';
+import type { Task, TaskJson, TasksResponse, TaskWriteResponse } from '@dave/shared';
 
 vi.mock('../services/collectionResolver.js', () => ({
   resolveCollectionUrl: vi.fn(async (_s: unknown, _u: string, url: string) => url),
@@ -154,5 +154,21 @@ describe('recurring tasks use the client\'s today', () => {
       method: 'GET', url: '/api/tasks?tz=America/Chicago', headers: { cookie },
     });
     expect((res.json() as TasksResponse).tasks[0]!.data.due).toBe('2026-12-22');
+  });
+
+  // The edit form loads a task from GET /api/tasks/:uid and saves what it got, so
+  // a due filled in here in the wrong zone would be written to the server.
+  it('get one: a dateless recurring task gets the local today as its due', async () => {
+    vi.setSystemTime(new Date('2026-12-23T03:30:00Z')); // 21:30 CST on the 22nd
+    const ics = [
+      'BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//test//EN', 'BEGIN:VTODO', 'UID:r1',
+      'DTSTAMP:20261201T000000Z', 'SUMMARY:daily', 'RRULE:FREQ=DAILY', 'END:VTODO',
+      'END:VCALENDAR',
+    ].join('\r\n');
+    upsertEntry(cacheDb, parseEntry(ics, `${COL}r1.ics`, COL, USER, '"e"')!);
+    const res = await app.inject({
+      method: 'GET', url: '/api/tasks/r1?tz=America/Chicago', headers: { cookie },
+    });
+    expect((res.json() as Task).data.due).toBe('2026-12-22');
   });
 });

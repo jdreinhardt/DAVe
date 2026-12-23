@@ -13,7 +13,7 @@ export async function fetchTasks(params?: TasksQueryParams): Promise<TasksRespon
 }
 
 export async function fetchTask(uid: string): Promise<Task> {
-  return apiFetch<Task>(`/api/tasks/${encodeURIComponent(uid)}`);
+  return apiFetch<Task>(`/api/tasks/${encodeURIComponent(uid)}?${tzQuery()}`);
 }
 
 export async function createTask(data: TaskJson): Promise<TaskWriteResponse> {
