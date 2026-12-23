@@ -1484,16 +1484,22 @@ export interface TaskWriteResult {
   rawIcs: string;
 }
 
+/**
+ * `baseIcs` builds the new object from an existing one (a move, or a recurring
+ * task's completed copy) so that what DAVe doesn't edit (TZIDs and their
+ * VTIMEZONEs, X- properties) carries over instead of being rebuilt from TaskJson.
+ */
 export async function createTask(
   session: SessionData,
   collectionUrl: string,
   data: TaskJson,
   _config: Config,
+  baseIcs?: string,
 ): Promise<TaskWriteResult> {
   assertDavTarget(collectionUrl);
   const uid = data.uid || crypto.randomUUID();
   const taskData: TaskJson = { ...data, uid };
-  const icsStr = serializeIcalTask(taskData);
+  const icsStr = serializeIcalTask(taskData, baseIcs);
   const url = `${collectionUrl.replace(/\/$/, '')}/${encodeSegment(uid)}.ics`;
 
   const res = await davFetch(url, {
@@ -1752,16 +1758,18 @@ export interface JournalWriteResult {
   rawIcs: string;
 }
 
+/** `baseIcs`: as for createTask, the existing object a move copies from. */
 export async function createJournal(
   session: SessionData,
   collectionUrl: string,
   data: NoteJson,
   _config: Config,
+  baseIcs?: string,
 ): Promise<JournalWriteResult> {
   assertDavTarget(collectionUrl);
   const uid = data.uid || crypto.randomUUID();
   const entryData: NoteJson = { ...data, uid };
-  const icsStr = serializeIcalJournal(entryData);
+  const icsStr = serializeIcalJournal(entryData, baseIcs);
   const url = `${collectionUrl.replace(/\/$/, '')}/${encodeSegment(uid)}.ics`;
 
   const res = await davFetch(url, {
