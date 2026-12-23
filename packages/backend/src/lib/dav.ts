@@ -8,7 +8,7 @@ import type { DbInstance } from '../db/index.js';
 import type { Calendar, AddressBook, Contact, ContactJson, CalendarEvent, EventJson, TaskJson, NoteJson } from '@dave/shared';
 import type { RecurrenceScope, CreateAddressBookRequest, UpdateAddressBookRequest, CreateCalendarRequest, UpdateCalendarRequest } from '@dave/shared';
 import { parseVCard, serializeVCard } from './vcard.js';
-import { parseIcalEvents, serializeIcalEvent, serializeIcalTask, serializeIcalJournal, injectException, addExdate, truncateRrule, updateMasterVevent, resetTaskToNeedsAction } from './ical.js';
+import { parseIcalEvents, serializeIcalEvent, serializeIcalTask, serializeIcalJournal, injectException, addExdate, truncateRrule, updateMasterVevent, continuationBaseIcs, resetTaskToNeedsAction } from './ical.js';
 
 // Node.js 22 treats tsdav.esm.js as CJS (no "type":"module" in tsdav's package.json)
 // and fails to parse its ESM syntax. createRequire loads the proper CJS build instead.
@@ -613,15 +613,21 @@ export interface EventWriteResult {
   data: EventJson;
 }
 
+/**
+ * `baseIcs` builds the new object from an existing one (the continuation of a
+ * "this and following" edit) so its VTIMEZONEs, attendees and unknown properties
+ * carry over.
+ */
 export async function createEvent(
   session: SessionData,
   calendarId: string,
   data: EventJson,
   _config: Config,
+  baseIcs?: string,
 ): Promise<EventWriteResult> {
   const uid = data.uid || crypto.randomUUID();
   const eventData: EventJson = { ...data, uid, calendarId };
-  const icsStr = serializeIcalEvent(eventData);
+  const icsStr = serializeIcalEvent(eventData, baseIcs);
   const url = calendarObjectUrl(session, calendarId, uid);
 
   const res = await davFetch(url, {
@@ -653,8 +659,11 @@ export async function updateEvent(
 ): Promise<EventWriteResult> {
   // Strip recurrenceId — a master VEVENT must never carry RECURRENCE-ID.
   const eventData: EventJson = { ...data, calendarId, recurrenceId: null };
-  const icsStr = serializeIcalEvent(eventData);
   const url = calendarObjectUrl(session, calendarId, id);
+  // Edit the server copy in place. The PUT below still carries the client's ETag,
+  // so a copy changed since the client read it is refused (412) as before.
+  const { raw } = await fetchRawEvent(session, calendarId, id);
+  const icsStr = serializeIcalEvent(eventData, raw);
 
   const res = await davFetch(url, {
     method: 'PUT',
@@ -710,7 +719,9 @@ export async function moveEvent(
 
     const newUid = crypto.randomUUID();
     const continuationData: EventJson = { ...data, uid: newUid, calendarId: newCalendarId, recurrenceId: null };
-    const continuationResult = await createEvent(session, newCalendarId, continuationData, config);
+    const continuationResult = await createEvent(
+      session, newCalendarId, continuationData, config, continuationBaseIcs(raw, data.start, data.allDay),
+    );
 
     const result: EventWriteResult & { continuation?: EventWriteResult } = {
       id,
@@ -747,9 +758,10 @@ export async function moveEvent(
     return { id, url: newUrl, etag: newEtag, calendarId: newCalendarId, data: masterData };
   }
 
-  // Non-recurring: serialize updated event, PUT to new calendar, DELETE from old.
+  // Non-recurring: edit the server copy, PUT it to the new calendar, DELETE the old.
   const eventData: EventJson = { ...data, calendarId: newCalendarId, recurrenceId: null };
-  const icsStr = serializeIcalEvent(eventData);
+  const { raw } = await fetchRawEvent(session, oldCalendarId, id);
+  const icsStr = serializeIcalEvent(eventData, raw);
   const newUrl = calendarObjectUrl(session, newCalendarId, id);
   const putRes = await davFetch(newUrl, {
     method: 'PUT',
@@ -878,7 +890,9 @@ export async function updateEventScoped(
   // 2. Create a new event starting from this occurrence
   const newUid = crypto.randomUUID();
   const newData: EventJson = { ...data, uid: newUid, recurrenceId: null };
-  const continuationResult = await createEvent(session, calendarId, newData, _config);
+  const continuationResult = await createEvent(
+    session, calendarId, newData, _config, continuationBaseIcs(raw, data.start, data.allDay),
+  );
 
   const result: EventWriteResult & { continuation?: EventWriteResult } = {
     id,

@@ -1,11 +1,12 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import type { FastifyInstance } from 'fastify';
-import { buildIntegrationApp, loginAndGetCookie } from './setup.js';
+import { buildIntegrationApp, loginAndGetCookie, TEST_PASS, TEST_USER } from './setup.js';
 import type { CalendarEvent, EventJson } from '@dave/shared';
 
 let app: FastifyInstance;
 let cookie: string;
 let calendarId: string;
+let calendarUrl: string;
 
 beforeAll(async () => {
   app = await buildIntegrationApp();
@@ -13,9 +14,10 @@ beforeAll(async () => {
 
   // Find the seeded calendar
   const calRes = await app.inject({ method: 'GET', url: '/api/calendars', headers: { cookie } });
-  const cals = calRes.json() as Array<{ id: string }>;
+  const cals = calRes.json() as Array<{ id: string; url: string }>;
   if (!cals.length) throw new Error('No calendars found — is the DAV server seeded?');
   calendarId = cals[0]!.id;
+  calendarUrl = cals[0]!.url;
 });
 
 afterAll(async () => {
@@ -111,6 +113,170 @@ describe('events CRUD', () => {
       headers: { cookie },
     });
     expect(deleteRes.statusCode).toBe(204);
+  });
+});
+
+describe('events are edited in place on the server', () => {
+  // Written straight to the server, as another client would: a Chicago weekly
+  // series with its VTIMEZONE (DST rules), a deleted occurrence, an attendee and an
+  // unknown property. Saving through DAVe must keep all of it. (No RDATE: Baikal's
+  // time-range query skips a series that has both RRULE and RDATE, with or without
+  // DAVe; the unit tests cover RDATE.)
+  const davAuth = {
+    authorization: `Basic ${Buffer.from(`${TEST_USER}:${TEST_PASS}`).toString('base64')}`,
+  };
+  const VTZ = [
+    'BEGIN:VTIMEZONE',
+    'TZID:America/Chicago',
+    'BEGIN:DAYLIGHT',
+    'TZOFFSETFROM:-0600',
+    'TZOFFSETTO:-0500',
+    'TZNAME:CDT',
+    'DTSTART:19700308T020000',
+    'RRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=2SU',
+    'END:DAYLIGHT',
+    'BEGIN:STANDARD',
+    'TZOFFSETFROM:-0500',
+    'TZOFFSETTO:-0600',
+    'TZNAME:CST',
+    'DTSTART:19701101T020000',
+    'RRULE:FREQ=YEARLY;BYMONTH=11;BYDAY=1SU',
+    'END:STANDARD',
+    'END:VTIMEZONE',
+  ];
+  const seed = (uid: string) =>
+    [
+      'BEGIN:VCALENDAR',
+      'VERSION:2.0',
+      'PRODID:-//integration//EN',
+      ...VTZ,
+      'BEGIN:VEVENT',
+      `UID:${uid}`,
+      'DTSTAMP:20260101T000000Z',
+      'SUMMARY:Weekly standup',
+      'DTSTART;TZID=America/Chicago:20260105T090000',
+      'DTEND;TZID=America/Chicago:20260105T093000',
+      'RRULE:FREQ=WEEKLY;BYDAY=MO',
+      'EXDATE;TZID=America/Chicago:20260112T090000',
+      'ATTENDEE;CN=Bob;PARTSTAT=ACCEPTED:mailto:bob@example.com',
+      'X-DAVE-PROBE:keep me',
+      'END:VEVENT',
+      'END:VCALENDAR',
+      '',
+    ].join('\r\n');
+
+  const objectUrl = (uid: string) => `${calendarUrl.replace(/\/?$/, '/')}${uid}.ics`;
+  const readRaw = async (uid: string) => {
+    const res = await fetch(objectUrl(uid), { headers: davAuth });
+    expect(res.status).toBe(200);
+    return (await res.text()).replace(/\r\n[ \t]/g, '');
+  };
+  const occurrences = async (day: string) => {
+    const res = await app.inject({
+      method: 'GET',
+      url: `/api/calendars/${calendarId}/events?start=${day}T00:00:00Z&end=${day}T23:59:59Z`,
+      headers: { cookie },
+    });
+    return res.json() as CalendarEvent[];
+  };
+
+  it('"edit all" keeps the zone, deleted occurrences, attendees and X- properties', async () => {
+    const uid = `inplace-all-${Date.now()}`;
+    const put = await fetch(objectUrl(uid), {
+      method: 'PUT',
+      headers: { ...davAuth, 'content-type': 'text/calendar; charset=utf-8' },
+      body: seed(uid),
+    });
+    expect(put.ok).toBe(true);
+
+    const [jan19] = (await occurrences('2026-01-19')).filter((e) => e.data.uid === uid);
+    const res = await app.inject({
+      method: 'PUT',
+      url: `/api/events/${jan19!.id}`,
+      headers: { cookie },
+      payload: {
+        data: { ...jan19!.data, summary: 'Renamed standup' },
+        etag: jan19!.etag,
+        scope: 'all',
+      },
+    });
+    expect(res.statusCode).toBe(200);
+
+    const raw = await readRaw(uid);
+    expect(raw).toContain('SUMMARY:Renamed standup');
+    expect(raw).toContain('DTSTART;TZID=America/Chicago:20260105T090000');
+    expect(raw).toContain('EXDATE;TZID=America/Chicago:20260112T090000');
+    expect(raw).toContain('X-DAVE-PROBE:keep me');
+    expect(raw).toMatch(/ATTENDEE;[^\r\n]*mailto:bob@example\.com/);
+    expect(raw).toContain('BEGIN:DAYLIGHT');
+
+    expect((await occurrences('2026-01-12')).filter((e) => e.data.uid === uid)).toEqual([]);
+    const july = (await occurrences('2026-07-06')).filter((e) => e.data.uid === uid);
+    expect(july.map((e) => e.data.start)).toEqual(['2026-07-06T14:00:00.000Z']); // 09:00 CDT
+
+    await fetch(objectUrl(uid), { method: 'DELETE', headers: davAuth });
+  });
+
+  it('a new zoned weekly event keeps its wall time across DST', async () => {
+    const uid = `inplace-new-${Date.now()}`;
+    const res = await app.inject({
+      method: 'POST',
+      url: `/api/calendars/${calendarId}/events`,
+      headers: { cookie },
+      payload: {
+        data: {
+          ...simpleEvent(uid, 'New weekly'),
+          start: '2026-01-05T15:00:00.000Z', // 09:00 CST
+          end: '2026-01-05T15:30:00.000Z',
+          tzid: 'America/Chicago',
+          recurrenceRule: { freq: 'WEEKLY', raw: 'FREQ=WEEKLY;BYDAY=MO' },
+        },
+      },
+    });
+    expect(res.statusCode).toBe(201);
+    expect(await readRaw(uid)).toContain('BEGIN:DAYLIGHT');
+    const july = (await occurrences('2026-07-06')).filter((e) => e.data.uid === uid);
+    expect(july.map((e) => e.data.start)).toEqual(['2026-07-06T14:00:00.000Z']); // 09:00 CDT
+    await fetch(objectUrl(uid), { method: 'DELETE', headers: davAuth });
+  });
+
+  it('editing a single event keeps its unknown properties', async () => {
+    const uid = `inplace-one-${Date.now()}`;
+    const ics = seed(uid)
+      .split('\r\n')
+      .filter((l) => !/^(RRULE:FREQ=WEEKLY|EXDATE)/.test(l))
+      .join('\r\n');
+    const put = await fetch(objectUrl(uid), {
+      method: 'PUT',
+      headers: { ...davAuth, 'content-type': 'text/calendar; charset=utf-8' },
+      body: ics,
+    });
+    expect(put.ok).toBe(true);
+    const [ev] = (await occurrences('2026-01-05')).filter((e) => e.data.uid === uid);
+    const res = await app.inject({
+      method: 'PUT',
+      url: `/api/events/${ev!.id}`,
+      headers: { cookie },
+      payload: {
+        data: { ...ev!.data, start: '2026-07-06T14:00:00.000Z', end: '2026-07-06T14:30:00.000Z' },
+        etag: ev!.etag,
+      },
+    });
+    expect(res.statusCode).toBe(200);
+    const raw = await readRaw(uid);
+    expect(raw).toContain('DTSTART;TZID=America/Chicago:20260706T090000');
+    expect(raw).toContain('X-DAVE-PROBE:keep me');
+    expect(raw).toMatch(/ATTENDEE;[^\r\n]*mailto:bob@example\.com/);
+
+    // A stale ETag is still refused.
+    const stale = await app.inject({
+      method: 'PUT',
+      url: `/api/events/${ev!.id}`,
+      headers: { cookie },
+      payload: { data: ev!.data, etag: ev!.etag },
+    });
+    expect(stale.statusCode).toBe(412);
+    await fetch(objectUrl(uid), { method: 'DELETE', headers: davAuth });
   });
 });
 
