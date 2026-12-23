@@ -1,5 +1,5 @@
 import fs from 'fs';
-import { test as setup } from '@playwright/test';
+import { test as setup, expect } from '@playwright/test';
 import { AUTH_STATE_PATH, formLogin } from './helpers';
 
 /**
@@ -20,7 +20,25 @@ import { AUTH_STATE_PATH, formLogin } from './helpers';
  * form never navigates, and setup times out, which reads like a product bug
  * rather than a spent budget.
  */
+/**
+ * The global cap a run needs. One run makes about a thousand requests from one
+ * IP in seconds, which is the backend's default per-minute cap (RATE_LIMIT_MAX),
+ * so against a default app requests past the cap answer 429 and whichever tests
+ * land there fail at random. Checked up front so that shows up as one clear
+ * failure instead of flakiness.
+ */
+const MIN_RATE_LIMIT = 10_000;
+
 setup('authenticate', async ({ page, playwright, baseURL }) => {
+  const probe = await playwright.request.newContext({ baseURL });
+  const limit = Number((await probe.get('/healthz')).headers()['x-ratelimit-limit']);
+  await probe.dispose();
+  expect(
+    limit,
+    `The app's RATE_LIMIT_MAX is ${limit}; start it with RATE_LIMIT_MAX=${MIN_RATE_LIMIT} ` +
+      '(see docs/CONTRIBUTING.md, "E2E tests")',
+  ).toBeGreaterThanOrEqual(MIN_RATE_LIMIT);
+
   if (fs.existsSync(AUTH_STATE_PATH)) {
     const api = await playwright.request.newContext({
       baseURL,

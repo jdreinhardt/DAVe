@@ -162,6 +162,7 @@ All configuration is via environment variables. Copy `.env.example` to `.env` an
 | `BIND_ADDRESS` | No | `0.0.0.0` | Address to bind |
 | `TRUST_PROXY` | No | `0` | Set to `1` when running behind a reverse proxy — enables `Secure` cookies and reads the client IP from `X-Forwarded-For` (used for login rate limiting). A startup warning is logged if this is unset in production; **required** when `OIDC_ISSUER_URL` is set in production. |
 | `TRUST_PROXY_IPS` | No | `loopback,uniquelocal` | Which proxies may set `X-Forwarded-For` — comma-separated IPs, CIDRs, or `loopback` / `linklocal` / `uniquelocal`. Ignored unless `TRUST_PROXY=1`. Only needs setting if your proxy arrives from a public address, or to tighten the default. See [Reverse proxies and client IPs](#reverse-proxies-and-client-ips). |
+| `RATE_LIMIT_MAX` | No | `1000` | Requests per minute per client IP across the app, a backstop against floods. Raise it if many users share one address (e.g. behind a proxy without `TRUST_PROXY=1`, where every request appears to come from the proxy). The login limit (10 attempts per 15 minutes per IP) is separate and fixed. |
 | `DATA_DIR` | No | `/data` | Directory for the SQLite session and cache databases |
 | `SYNC_INTERVAL_SECONDS` | No | `60` | How often the background worker polls the server for changes to tasks, notes, and journals |
 | `MAX_CACHED_ENTRIES_PER_USER` | No | `10000` | Safety cap on cached task/note/journal entries per user |
@@ -624,7 +625,7 @@ docker-compose.dev.yml       Dev compose (app + hot reload)
 - **Sessions:** server-side in SQLite (`/data/sessions.sqlite`), credentials AES-256-GCM encrypted (HKDF-SHA256 key from `SESSION_SECRET`, per-record salt)
 - **Sync cache:** separate SQLite file (`/data/cache.db`) with FTS5 full-text search; stores normalized tasks, notes, and journals for responsive querying. Content is stored unencrypted — see [Data at rest](#data-at-rest)
 - **Sync worker:** background process that runs `sync-collection` against each VTODO/VJOURNAL collection every `SYNC_INTERVAL_SECONDS`; writes are immediately reflected in the cache without waiting for the next poll
-- **Rate limiting:** login is throttled to 10 attempts / 15 min per IP, with a looser global cap as a backstop; client IPs come from `X-Forwarded-For` only when `TRUST_PROXY=1`
+- **Rate limiting:** login is throttled to 10 attempts / 15 min per IP, with a looser global cap (`RATE_LIMIT_MAX`, 1000 requests/min per IP) as a backstop; client IPs come from `X-Forwarded-For` only when `TRUST_PROXY=1`
 
 ---
 

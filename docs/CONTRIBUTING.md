@@ -75,11 +75,16 @@ opts in via `DAV_OIDC_URL` and skips during the password-mode runs, so `test:int
 ### E2E tests (Playwright)
 
 ```bash
-npm run dev &                        # app must be running on localhost:3000
+RATE_LIMIT_MAX=10000 npm run dev &  # app must be running on localhost:3000
 npx playwright install --with-deps  # first run only
 npm run test:e2e
 npm run test:e2e:ui                  # interactive mode
 ```
+
+Start the app with `RATE_LIMIT_MAX=10000` however you run it. A full run makes about a thousand
+requests from one IP within seconds, which is the default per-minute cap, so against a default app
+random tests fail with 429s. Setup checks the app's limit first and stops with a clear message if
+it's too low. The login throttle stays at 10 attempts per 15 minutes either way.
 
 OIDC sign-in is a separate Playwright project, because OIDC mode disables password login and so
 cannot share an app instance with the suite above. It runs against a second DAVe on port 3500:

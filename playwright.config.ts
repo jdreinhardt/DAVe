@@ -88,7 +88,8 @@ export default defineConfig({
         command: `docker compose -f ${stack.composeFile} up --wait && node packages/backend/dist/server.js`,
         url: 'http://localhost:3000/healthz',
         timeout: 120_000,
-        env: { DAV_BASE_URL: stack.davBaseUrl },
+        // RATE_LIMIT_MAX: the suite outruns the default cap; see test/e2e/auth.setup.ts.
+        env: { DAV_BASE_URL: stack.davBaseUrl, RATE_LIMIT_MAX: '10000' },
       }
     : undefined,
 });
