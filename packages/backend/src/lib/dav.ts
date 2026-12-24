@@ -687,12 +687,15 @@ export async function updateEvent(
 /**
  * Move an event from one calendar to another, applying any edits in the same operation.
  *
- * scope=undefined / non-recurring: serialize updated ICS, PUT to new calendar, DELETE from old.
- * scope='all':  fetch raw ICS from old calendar, update master VEVENT, PUT to new, DELETE old.
+ * scope=undefined / non-recurring: edit the stored copy, PUT it to the new calendar, DELETE the old.
+ * scope='all':  update the stored copy's master VEVENT, PUT to new, DELETE old.
  * scope='following': truncate original series in old calendar, create continuation in new calendar.
  * scope='this': moving a single exception between CalDAV calendars is not meaningful — the
  *               calendar change is silently ignored and the exception is injected into the
  *               original calendar as usual.
+ *
+ * A copy changed since the client loaded it (a stale `etag`) is refused (412) before
+ * anything is written.
  */
 export async function moveEvent(
   session: SessionData,
@@ -712,10 +715,11 @@ export async function moveEvent(
 
   if (scope === 'following') {
     // Truncate the original series in the old calendar; create the continuation in the new one.
-    const { raw, etag: freshEtag } = await fetchRawEvent(session, oldCalendarId, id);
+    // The truncation carries the client's ETag and goes first, so a stale move writes nothing.
+    const { raw } = await fetchRawEvent(session, oldCalendarId, id);
     const truncatedIcs = truncateRrule(raw, data.start, data.allDay);
     const oldUrl = calendarObjectUrl(session, oldCalendarId, id);
-    const truncatedEtag = await putRawIcs(session, oldUrl, truncatedIcs, freshEtag);
+    const truncatedEtag = await putRawIcs(session, oldUrl, truncatedIcs, etag);
 
     const newUid = crypto.randomUUID();
     const continuationData: EventJson = { ...data, uid: newUid, calendarId: newCalendarId, recurrenceId: null };
@@ -734,35 +738,63 @@ export async function moveEvent(
     return result;
   }
 
+  const { raw, etag: storedEtag } = await fetchRawEvent(session, oldCalendarId, id);
+  assertEtagCurrent(etag, storedEtag);
+  const newUrl = calendarObjectUrl(session, newCalendarId, id);
+
   if (scope === 'all') {
-    // Fetch raw from old calendar, rewrite master VEVENT, PUT to new calendar, then DELETE old.
+    // Rewrite the master VEVENT of the stored series, keeping its exceptions.
     const masterData: EventJson = { ...data, calendarId: newCalendarId, recurrenceId: null };
-    const { raw, etag: freshEtag } = await fetchRawEvent(session, oldCalendarId, id);
     const updatedIcs = updateMasterVevent(raw, { ...data, calendarId: newCalendarId });
-    const newUrl = calendarObjectUrl(session, newCalendarId, id);
-    const putRes = await davFetch(newUrl, {
-      method: 'PUT',
-      headers: {
-        ...authHeadersFor(session),
-        'Content-Type': 'text/calendar; charset=utf-8',
-        'If-None-Match': '*',
-      },
-      body: updatedIcs,
-    });
-    if (!putRes.ok) {
-      const body = await putRes.text().catch(() => '');
-      throw Object.assign(new Error(`PUT failed: ${putRes.status}`), { statusCode: putRes.status, body });
-    }
-    const newEtag = putRes.headers.get('ETag') ?? freshEtag;
-    await deleteEvent(session, oldCalendarId, id, freshEtag, config);
+    const newEtag = await relocateEvent(
+      session,
+      newUrl,
+      updatedIcs,
+      oldCalendarId,
+      id,
+      etag,
+      config,
+    );
     return { id, url: newUrl, etag: newEtag, calendarId: newCalendarId, data: masterData };
   }
 
-  // Non-recurring: edit the server copy, PUT it to the new calendar, DELETE the old.
+  // Non-recurring: edit the server copy in place.
   const eventData: EventJson = { ...data, calendarId: newCalendarId, recurrenceId: null };
-  const { raw } = await fetchRawEvent(session, oldCalendarId, id);
   const icsStr = serializeIcalEvent(eventData, raw);
-  const newUrl = calendarObjectUrl(session, newCalendarId, id);
+  const newEtag = await relocateEvent(session, newUrl, icsStr, oldCalendarId, id, etag, config);
+  return { id, url: newUrl, etag: newEtag, calendarId: newCalendarId, data: eventData };
+}
+
+/**
+ * Refuses (412) a move of a copy that changed after the client loaded it. A move's
+ * first write goes to the new calendar, where the client's ETag protects nothing, so
+ * it is checked here, before anything is written.
+ *
+ * The comparison is weak (RFC 9110 §8.8.3.2): a proxy that compresses responses may
+ * mark the GET's ETag weak while the listing's getetag stays strong, which a strict
+ * comparison would read as a change on every move. A server that sends no ETag on
+ * GET can't be checked here; the DELETE of the old copy still carries the client's.
+ */
+function assertEtagCurrent(clientEtag: string, storedEtag: string): void {
+  const opaque = (tag: string) => tag.trim().replace(/^W\//, '');
+  if (storedEtag && opaque(clientEtag) !== opaque(storedEtag)) {
+    throw Object.assign(new Error('Event changed since the client loaded it'), { statusCode: 412 });
+  }
+}
+
+/**
+ * Creates `ics` at `newUrl`, then deletes the old copy with the client's ETag.
+ * Returns the new copy's ETag.
+ */
+async function relocateEvent(
+  session: SessionData,
+  newUrl: string,
+  ics: string,
+  oldCalendarId: string,
+  id: string,
+  etag: string,
+  config: Config,
+): Promise<string> {
   const putRes = await davFetch(newUrl, {
     method: 'PUT',
     headers: {
@@ -770,15 +802,32 @@ export async function moveEvent(
       'Content-Type': 'text/calendar; charset=utf-8',
       'If-None-Match': '*',
     },
-    body: icsStr,
+    body: ics,
   });
   if (!putRes.ok) {
     const body = await putRes.text().catch(() => '');
-    throw Object.assign(new Error(`PUT failed: ${putRes.status}`), { statusCode: putRes.status, body });
+    throw Object.assign(new Error(`PUT failed: ${putRes.status}`), {
+      statusCode: putRes.status,
+      body,
+    });
   }
-  const newEtag = putRes.headers.get('ETag') ?? etag;
-  await deleteEvent(session, oldCalendarId, id, etag, config);
-  return { id, url: newUrl, etag: newEtag, calendarId: newCalendarId, data: eventData };
+  const newEtag = putRes.headers.get('ETag');
+  try {
+    await deleteEvent(session, oldCalendarId, id, etag, config);
+  } catch (e) {
+    // Another client changed the old copy since the check above: take the new copy
+    // back out, so the move fails with the event where it was rather than in both
+    // calendars. Only on a 412, which proves the old copy is still there; after any
+    // other failure the DELETE may have gone through, and the new copy is all that's left.
+    if ((e as { statusCode?: number }).statusCode === 412) {
+      await davFetch(newUrl, {
+        method: 'DELETE',
+        headers: { ...authHeadersFor(session), ...(newEtag ? { 'If-Match': newEtag } : {}) },
+      }).catch(() => undefined);
+    }
+    throw e;
+  }
+  return newEtag ?? etag;
 }
 
 export async function deleteEvent(
@@ -873,24 +922,25 @@ export async function updateEventScoped(
     // Keep data.recurrenceId — updateMasterVevent needs the occurrence's
     // original start to compute the time shift the user made.
     const masterData: EventJson = { ...data, recurrenceId: null };
-    const { raw, etag: freshEtag } = await fetchRawEvent(session, calendarId, id);
+    const { raw } = await fetchRawEvent(session, calendarId, id);
     const updatedIcs = updateMasterVevent(raw, data);
-    const newEtag = await putRawIcs(session, url, updatedIcs, freshEtag);
+    const newEtag = await putRawIcs(session, url, updatedIcs, etag);
     return { id, url, etag: newEtag, calendarId, data: masterData };
   }
 
   if (scope === 'this') {
-    const { raw, etag: freshEtag } = await fetchRawEvent(session, calendarId, id);
+    const { raw } = await fetchRawEvent(session, calendarId, id);
     const modifiedIcs = injectException(raw, data);
-    const newEtag = await putRawIcs(session, url, modifiedIcs, freshEtag);
+    const newEtag = await putRawIcs(session, url, modifiedIcs, etag);
     return { id, url, etag: newEtag, calendarId, data };
   }
 
   // scope === 'following'
-  // 1. Truncate the original series
-  const { raw, etag: freshEtag } = await fetchRawEvent(session, calendarId, id);
+  // 1. Truncate the original series. This goes first, so a stale ETag (412)
+  //    stops the save before the continuation exists.
+  const { raw } = await fetchRawEvent(session, calendarId, id);
   const truncatedIcs = truncateRrule(raw, data.start, data.allDay);
-  const newEtag = await putRawIcs(session, url, truncatedIcs, freshEtag);
+  const newEtag = await putRawIcs(session, url, truncatedIcs, etag);
 
   // 2. Create a new event starting from this occurrence
   const newUid = crypto.randomUUID();
@@ -932,7 +982,7 @@ export async function deleteEventScoped(
     return;
   }
 
-  const { raw, etag: freshEtag } = await fetchRawEvent(session, calendarId, id);
+  const { raw } = await fetchRawEvent(session, calendarId, id);
   const url = calendarObjectUrl(session, calendarId, id);
 
   let modifiedIcs: string;
@@ -943,7 +993,7 @@ export async function deleteEventScoped(
     modifiedIcs = truncateRrule(raw, occurrenceIso, allDay);
   }
 
-  await putRawIcs(session, url, modifiedIcs, freshEtag);
+  await putRawIcs(session, url, modifiedIcs, etag);
 }
 
 // ── Collection management (create / update / delete) ──────────────────────────

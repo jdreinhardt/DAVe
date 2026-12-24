@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import { buildIntegrationApp, loginAndGetCookie, TEST_PASS, TEST_USER } from './setup.js';
 import type { CalendarEvent, EventJson } from '@dave/shared';
@@ -500,5 +500,172 @@ describe('event alarms', () => {
       url: `/api/events/${created.id}?etag=${encodeURIComponent(after.etag)}&calendarId=${encodeURIComponent(calendarId)}`,
       headers: { cookie },
     });
+  });
+});
+
+describe('a write with an ETag another client has since changed', () => {
+  // DAVe loads an occurrence, another client then edits the event on the server,
+  // and the user acts on what DAVe loaded. Every path, scoped or not, has to answer
+  // 412 and leave the server as the other client left it: no overwrite, no
+  // continuation series, no copy in another calendar. Each test gets its own two
+  // calendars, so "nothing else exists" is checkable and nothing outlives the test.
+  const davAuth = {
+    authorization: `Basic ${Buffer.from(`${TEST_USER}:${TEST_PASS}`).toString('base64')}`,
+  };
+  const UID = 'stale-etag-probe';
+  const WEEKLY = 'RRULE:FREQ=WEEKLY';
+  let src: { id: string; url: string };
+  let dst: { id: string; url: string };
+
+  const series = (summary: string, rrule: string) =>
+    [
+      'BEGIN:VCALENDAR',
+      'VERSION:2.0',
+      'PRODID:-//integration//EN',
+      'BEGIN:VEVENT',
+      `UID:${UID}`,
+      'DTSTAMP:20260101T000000Z',
+      `SUMMARY:${summary}`,
+      'DTSTART:20260105T150000Z',
+      'DTEND:20260105T153000Z',
+      ...(rrule ? [rrule] : []),
+      'END:VEVENT',
+      'END:VCALENDAR',
+      '',
+    ].join('\r\n');
+  const objectUrl = () => `${src.url.replace(/\/?$/, '/')}${UID}.ics`;
+  const putRaw = async (ics: string) => {
+    const res = await fetch(objectUrl(), {
+      method: 'PUT',
+      headers: { ...davAuth, 'content-type': 'text/calendar; charset=utf-8' },
+      body: ics,
+    });
+    expect(res.ok).toBe(true);
+  };
+  const list = async (calId: string, day: string) => {
+    const res = await app.inject({
+      method: 'GET',
+      url: `/api/calendars/${calId}/events?start=${day}T00:00:00Z&end=${day}T23:59:59Z`,
+      headers: { cookie },
+    });
+    expect(res.statusCode).toBe(200);
+    return res.json() as CalendarEvent[];
+  };
+  const createCalendar = async (displayName: string) => {
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/calendars',
+      headers: { cookie },
+      payload: { displayName, color: '#00aa00', components: ['VEVENT'] },
+    });
+    expect(res.statusCode).toBe(201);
+    return (res.json() as Array<{ id: string; url: string; displayName: string }>).find(
+      (c) => c.displayName === displayName,
+    )!;
+  };
+
+  /**
+   * Loads the occurrence on `day` through DAVe, after which "another client" retitles
+   * the event. Returns it carrying the ETag DAVe loaded, now stale.
+   */
+  const staleOccurrence = async (day: string, rrule = WEEKLY) => {
+    await putRaw(series('Original', rrule));
+    const [occ] = await list(src.id, day);
+    expect(occ?.data.uid).toBe(UID);
+    await putRaw(series('Changed elsewhere', rrule));
+    return occ!;
+  };
+
+  /** The server copy is exactly what the other client wrote, and nothing new exists. */
+  const expectUntouched = async (rrule = WEEKLY) => {
+    const res = await fetch(objectUrl(), { headers: davAuth });
+    expect(res.status).toBe(200);
+    const raw = await res.text();
+    expect(raw).toContain('SUMMARY:Changed elsewhere');
+    if (rrule) expect(raw).toContain(rrule);
+    expect(raw).not.toMatch(/EXDATE|RECURRENCE-ID|UNTIL=/);
+    for (const day of ['2026-01-05', '2026-01-19']) {
+      expect((await list(src.id, day)).every((e) => e.data.uid === UID)).toBe(true);
+      expect(await list(dst.id, day)).toEqual([]);
+    }
+  };
+
+  const update = (occ: CalendarEvent, payload: Record<string, unknown>) =>
+    app.inject({
+      method: 'PUT',
+      url: `/api/events/${occ.id}`,
+      headers: { cookie },
+      payload: { data: { ...occ.data, summary: 'Stale edit' }, etag: occ.etag, ...payload },
+    });
+  const moveTo = (occ: CalendarEvent, scope: string | undefined) =>
+    update(occ, {
+      data: { ...occ.data, summary: 'Moved', calendarId: dst.id },
+      oldCalendarId: src.id,
+      scope,
+    });
+
+  beforeEach(async () => {
+    const tag = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    src = await createCalendar(`Stale source ${tag}`);
+    dst = await createCalendar(`Stale target ${tag}`);
+  });
+
+  afterEach(async () => {
+    for (const cal of [src, dst]) {
+      if (cal)
+        await app.inject({
+          method: 'DELETE',
+          url: `/api/calendars/${cal.id}`,
+          headers: { cookie },
+        });
+    }
+  });
+
+  it.each(['all', 'this', 'following'] as const)('a "%s" edit answers 412', async (scope) => {
+    // The 19th, so "following" would truncate the series and start a new one.
+    const occ = await staleOccurrence('2026-01-19');
+    const res = await update(occ, { scope });
+    expect(res.statusCode).toBe(412);
+    await expectUntouched();
+  });
+
+  it.each(['this', 'following'] as const)('a "%s" delete answers 412', async (scope) => {
+    const occ = await staleOccurrence('2026-01-19');
+    const res = await app.inject({
+      method: 'DELETE',
+      url:
+        `/api/events/${occ.id}?etag=${encodeURIComponent(occ.etag)}` +
+        `&calendarId=${encodeURIComponent(src.id)}&scope=${scope}` +
+        `&recurrenceId=${encodeURIComponent(occ.data.recurrenceId ?? occ.data.start)}`,
+      headers: { cookie },
+    });
+    expect(res.statusCode).toBe(412);
+    await expectUntouched();
+  });
+
+  it.each([
+    ['a single event', undefined, '', '2026-01-05'],
+    ['"all" of a series', 'all', WEEKLY, '2026-01-19'],
+    ['"following" of a series', 'following', WEEKLY, '2026-01-19'],
+  ] as const)('a move of %s to another calendar answers 412', async (_, scope, rrule, day) => {
+    const occ = await staleOccurrence(day, rrule);
+    const res = await moveTo(occ, scope);
+    expect(res.statusCode).toBe(412);
+    await expectUntouched(rrule);
+  });
+
+  it.each([
+    ['a single event', undefined, ''],
+    ['"all" of a series', 'all', WEEKLY],
+  ] as const)('a move of %s with a current ETag still goes through', async (_, scope, rrule) => {
+    // A move compares the ETag the client listed (REPORT getetag) with the stored
+    // copy's (GET's ETag header): if a server's two ever differed, every move
+    // there would be refused as stale.
+    await putRaw(series('Original', rrule));
+    const [occ] = await list(src.id, '2026-01-05');
+    const res = await moveTo(occ!, scope);
+    expect(res.statusCode).toBe(200);
+    expect((await list(dst.id, '2026-01-05')).map((e) => e.data.summary)).toEqual(['Moved']);
+    expect(await list(src.id, '2026-01-05')).toEqual([]);
   });
 });
