@@ -155,4 +155,51 @@ describe('task alarms keep what DAVe does not model (#41)', () => {
 
     await fetch(objectUrl(uid), { method: 'DELETE', headers: davAuth });
   });
+
+  // #39: an empty alarm list used to mean "not sent", so removing every alarm
+  // kept them all. The list carries alarms, so writes from it can send them back.
+  it('a status change made from list data keeps the alarms', async () => {
+    const uid = `task-alarms-list-${Date.now()}`;
+    const put = await fetch(objectUrl(uid), {
+      method: 'PUT',
+      headers: { ...davAuth, 'content-type': 'text/calendar; charset=utf-8' },
+      body: seed(uid),
+    });
+    expect(put.ok).toBe(true);
+    await syncAllCollectionsForUser(session, TEST_USER, getTestCacheDb(), integrationConfig);
+
+    const list = await app.inject({ method: 'GET', url: '/api/tasks?tz=UTC', headers: { cookie } });
+    expect(list.statusCode).toBe(200);
+    const fromList = (list.json() as { tasks: Task[] }).tasks.find((t) => t.uid === uid)!;
+    expect(fromList.data.alarms.map((a) => a.action)).toEqual(['AUDIO', 'DISPLAY']);
+    await save(fromList, { ...fromList.data, status: 'IN-PROCESS' });
+
+    const raw = await readRaw(uid);
+    expect(raw).toContain('STATUS:IN-PROCESS');
+    expect(raw.match(/BEGIN:VALARM/g)).toHaveLength(2);
+    expect(raw).toContain('UID:sound-alarm');
+    expect(raw).toContain('ACKNOWLEDGED:20260101T000000Z');
+
+    await fetch(objectUrl(uid), { method: 'DELETE', headers: davAuth });
+  });
+
+  it('saving an empty alarm list removes every alarm', async () => {
+    const uid = `task-alarms-clear-${Date.now()}`;
+    const put = await fetch(objectUrl(uid), {
+      method: 'PUT',
+      headers: { ...davAuth, 'content-type': 'text/calendar; charset=utf-8' },
+      body: seed(uid),
+    });
+    expect(put.ok).toBe(true);
+    await syncAllCollectionsForUser(session, TEST_USER, getTestCacheDb(), integrationConfig);
+
+    const loaded = await load(uid);
+    expect(loaded.data.alarms).toHaveLength(2);
+    await save(loaded, { ...loaded.data, alarms: [] });
+
+    expect(await readRaw(uid)).not.toContain('BEGIN:VALARM');
+    expect((await load(uid)).data.alarms).toEqual([]);
+
+    await fetch(objectUrl(uid), { method: 'DELETE', headers: davAuth });
+  });
 });
