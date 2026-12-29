@@ -10,14 +10,18 @@ import { DateInput, DateTimeInput } from './DatePicker';
 import {
   alarmActionLabel,
   alarmToDraft,
+  anchorProblem,
+  defaultTaskAnchor,
   draftToAlarm,
   formatAlarmTrigger,
   isAbsoluteTrigger,
   isPlaceholderAlarm,
   newAlarmDraft,
+  taskAnchorChoices,
+  taskAnchorDate,
   visibleAlarms,
 } from '../lib/alarms';
-import type { AlarmDraft, TriggerUnit } from '../lib/alarms';
+import type { AlarmAnchor, AlarmDraft, TaskDates, TriggerUnit } from '../lib/alarms';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -164,10 +168,19 @@ export default function TaskEditForm({
     }
   }, [rruleState, dueDateStr, dtstartStr]);
 
+  // The dates a reminder can count from, as the form has them and as loaded.
+  const dates: TaskDates = {
+    start: !!dtstartStr,
+    due: !!(dueAllDay ? dueDateStr : dueDatetimeStr),
+  };
+  const loadedDates: TaskDates = { start: !!initial.dtstart, due: !!initial.due };
+  const newAlarmAnchor = defaultTaskAnchor(dates);
+
   // ── Handlers ─────────────────────────────────────────────────────────────
 
-  const addAlarm = () =>
-    setAlarms((a) => [...a, newAlarmDraft()]);
+  const addAlarm = () => {
+    if (newAlarmAnchor) setAlarms((a) => [...a, newAlarmDraft(newAlarmAnchor)]);
+  };
 
   const removeAlarm = (i: number) =>
     setAlarms((a) => a.filter((_, idx) => idx !== i));
@@ -181,6 +194,12 @@ export default function TaskEditForm({
       return;
     }
     setSummaryError(false);
+
+    if (alarms.some((a) => anchorProblem(a, dates, loadedDates) === 'block')) {
+      // The reminders, with the error on each, are in the "More options" section.
+      setShowMore(true);
+      return;
+    }
 
     // Rebuild relations: keep all non-PARENT entries, then add PARENT if selected.
     const nonParentRelations = initial.relations.filter((r) => r.reltype !== 'PARENT');
@@ -439,11 +458,17 @@ export default function TaskEditForm({
               <button
                 type="button"
                 onClick={addAlarm}
-                className="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
+                disabled={!newAlarmAnchor}
+                className="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground disabled:opacity-50 disabled:hover:text-muted-foreground"
               >
                 <Plus size={12} /> Add reminder
               </button>
             </div>
+            {!newAlarmAnchor && (
+              <p className="text-xs text-muted-foreground mb-2">
+                Set a due or start date to add a reminder.
+              </p>
+            )}
             {alarms.map((alarm, i) =>
               // Placeholders stay in state (they're saved back) but aren't shown.
               isPlaceholderAlarm(alarm) ? null : (
@@ -452,6 +477,8 @@ export default function TaskEditForm({
                   // eslint-disable-next-line @eslint-react/no-array-index-key
                   key={i}
                   alarm={alarm}
+                  dates={dates}
+                  problem={anchorProblem(alarm, dates, loadedDates)}
                   onChange={(patch) => updateAlarm(i, patch)}
                   onRemove={() => removeAlarm(i)}
                 />
@@ -502,10 +529,33 @@ export default function TaskEditForm({
 
 function AlarmRow({
   alarm,
+  dates,
+  problem,
   onChange,
   onRemove,
 }: {
   alarm: AlarmDraft;
+  dates: TaskDates;
+  problem: 'block' | 'warn' | null;
+  onChange: (patch: Partial<AlarmDraft>) => void;
+  onRemove: () => void;
+}) {
+  return (
+    <div className="mb-2">
+      <AlarmRowFields alarm={alarm} dates={dates} onChange={onChange} onRemove={onRemove} />
+      {problem && <AnchorProblem alarm={alarm} dates={dates} problem={problem} />}
+    </div>
+  );
+}
+
+function AlarmRowFields({
+  alarm,
+  dates,
+  onChange,
+  onRemove,
+}: {
+  alarm: AlarmDraft;
+  dates: TaskDates;
   onChange: (patch: Partial<AlarmDraft>) => void;
   onRemove: () => void;
 }) {
@@ -514,12 +564,12 @@ function AlarmRow({
   if (alarm.triggerType === 'fixed' && alarm.original) {
     const { trigger, related } = alarm.original;
     return (
-      <div className="flex items-center gap-2 mb-2 text-sm text-muted-foreground">
+      <div className="flex items-center gap-2 text-sm text-muted-foreground">
         <span className="flex-1">
           {alarm.action === 'DISPLAY' ? '' : `${alarmActionLabel(alarm.action)}: `}
           {isAbsoluteTrigger(trigger)
             ? `At ${formatAlarmTrigger(trigger, fmt)} (fixed time)`
-            : formatAlarmTrigger(trigger, fmt, related)}
+            : formatAlarmTrigger(trigger, fmt, related, 'task')}
         </span>
         <button
           type="button"
@@ -534,7 +584,7 @@ function AlarmRow({
   }
 
   return (
-    <div className="flex items-center gap-2 mb-2">
+    <div className="flex items-center gap-2">
       <input
         type="number"
         min={1}
@@ -553,10 +603,18 @@ function AlarmRow({
         <option value="days">days</option>
         <option value="weeks">weeks</option>
       </select>
-      <span className="text-sm text-muted-foreground">
-        {alarm.before ? 'before' : 'after'}
-        {alarm.related === 'END' ? ' due' : ''}
-      </span>
+      <select
+        aria-label="Counts from"
+        value={alarm.related}
+        onChange={(e) => onChange({ related: e.target.value as AlarmAnchor })}
+        className="rounded-md border border-input px-2 py-1 text-sm bg-background"
+      >
+        {taskAnchorChoices(alarm.related, dates).map((a) => (
+          <option key={a} value={a}>
+            {alarm.before ? 'before' : 'after'} {a === 'END' ? 'due' : 'start'}
+          </option>
+        ))}
+      </select>
       <select
         value={alarm.action}
         onChange={(e) => onChange({ action: e.target.value as AlarmAction })}
@@ -575,5 +633,33 @@ function AlarmRow({
         <Trash2 size={14} />
       </button>
     </div>
+  );
+}
+
+/** Why a reminder has no date to count from, and how to fix it. */
+function AnchorProblem({
+  alarm,
+  dates,
+  problem,
+}: {
+  alarm: AlarmDraft;
+  dates: TaskDates;
+  problem: 'block' | 'warn';
+}) {
+  const date = taskAnchorDate(alarm.related);
+  if (problem === 'warn') {
+    return (
+      <p className="text-xs text-amber-600 dark:text-amber-400 mt-1">
+        Counts from the {date}, which this task doesn&apos;t have, so other apps may ignore it.
+      </p>
+    );
+  }
+  const other: AlarmAnchor = alarm.related === 'END' ? 'START' : 'END';
+  const canSwitch = alarm.triggerType === 'relative' && (other === 'END' ? dates.due : dates.start);
+  const fixes = canSwitch ? `, count from the ${taskAnchorDate(other)},` : ',';
+  return (
+    <p role="alert" className="text-xs text-red-500 mt-1">
+      {`Counts from the ${date}, which is empty. Set a ${date}${fixes} or remove the reminder.`}
+    </p>
   );
 }

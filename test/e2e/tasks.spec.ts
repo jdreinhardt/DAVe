@@ -1,8 +1,17 @@
 import { test, expect } from '@playwright/test';
+import type { Page } from '@playwright/test';
 import { listRow, login } from './helpers';
 
 const TASK_TITLE = 'E2E Test Task';
 const EDITED_TITLE = 'E2E Test Task Edited';
+
+/** Delete a task through the API if it exists, e.g. left over from an aborted run. */
+async function deleteTask(page: Page, uid: string): Promise<void> {
+  const res = await page.request.get(`/api/tasks/${uid}`);
+  if (!res.ok()) return;
+  const task = await res.json();
+  await page.request.delete(`/api/tasks/${uid}?etag=${encodeURIComponent(task.etag)}`);
+}
 
 test.describe('Tasks', () => {
   test.beforeEach(async ({ page }) => {
@@ -67,6 +76,10 @@ test.describe('Tasks', () => {
 
     await page.getByRole('button', { name: 'New task' }).click();
     await page.getByPlaceholder('Task title').fill(title);
+    // A reminder needs a date to count from (#42). ISO reads the same in any locale.
+    const due = page.getByLabel('Due', { exact: true });
+    await due.fill('2027-01-15');
+    await due.press('Enter');
     await page.getByRole('button', { name: 'More options' }).click();
     await page.getByRole('button', { name: 'Add reminder' }).click();
     await page.getByRole('button', { name: 'Add reminder' }).click();
@@ -93,6 +106,61 @@ test.describe('Tasks', () => {
     await page.getByLabel('Delete task').click();
     await page.getByRole('button', { name: 'Delete' }).last().click();
     await expect(listRow(page, title)).not.toBeVisible();
+  });
+
+  // #42: a new reminder was written relative to DTSTART, which a task with only a
+  // due date doesn't have, so other clients could ignore it (RFC 5545 §3.8.6.3).
+  test('a reminder on a task with only a due date counts from the due date', async ({ page }) => {
+    const uid = 'e2e-reminder-due';
+    const title = 'E2E Due Reminder Task';
+    await deleteTask(page, uid);
+
+    // Created through the API: the test is about the stored trigger, not date entry.
+    const cals = await (await page.request.get('/api/calendars')).json();
+    const list = Array.isArray(cals) ? cals : (cals.calendars ?? []);
+    const cal =
+      list.find((c: { components?: string[] }) => (c.components ?? []).includes('VTODO')) ??
+      list[0];
+    const created = await page.request.post('/api/tasks', {
+      data: {
+        data: {
+          uid,
+          summary: title,
+          description: '',
+          status: 'NEEDS-ACTION',
+          priority: null,
+          dtstart: null,
+          due: '2027-01-15',
+          completed: null,
+          percentComplete: null,
+          lastModified: null,
+          categories: [],
+          relations: [],
+          collectionUrl: cal.url,
+          alarms: [],
+          rrule: null,
+        },
+      },
+    });
+    expect(created.ok()).toBe(true);
+
+    await page.reload();
+    await listRow(page, title).click();
+    await page.getByLabel('Edit task').click();
+    await page.getByRole('button', { name: 'More options' }).click();
+    await page.getByRole('button', { name: 'Add reminder' }).click();
+    const anchor = page.getByLabel('Counts from');
+    await expect(anchor).toHaveValue('END');
+    await expect(anchor.locator('option:checked')).toHaveText('before due');
+    await page.getByRole('button', { name: 'Save' }).click();
+    await expect(page.getByPlaceholder('Task title')).not.toBeVisible();
+
+    const stored = await (await page.request.get(`/api/tasks/${uid}`)).json();
+    expect(stored.data.alarms).toEqual([
+      expect.objectContaining({ action: 'DISPLAY', trigger: '-PT15M', related: 'END' }),
+    ]);
+
+    await deleteTask(page, uid);
   });
 
   test('delete a task', async ({ page }) => {
