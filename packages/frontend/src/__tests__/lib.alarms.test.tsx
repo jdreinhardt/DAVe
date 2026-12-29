@@ -2,7 +2,13 @@ import { describe, it, expect, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
 import type { AlarmJson, TaskJson } from '@dave/shared';
 import TaskEditForm from '../components/TaskEditForm';
-import { alarmToDraft, draftToAlarm, formatAlarmTrigger, visibleAlarms } from '../lib/alarms';
+import {
+  alarmToDraft,
+  draftToAlarm,
+  formatAlarmTrigger,
+  newAlarmDraft,
+  visibleAlarms,
+} from '../lib/alarms';
 import { resolveDateFormat } from '../lib/dateFormat';
 
 vi.mock('../contexts/Settings.js', () => ({
@@ -44,6 +50,21 @@ describe('alarm drafts', () => {
     const draft = alarmToDraft(alarm);
     expect(draft.triggerType).toBe('relative');
     expect(draftToAlarm({ ...draft, n: 10 }, 'Meeting')).toEqual({ ...alarm, trigger: '-PT10M' });
+  });
+
+  // The key is how the server finds the VALARM to edit in place; without it an
+  // edited alarm is rebuilt and loses its sound, UID and X- properties.
+  it('send the key back for an edited alarm, and none for a new one', () => {
+    const relative: AlarmJson = { action: 'AUDIO', trigger: '-PT5M', description: '', key: 'u:A1' };
+    const absolute: AlarmJson = {
+      action: 'DISPLAY',
+      trigger: '2026-12-22T14:00:00.000Z',
+      description: 'Ping',
+      key: 'h:abc',
+    };
+    expect(draftToAlarm({ ...alarmToDraft(relative), n: 20 }, 'Meeting').key).toBe('u:A1');
+    expect(draftToAlarm(alarmToDraft(absolute), 'Meeting').key).toBe('h:abc');
+    expect(draftToAlarm(newAlarmDraft(), 'Meeting')).not.toHaveProperty('key');
   });
 });
 

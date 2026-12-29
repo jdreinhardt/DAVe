@@ -63,6 +63,7 @@ describe('VALARM parse', () => {
       action: 'DISPLAY',
       trigger: '2026-07-15T13:00:00.000Z',
       description: 'Ping',
+      key: expect.stringMatching(/^h:/),
     });
   });
 

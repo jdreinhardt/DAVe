@@ -77,6 +77,9 @@ export function draftToAlarm(draft: AlarmDraft, previousTitle: string): AlarmJso
     trigger: durationToIso(draft.n, draft.unit, draft.before),
     description,
     related: draft.related,
+    // An edited alarm keeps its key, so the server edits the VALARM it came from
+    // and keeps what the form doesn't show (its sound, UID, X- properties).
+    ...(draft.original?.key ? { key: draft.original.key } : {}),
   };
 }
 

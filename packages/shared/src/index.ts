@@ -220,6 +220,11 @@ export interface AlarmJson {
   // What a relative trigger counts from: the start (DTSTART) or the end (DTEND/DUE).
   // Absent means START, the RFC 5545 default; ignored for absolute triggers.
   related?: 'START' | 'END';
+  // Opaque id of the stored VALARM this alarm was read from (set by the server on
+  // read). Send it back unchanged so a save edits that VALARM in place and keeps
+  // what AlarmJson doesn't model (UID, ACKNOWLEDGED, ATTACH, X- properties, …).
+  // Absent on a new alarm.
+  key?: string;
 }
 
 export interface AttendeeJson {

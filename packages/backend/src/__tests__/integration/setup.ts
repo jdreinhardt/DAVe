@@ -13,6 +13,7 @@ import { collectionsRoutes } from '../../routes/collections.js';
 import { contactsRoutes } from '../../routes/contacts.js';
 import { eventsRoutes } from '../../routes/events.js';
 import { syncRoutes } from '../../routes/sync.js';
+import { tasksRoutes } from '../../routes/tasks.js';
 import { applySessionSchema, type DbInstance } from '../../db/index.js';
 import { applySchema } from '../../db/cache.js';
 import type { CacheDbInstance } from '../../db/cache.js';
@@ -133,6 +134,7 @@ export async function buildAppWithConfig(config: Config): Promise<FastifyInstanc
   await app.register(eventsRoutes, { config, db });
   const syncWorker = new SyncWorker(db, cacheDb, config);
   await app.register(syncRoutes, { config, db, cacheDb, syncWorker });
+  await app.register(tasksRoutes, { cacheDb, config });
   await app.ready();
   return app;
 }

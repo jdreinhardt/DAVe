@@ -498,7 +498,8 @@ describe('alarms on save', () => {
       WITH_ALARMS,
     );
     expect(valarms(edited)[0]).toContain('TRIGGER;RELATED=START:-PT30M');
-    expect(valarms(edited)[0]).not.toContain('X-WR-ALARMUID');
+    // Edited in place: the alarm keeps what the form doesn't show (#41).
+    expect(valarms(edited)[0]).toContain('X-WR-ALARMUID:first');
     expect(valarms(edited)[1]).toBe(valarms(WITH_ALARMS)[1]);
 
     const removed = serializeIcalEvent({ ...e, alarms: [e.alarms[1]!] }, WITH_ALARMS);

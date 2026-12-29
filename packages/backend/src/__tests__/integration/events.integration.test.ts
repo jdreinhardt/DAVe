@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import { buildIntegrationApp, loginAndGetCookie, TEST_PASS, TEST_USER } from './setup.js';
-import type { CalendarEvent, EventJson } from '@dave/shared';
+import type { AlarmJson, CalendarEvent, EventJson } from '@dave/shared';
 
 let app: FastifyInstance;
 let cookie: string;
@@ -342,6 +342,57 @@ describe('events are edited in place on the server', () => {
     await fetch(objectUrl(uid), { method: 'DELETE', headers: davAuth });
   });
 
+  it('an edited alarm keeps its sound, UID and X- properties', async () => {
+    const uid = `inplace-alarm-edit-${Date.now()}`;
+    const ics = seed(uid)
+      .split('\r\n')
+      .filter((l) => !/^(RRULE:FREQ=WEEKLY|EXDATE)/.test(l))
+      .flatMap((l) =>
+        l === 'END:VEVENT'
+          ? [
+              'BEGIN:VALARM',
+              'UID:sound-alarm',
+              'X-WR-ALARMUID:sound-alarm',
+              'ACTION:AUDIO',
+              'ATTACH;VALUE=URI:Chord',
+              'TRIGGER:-PT15M',
+              'ACKNOWLEDGED:20260101T000000Z',
+              'END:VALARM',
+              l,
+            ]
+          : [l],
+      )
+      .join('\r\n');
+    const put = await fetch(objectUrl(uid), {
+      method: 'PUT',
+      headers: { ...davAuth, 'content-type': 'text/calendar; charset=utf-8' },
+      body: ics,
+    });
+    expect(put.ok).toBe(true);
+    const [ev] = (await occurrences('2026-01-05')).filter((e) => e.data.uid === uid);
+    const alarms = ev!.data.alarms.map((a) => ({ ...a, trigger: '-PT5M' }));
+    const res = await app.inject({
+      method: 'PUT',
+      url: `/api/events/${ev!.id}`,
+      headers: { cookie },
+      payload: { data: { ...ev!.data, alarms }, etag: ev!.etag },
+    });
+    expect(res.statusCode).toBe(200);
+    const raw = await readRaw(uid);
+    expect(raw).not.toContain('TRIGGER:-PT15M');
+    expect(raw).toMatch(/TRIGGER(;RELATED=START)?:-PT5M/);
+    for (const line of [
+      'UID:sound-alarm',
+      'X-WR-ALARMUID:sound-alarm',
+      'ACTION:AUDIO',
+      'ATTACH:Chord',
+      'ACKNOWLEDGED:20260101T000000Z',
+    ]) {
+      expect(raw).toContain(line);
+    }
+    await fetch(objectUrl(uid), { method: 'DELETE', headers: davAuth });
+  });
+
   it('one occurrence of an all-day series moved into a time slot replaces that day', async () => {
     const uid = `inplace-allday-${Date.now()}`;
     const put = await fetch(objectUrl(uid), {
@@ -482,7 +533,10 @@ describe('event alarms', () => {
       { action: 'NONE', trigger: '1976-04-01T00:55:45.000Z', description: '' },
       { action: 'AUDIO', trigger: '-PT10M', description: '', related: 'START' },
     ];
-    expect(read.data.alarms).toEqual(expected);
+    // Each alarm also carries the opaque key of its VALARM (#41).
+    const modelled = (alarms: AlarmJson[]) => alarms.map(({ key: _key, ...a }) => a);
+    expect(read.data.alarms.every((a) => a.key)).toBe(true);
+    expect(modelled(read.data.alarms)).toEqual(expected);
 
     // Save exactly what was read back, as the edit form and a drag do.
     const updateRes = await app.inject({
@@ -493,7 +547,7 @@ describe('event alarms', () => {
     });
     expect(updateRes.statusCode).toBe(200);
     const after = await fetchAlarms();
-    expect(after.data.alarms).toEqual(expected);
+    expect(modelled(after.data.alarms)).toEqual(expected);
 
     await app.inject({
       method: 'DELETE',
