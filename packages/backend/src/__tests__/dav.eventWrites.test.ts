@@ -251,3 +251,65 @@ describe('scoped writes and moves against a copy changed elsewhere', () => {
     expect(writes().filter((w) => w.startsWith('DELETE'))).toEqual([`DELETE ${OLD_URL} "cur"`]);
   });
 });
+
+// "This and following" cuts the original series at the occurrence's own start,
+// whatever the edit did to it. Cutting at the edited start left an occurrence moved
+// later in both series (#47).
+describe('splitting a series', () => {
+  const SERIES = STORED.replace(
+    'SUMMARY:Standup',
+    'SUMMARY:Standup\r\nRRULE:FREQ=WEEKLY\r\nEXDATE:20260805T140000Z',
+  );
+  const edit: EventJson = {
+    ...data,
+    calendarId: 'home',
+    // The July 22 occurrence (14:00Z), moved an hour later.
+    start: '2026-07-22T15:00:00.000Z',
+    end: '2026-07-22T16:00:00.000Z',
+    recurrenceRule: { freq: 'WEEKLY', raw: 'FREQ=WEEKLY' },
+    recurrenceId: '2026-07-22T14:00:00.000Z',
+  };
+
+  function server() {
+    const puts = new Map<string, string>();
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      if ((init?.method ?? 'GET') === 'GET') {
+        return new Response(SERIES, { status: 200, headers: { ETag: '"cur"' } });
+      }
+      puts.set(url, String(init?.body).replace(/\r\n[ \t]/g, ''));
+      return new Response(null, { status: 201, headers: { ETag: '"v2"' } });
+    });
+    return puts;
+  }
+  const OLD_URL = 'http://dav.test/dav.php/cal/alice/home/e1.ics';
+
+  it.each([
+    [
+      'an edit',
+      () => updateEventScoped(session, 'home', 'e1', edit, '"cur"', 'following', testConfig),
+    ],
+    [
+      'a move',
+      () =>
+        moveEvent(
+          session,
+          'home',
+          'e1',
+          { ...edit, calendarId: 'work' },
+          '"cur"',
+          'following',
+          testConfig,
+        ),
+    ],
+  ])('%s ends the original before the occurrence and carries its EXDATE over', async (_, run) => {
+    const puts = server();
+    const res = (await run()) as Awaited<ReturnType<typeof updateEventScoped>> & {
+      continuation?: { id: string; url: string };
+    };
+    expect(puts.get(OLD_URL)).toContain('RRULE:FREQ=WEEKLY;UNTIL=20260722T135959Z');
+    const cont = puts.get(res.continuation!.url)!;
+    expect(cont).toContain(`UID:${res.continuation!.id}`);
+    expect(cont).toContain('DTSTART:20260722T150000Z');
+    expect(cont).toContain('EXDATE:20260805T150000Z');
+  });
+});

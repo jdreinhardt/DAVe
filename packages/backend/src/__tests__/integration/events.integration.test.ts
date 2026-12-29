@@ -440,6 +440,93 @@ describe('events are edited in place on the server', () => {
     ]);
     await fetch(objectUrl(uid), { method: 'DELETE', headers: davAuth });
   });
+
+  // "This and following" splits the series in two. The deleted and edited
+  // occurrences after the split belong to the new series, and must line up with
+  // its occurrences when the edit moves it (#47).
+  it.each([
+    [
+      'at the same time',
+      0,
+      '2026-02-02T15:00:00.000Z',
+      'EXDATE;TZID=America/Chicago:20260316T090000',
+    ],
+    [
+      'an hour later',
+      3_600_000,
+      '2026-02-02T16:00:00.000Z',
+      'EXDATE;TZID=America/Chicago:20260316T100000',
+    ],
+  ])(
+    '"this and following" %s keeps the deleted and edited occurrences after the split',
+    async (_, shift, feb2, exdate) => {
+      const uid = `split-${shift}-${Date.now()}`;
+      const body = seed(uid)
+        .replace(
+          'EXDATE;TZID=America/Chicago:20260112T090000',
+          'EXDATE;TZID=America/Chicago:20260112T090000,20260316T090000',
+        )
+        .replace(
+          'END:VEVENT\r\nEND:VCALENDAR',
+          [
+            'END:VEVENT',
+            'BEGIN:VEVENT',
+            `UID:${uid}`,
+            'DTSTAMP:20260101T000000Z',
+            'SUMMARY:Standup (moved)',
+            'RECURRENCE-ID;TZID=America/Chicago:20260706T090000',
+            'DTSTART;TZID=America/Chicago:20260706T120000',
+            'DTEND;TZID=America/Chicago:20260706T123000',
+            'END:VEVENT',
+            'END:VCALENDAR',
+          ].join('\r\n'),
+        );
+      const put = await fetch(objectUrl(uid), {
+        method: 'PUT',
+        headers: { ...davAuth, 'content-type': 'text/calendar; charset=utf-8' },
+        body,
+      });
+      expect(put.ok).toBe(true);
+
+      const [occ] = (await occurrences('2026-02-02')).filter((e) => e.data.uid === uid);
+      const res = await app.inject({
+        method: 'PUT',
+        url: `/api/events/${occ!.id}`,
+        headers: { cookie },
+        payload: {
+          data: {
+            ...occ!.data,
+            summary: 'Standup v2',
+            start: new Date(Date.parse(occ!.data.start) + shift).toISOString(),
+            end: new Date(Date.parse(occ!.data.end) + shift).toISOString(),
+          },
+          etag: occ!.etag,
+          scope: 'following',
+        },
+      });
+      expect(res.statusCode).toBe(200);
+      const newUid = (res.json() as { continuation: { id: string } }).continuation.id;
+
+      const original = await readRaw(uid);
+      expect(original).toContain('EXDATE;TZID=America/Chicago:20260112T090000');
+      expect(original).not.toContain('20260316T090000');
+      expect(original).not.toContain('RECURRENCE-ID');
+      const continuation = await readRaw(newUid);
+      expect(continuation).toContain(exdate);
+      expect(continuation).toContain('X-DAVE-PROBE:keep me');
+      expect(continuation.match(/^UID:.*$/gm)).toEqual([`UID:${newUid}`, `UID:${newUid}`]);
+
+      const ours = (e: CalendarEvent) => e.data.uid === uid || e.data.uid === newUid;
+      const on = async (day: string) =>
+        (await occurrences(day)).filter(ours).map((e) => [e.data.start, e.data.summary]);
+      expect(await on('2026-02-02')).toEqual([[feb2, 'Standup v2']]);
+      expect(await on('2026-03-16')).toEqual([]);
+      expect(await on('2026-07-06')).toEqual([['2026-07-06T17:00:00.000Z', 'Standup (moved)']]);
+
+      await fetch(objectUrl(uid), { method: 'DELETE', headers: davAuth });
+      await fetch(objectUrl(newUid), { method: 'DELETE', headers: davAuth });
+    },
+  );
 });
 
 describe('recurring event scoped operations', () => {
