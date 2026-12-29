@@ -9,7 +9,7 @@ import type {
   NoteJson,
 } from '@dave/shared';
 // crypto is available as a global in Node 19+; the import keeps older Node happy.
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { vtimezoneFromIntl } from './vtimezone.js';
 import { isValidTimeZone, wallTimeToMs } from './timeZone.js';
 
@@ -274,7 +274,25 @@ function parseValarm(valarm: any): AlarmJson | null {
   if (!trigger) return null;
 
   const description = String(valarm.getFirstPropertyValue('description') ?? '');
-  return related ? { action, trigger, description, related } : { action, trigger, description };
+  const key = alarmKey(valarm);
+  return related
+    ? { action, trigger, description, related, key }
+    : { action, trigger, description, key };
+}
+
+/**
+ * A stable id for a stored VALARM, so a save can find the component an alarm was
+ * read from: its UID (RFC 9074) when it has one, otherwise a hash of its text.
+ * The read and the save both work from the same stored copy (the server's for
+ * events, the cache's for tasks), so the hash matches unless the item changed in
+ * between, and then the ETag check refuses the save anyway.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function alarmKey(valarm: any): string {
+  const uid = String(valarm.getFirstPropertyValue('uid') ?? '').trim();
+  if (uid) return `u:${uid}`;
+  const hash = createHash('sha256').update(String(valarm.toString())).digest('base64url');
+  return `h:${hash.slice(0, 22)}`;
 }
 
 /**
@@ -479,7 +497,7 @@ function setEventTime(
 /** A trigger's moment as a comparable key: seconds for a duration, ms for an instant. */
 function triggerKey(trigger: string): string {
   const raw = trigger.trim();
-  if (/^[+-]?P/.test(raw)) {
+  if (isDurationTrigger(raw)) {
     try {
       return `d${ICAL.Duration.fromString(raw.replace(/^\+/, '')).toSeconds()}`;
     } catch {
@@ -488,6 +506,12 @@ function triggerKey(trigger: string): string {
   }
   const ms = Date.parse(raw);
   return Number.isNaN(ms) ? raw : `t${ms}`;
+}
+
+/** Do two alarms fire at the same moment: same trigger and, if relative, same RELATED? */
+function sameTrigger(a: AlarmJson, b: AlarmJson): boolean {
+  if (triggerKey(a.trigger) !== triggerKey(b.trigger)) return false;
+  return !isDurationTrigger(b.trigger) || (a.related ?? 'START') === (b.related ?? 'START');
 }
 
 /**
@@ -503,13 +527,7 @@ function alarmUnchanged(
   newSummary: string,
 ): boolean {
   if (stored.action !== sent.action) return false;
-  if (triggerKey(stored.trigger) !== triggerKey(sent.trigger)) return false;
-  if (
-    /^[+-]?P/.test(sent.trigger.trim()) &&
-    (stored.related ?? 'START') !== (sent.related ?? 'START')
-  ) {
-    return false;
-  }
+  if (!sameTrigger(stored, sent)) return false;
   const storedText = stored.description.trim();
   if (sent.description.trim() === storedText) return true;
   if (sent.description.trim() !== '') return false;
@@ -522,41 +540,98 @@ function alarmUnchanged(
 }
 
 /**
- * Write the alarm list, keeping each stored VALARM the list still carries
- * unchanged exactly as stored: its UID, ACKNOWLEDGED, ATTACH, REPEAT and X-
- * properties are things AlarmJson doesn't carry. Only new or edited alarms are
- * built from AlarmJson. Nothing is touched when nothing changed.
+ * Write the alarm list onto a VEVENT or VTODO, keeping each stored VALARM the
+ * client still sends unchanged exactly as stored: its UID, ACKNOWLEDGED, ATTACH,
+ * REPEAT/DURATION and X- properties are things AlarmJson doesn't carry. An edited
+ * alarm changes only what AlarmJson models on its original VALARM (editAlarm).
+ * Only new alarms are built from AlarmJson, and a stored alarm the list no longer
+ * has is removed. Nothing is touched when nothing changed.
+ *
+ * A sent alarm finds its VALARM by `key` (alarmKey). One without a key, or whose
+ * key no longer matches (an older client, an API caller), can still claim a
+ * stored VALARM it describes unchanged.
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-function applyAlarms(vevent: any, alarms: AlarmJson[], oldSummary: string, newSummary: string) {
+function applyAlarms(comp: any, alarms: AlarmJson[], oldSummary: string, newSummary: string) {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const stored = (vevent.getAllSubcomponents('valarm') as any[]).map((comp) => {
+  const stored = (comp.getAllSubcomponents('valarm') as any[]).map((valarm) => {
     let alarm: AlarmJson | null = null;
     try {
-      alarm = parseValarm(comp);
+      alarm = parseValarm(valarm);
     } catch {
       // unreadable: treated as gone, like a triggerless one
     }
-    return { comp, alarm, used: false };
+    return { comp: valarm, alarm, used: false };
   });
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const kept: Array<any | null> = alarms.map((sent) => {
-    const match = stored.find(
-      (s) => !s.used && s.alarm && alarmUnchanged(s.alarm, sent, oldSummary, newSummary),
-    );
-    if (!match) return null;
-    match.used = true;
-    return match.comp;
+  type Stored = (typeof stored)[number] & { alarm: AlarmJson };
+  const claim = (pred: (a: AlarmJson) => boolean): Stored | undefined => {
+    const hit = stored.find((s) => !s.used && s.alarm && pred(s.alarm));
+    if (hit) hit.used = true;
+    return hit as Stored | undefined;
+  };
+  const unchanged = (was: AlarmJson, sent: AlarmJson) =>
+    alarmUnchanged(was, sent, oldSummary, newSummary);
+
+  // Keys first, so an alarm matched by content can't take another alarm's VALARM.
+  const matched = alarms.map((sent) => (sent.key ? claim((a) => a.key === sent.key) : undefined));
+  alarms.forEach((sent, i) => {
+    matched[i] ??= claim((a) => unchanged(a, sent));
+  });
+
+  let edited = false;
+  matched.forEach((m, i) => {
+    const sent = alarms[i]!;
+    if (m && !unchanged(m.alarm, sent)) {
+      editAlarm(m.comp, m.alarm, sent, newSummary);
+      edited = true;
+    }
   });
   const untouched =
-    kept.length === stored.length && kept.every((comp, i) => comp === stored[i]!.comp);
+    !edited &&
+    matched.length === stored.length &&
+    matched.every((m, i) => m?.comp === stored[i]!.comp);
   if (untouched) return;
 
-  vevent.removeAllSubcomponents('valarm');
+  comp.removeAllSubcomponents('valarm');
   alarms.forEach((alarm, i) => {
-    if (kept[i]) vevent.addSubcomponent(kept[i]);
-    else serializeAlarm(vevent, alarm, newSummary);
+    const m = matched[i];
+    if (m) comp.addSubcomponent(m.comp);
+    else serializeAlarm(comp, alarm, newSummary);
   });
+}
+
+/**
+ * Edit a stored VALARM to match `sent`, changing only what AlarmJson models:
+ * ACTION, TRIGGER and DESCRIPTION, each only if it changed. UID, ACKNOWLEDGED,
+ * REPEAT/DURATION, RELATED-TO, X- properties and the TRIGGER's other parameters
+ * stay as they were.
+ */
+function editAlarm(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  valarm: any,
+  stored: AlarmJson,
+  sent: AlarmJson,
+  summary: string,
+): void {
+  if (stored.action !== sent.action) {
+    valarm.updatePropertyWithValue('action', sent.action);
+    // ATTACH is a sound on AUDIO and a document on EMAIL, and DISPLAY takes none;
+    // ATTENDEE and SUMMARY are EMAIL's (RFC 5545 §3.6.6). None of it means the
+    // same thing under another action.
+    valarm.removeAllProperties('attach');
+    if (sent.action !== 'EMAIL') {
+      valarm.removeAllProperties('attendee');
+      valarm.removeAllProperties('summary');
+    }
+  }
+
+  if (!sameTrigger(stored, sent)) {
+    const prop = valarm.getFirstProperty('trigger');
+    if (prop) setTrigger(prop, sent, { implicitStart: prop.getParameter('related') == null });
+    else valarm.addProperty(setTrigger(new ICAL.Property('trigger'), sent));
+  }
+
+  setTextIfChanged(valarm, 'description', alarmDescription(sent, summary));
 }
 
 /**
@@ -977,46 +1052,72 @@ function dropOccurrenceDates(vevent: any, drop: (ms: number) => boolean): void {
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-function serializeAlarm(vevent: any, alarm: AlarmJson, eventSummary: string): void {
+function serializeAlarm(comp: any, alarm: AlarmJson, summary: string): void {
   const valarm = new ICAL.Component('valarm');
   valarm.addPropertyWithValue('action', alarm.action);
+  valarm.addProperty(setTrigger(new ICAL.Property('trigger'), alarm));
+  const description = alarmDescription(alarm, summary);
+  if (description) valarm.addPropertyWithValue('description', description);
+  comp.addSubcomponent(valarm);
+}
 
-  const triggerProp = new ICAL.Property('trigger');
+/** Is this trigger an ISO 8601 duration (relative) rather than an instant? */
+function isDurationTrigger(trigger: string): boolean {
+  return /^[+-]?P/.test(trigger.trim());
+}
+
+/**
+ * Set a TRIGGER property to an AlarmJson trigger, and return it. Parameters that
+ * describe the old value (VALUE, RELATED, TZID) are reset; any others stay.
+ * `implicitStart` leaves RELATED out for a start-relative trigger, for a stored
+ * one that never had it.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function setTrigger(prop: any, alarm: AlarmJson, opts: { implicitStart?: boolean } = {}): any {
   const raw = alarm.trigger.trim();
 
-  if (/^[+-]?P/.test(raw)) {
+  if (isDurationTrigger(raw)) {
     // ISO 8601 duration (relative trigger). RELATED defaults to START (RFC 5545
     // §3.2.14), but an alarm read with RELATED=END must keep it: dropping it
     // moves the alarm by the item's length.
     const dur = ICAL.Duration.fromString(raw.replace(/^\+/, ''));
-    triggerProp.resetType('duration');
-    triggerProp.setParameter('related', alarm.related === 'END' ? 'END' : 'START');
-    triggerProp.setValue(dur);
-  } else {
-    // Absolute trigger: must be a UTC DATE-TIME (RFC 5545 §3.8.6.3). Accept an ISO
-    // instant or the iCalendar basic form (20260715T130000Z) so a value that
-    // reached the client in either shape saves; never write an unparseable one.
-    const at = new Date(
-      raw.replace(/^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z$/, '$1-$2-$3T$4:$5:$6Z'),
-    );
-    if (Number.isNaN(at.getTime())) {
-      // statusCode 400: the routes answer "Invalid request" rather than blaming
-      // the DAV server for a value the client sent.
-      throw Object.assign(new Error('Invalid alarm trigger'), { statusCode: 400 });
-    }
-    triggerProp.resetType('date-time');
-    triggerProp.setValue(ICAL.Time.fromJSDate(at, true));
+    prop.removeParameter('tzid');
+    prop.resetType('duration');
+    if (alarm.related === 'END') prop.setParameter('related', 'END');
+    else if (opts.implicitStart) prop.removeParameter('related');
+    else prop.setParameter('related', 'START');
+    prop.setValue(dur);
+    return prop;
   }
-  valarm.addProperty(triggerProp);
 
-  // DISPLAY and EMAIL require a DESCRIPTION (RFC 5545 §3.6.6); AUDIO and NONE
-  // don't, so they only carry one they were read with.
-  if (alarm.action === 'DISPLAY' || alarm.action === 'EMAIL') {
-    valarm.addPropertyWithValue('description', alarm.description || eventSummary || 'Reminder');
-  } else if (alarm.description) {
-    valarm.addPropertyWithValue('description', alarm.description);
+  // Absolute trigger: must be a UTC DATE-TIME (RFC 5545 §3.8.6.3). Accept an ISO
+  // instant or the iCalendar basic form (20260715T130000Z) so a value that
+  // reached the client in either shape saves; never write an unparseable one.
+  const at = new Date(
+    raw.replace(/^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z$/, '$1-$2-$3T$4:$5:$6Z'),
+  );
+  if (Number.isNaN(at.getTime())) {
+    // statusCode 400: the routes answer "Invalid request" rather than blaming
+    // the DAV server for a value the client sent.
+    throw Object.assign(new Error('Invalid alarm trigger'), { statusCode: 400 });
   }
-  vevent.addSubcomponent(valarm);
+  prop.removeParameter('tzid');
+  prop.removeParameter('related');
+  prop.resetType('date-time');
+  prop.setValue(ICAL.Time.fromJSDate(at, true));
+  return prop;
+}
+
+/**
+ * The DESCRIPTION an alarm is written with, or null for none. DISPLAY and EMAIL
+ * require one (RFC 5545 §3.6.6), so an empty text becomes the item's title;
+ * AUDIO and NONE don't, so they only carry one they were read with.
+ */
+function alarmDescription(alarm: AlarmJson, summary: string): string | null {
+  if (alarm.action === 'DISPLAY' || alarm.action === 'EMAIL') {
+    return alarm.description || summary || 'Reminder';
+  }
+  return alarm.description || null;
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -1577,6 +1678,7 @@ export function serializeIcalTask(task: TaskJson, rawIcs?: string): string {
   vtodo.removeAllProperties('last-modified');
   vtodo.addPropertyWithValue('last-modified', ICAL.Time.fromJSDate(new Date(), true));
 
+  const oldSummary = String(vtodo.getFirstPropertyValue('summary') ?? '');
   setPropText(vtodo, 'summary', task.summary);
   setPropText(vtodo, 'description', task.description || null);
 
@@ -1637,18 +1739,14 @@ export function serializeIcalTask(task: TaskJson, rawIcs?: string): string {
   }
   // If task.rrule is null/undefined (not sent by client), leave any existing RRULE alone.
 
-  // VALARMs: replace only when the caller provides alarms data (non-empty).
+  // VALARMs: apply only when the caller provides alarms data (non-empty).
   // An empty array on an update path means "alarms weren't included in this
   // request" (e.g. a list-response status toggle), so we leave existing
   // VALARMs intact to avoid silent data loss. The full edit form always sends
-  // the real alarm list fetched from the single-task endpoint.
+  // the real alarm list fetched from the single-task endpoint. Alarms the list
+  // still carries keep their stored VALARM (see applyAlarms).
   if (!rawIcs || (task.alarms && task.alarms.length > 0)) {
-    for (const sub of vtodo.getAllSubcomponents('valarm')) {
-      vtodo.removeSubcomponent(sub);
-    }
-    for (const alarm of task.alarms ?? []) {
-      serializeAlarm(vtodo, alarm, task.summary);
-    }
+    applyAlarms(vtodo, task.alarms ?? [], oldSummary, task.summary);
   }
 
   // Mark completed history copies of recurring tasks so they can be identified
