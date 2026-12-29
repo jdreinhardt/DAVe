@@ -24,6 +24,13 @@ export function getCacheDb(config: Config): CacheDbInstance {
   return _cacheDb;
 }
 
+/**
+ * Bump when parseEntry derives a cached column differently, so existing caches
+ * are rebuilt rather than mixing old and new readings.
+ * 1: a TZID with no VTIMEZONE in the file is read in that zone, not as floating.
+ */
+export const CACHE_VERSION = 1;
+
 /** Apply the cache schema to any DatabaseSync instance (used in tests). */
 export function applySchema(db: CacheDbInstance): void {
   db.exec('PRAGMA journal_mode = WAL');
@@ -132,4 +139,22 @@ export function applySchema(db: CacheDbInstance): void {
     db.exec('ALTER TABLE entries ADD COLUMN last_modified INTEGER');
   }
   db.exec('CREATE INDEX IF NOT EXISTS idx_entries_user_last_modified ON entries(user_id, last_modified)');
+
+  // Rows parsed by an older build keep their old values until the object's ETag
+  // changes, because sync only re-parses changed objects. When the parse changes,
+  // drop every row and every collection's sync state: the cache is disposable,
+  // and the next visit to Tasks, Notes or Journals re-seeds it from the server.
+  const { user_version: version } = db.prepare('PRAGMA user_version').get() as {
+    user_version: number;
+  };
+  if (version < CACHE_VERSION) {
+    db.exec(`
+      BEGIN;
+      DELETE FROM entries;
+      DELETE FROM collection_sync;
+      DELETE FROM collection_seeded;
+      PRAGMA user_version = ${CACHE_VERSION};
+      COMMIT;
+    `);
+  }
 }

@@ -1,4 +1,5 @@
 import { createRequire } from 'node:module';
+import { addMissingTimezones } from './ical.js';
 
 const _req = createRequire(import.meta.url);
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -114,6 +115,9 @@ export function parseEntry(
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const vcal = new ICAL.Component(jcal) as any;
+  // A TZID without its VTIMEZONE (RFC 7809) would otherwise be read as floating
+  // time, so the cached dtstart/due that drive filters and sorting would be off.
+  addMissingTimezones(vcal);
   const vtodo = vcal.getFirstSubcomponent('vtodo');
   const vjournal = vcal.getFirstSubcomponent('vjournal');
   const comp = vtodo ?? vjournal;

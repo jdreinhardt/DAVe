@@ -395,9 +395,13 @@ function zoneFor(vcal: any, tzid: string, year: number): any | null {
   return vcal.getTimeZoneByID(tzid);
 }
 
-/** Add a VTIMEZONE for each TZID the file uses but doesn't define, where Intl knows it. */
+/**
+ * Add a VTIMEZONE for each TZID the file uses but doesn't define, where Intl knows it.
+ * Call it before any date value is read: ical.js resolves a TZID when it first reads
+ * the value, so a value read earlier stays floating in the server process's zone.
+ */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-function addMissingTimezones(vcal: any): void {
+export function addMissingTimezones(vcal: any): void {
   const earliest = new Map<string, number>();
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   for (const comp of vcal.getAllSubcomponents() as any[]) {
@@ -1263,6 +1267,7 @@ export function parseVTodoToTaskJson(rawIcs: string): { uid: string; data: TaskJ
   try {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const vcal = new ICAL.Component(ICAL.parse(rawIcs) as any) as any;
+    addMissingTimezones(vcal);
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const vtodo: any = vcal.getFirstSubcomponent('vtodo');
     if (!vtodo) return null;
@@ -1373,6 +1378,7 @@ export function computeNextOccurrence(
   try {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const vcal = new ICAL.Component(ICAL.parse(rawIcs) as any);
+    addMissingTimezones(vcal);
     vtodo = vcal.getFirstSubcomponent('vtodo');
   } catch {
     return null;
@@ -1503,6 +1509,7 @@ export function parseDtstartFromVJournalIcs(rawIcs: string | null): string | nul
     const jcal: any = ICAL.parse(rawIcs);
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const vcal = new ICAL.Component(jcal) as any;
+    addMissingTimezones(vcal);
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const vjournal: any = vcal.getFirstSubcomponent('vjournal');
     if (!vjournal) return null;
@@ -1533,6 +1540,7 @@ export function parseDateStringsFromIcs(rawIcs: string | null): { dtstart: strin
     const jcal: any = ICAL.parse(rawIcs);
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const vcal = new ICAL.Component(jcal) as any;
+    addMissingTimezones(vcal);
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const vtodo: any = vcal.getFirstSubcomponent('vtodo');
     if (!vtodo) return { dtstart: null, due: null };
@@ -1705,6 +1713,7 @@ export function serializeIcalTask(task: TaskJson, rawIcs?: string): string {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const jcal: any = ICAL.parse(rawIcs);
       vcal = new ICAL.Component(jcal);
+      addMissingTimezones(vcal);
       vtodo = vcal.getFirstSubcomponent('vtodo');
     } catch {
       rawIcs = undefined; // fall through to create path
@@ -1827,8 +1836,9 @@ function setPropText(comp: any, propName: string, value: string | null): void {
  * keeping the form the property already had wherever possible, because the
  * original TZID must survive a save (AGENTS.md, "Timezones"):
  * - an unchanged value leaves the property untouched;
- * - a changed instant on a TZID property whose VTIMEZONE is in the file is
- *   written as wall time in that zone, TZID kept;
+ * - a changed instant on a TZID property is written as wall time in that zone,
+ *   TZID kept, when the file has its VTIMEZONE (the caller adds a missing one
+ *   with addMissingTimezones);
  * - a changed instant on a floating property stays floating;
  * - otherwise a DATE, or UTC. `utc` forces UTC for properties that require it.
  */
@@ -1883,7 +1893,7 @@ function setDateOrDatetime(
     // so writing the new instant back in that zone round-trips.
     prop.setValue(ICAL.Time.fromJSDate(instant, false));
   } else {
-    // New, previously a DATE, UTC, or a TZID without its VTIMEZONE (which we
+    // New, previously a DATE, UTC, or a TZID neither the file nor Intl knows (which we
     // can't convert into): UTC is always valid.
     prop.setValue(ICAL.Time.fromJSDate(instant, true));
   }
@@ -1913,6 +1923,7 @@ export function serializeIcalJournal(entry: NoteJson, rawIcs?: string): string {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const jcal: any = ICAL.parse(rawIcs);
       vcal = new ICAL.Component(jcal);
+      addMissingTimezones(vcal);
       vjournal = vcal.getFirstSubcomponent('vjournal');
     } catch {
       // Unparseable: vjournal stays unset, so the create path below builds a fresh one.
