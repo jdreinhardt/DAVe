@@ -3,13 +3,16 @@ import { formatDateTime } from './dateFormat';
 import type { DateFormat } from './dateFormat';
 
 // Alarm editing shared by the event and task forms. The forms can create and edit
-// "N units before the start" alarms. Anything else the server returned (an absolute
-// trigger, a compound duration like -PT1H30M) is kept as it came and shown
-// read-only, so saving the form writes its trigger, action and description back
-// unchanged. A NONE alarm (another client's "no alert" placeholder) isn't shown at
-// all, but is still saved back.
+// "N units before the start" alarms, and on a task "N units before the due date".
+// Anything else the server returned (an absolute trigger, a compound duration like
+// -PT1H30M) is kept as it came and shown read-only, so saving the form writes its
+// trigger, action and description back unchanged. A NONE alarm (another client's
+// "no alert" placeholder) isn't shown at all, but is still saved back.
 
 export type TriggerUnit = 'minutes' | 'hours' | 'days' | 'weeks';
+
+/** What a relative trigger counts from: the TRIGGER's RELATED parameter. */
+export type AlarmAnchor = 'START' | 'END';
 
 export interface AlarmDraft {
   action: AlarmAction;
@@ -18,22 +21,97 @@ export interface AlarmDraft {
   n: number;
   unit: TriggerUnit;
   before: boolean;
-  related: 'START' | 'END';
+  related: AlarmAnchor;
   description: string;
   original: AlarmJson | null;
 }
 
-export function newAlarmDraft(): AlarmDraft {
+export function newAlarmDraft(related: AlarmAnchor = 'START'): AlarmDraft {
   return {
     action: 'DISPLAY',
     triggerType: 'relative',
     n: 15,
     unit: 'minutes',
     before: true,
-    related: 'START',
+    related,
     description: '',
     original: null,
   };
+}
+
+// ── Task alarm anchors ───────────────────────────────────────────────────────
+//
+// A task's relative alarm needs the date it counts from: RELATED=START needs a
+// DTSTART and RELATED=END a DUE (RFC 5545 §3.8.6.3). Most tasks have only a due
+// date, so a task alarm counts from that unless the task has none. Events always
+// have a start and keep counting from it.
+
+/** Which of a task's dates are set. */
+export interface TaskDates {
+  start: boolean;
+  due: boolean;
+}
+
+/** What a new task alarm counts from: the due date, else the start; null with neither. */
+export function defaultTaskAnchor(dates: TaskDates): AlarmAnchor | null {
+  if (dates.due) return 'END';
+  if (dates.start) return 'START';
+  return null;
+}
+
+/** The anchors a task alarm can count from: the dates it has, plus the one it uses now. */
+export function taskAnchorChoices(current: AlarmAnchor, dates: TaskDates): AlarmAnchor[] {
+  return (['END', 'START'] as const).filter(
+    (a) => a === current || (a === 'END' ? dates.due : dates.start),
+  );
+}
+
+/** The form's name for an anchor's date. */
+export function taskAnchorDate(anchor: AlarmAnchor): string {
+  return anchor === 'END' ? 'due date' : 'start date';
+}
+
+/** Is this a relative alarm that counts from a date the task doesn't have? */
+export function anchorMissing(draft: AlarmDraft, dates: TaskDates): boolean {
+  if (isPlaceholderAlarm(draft)) return false;
+  // A read-only (fixed) draft can still be relative: a compound duration.
+  if (
+    draft.triggerType === 'fixed' &&
+    draft.original &&
+    isAbsoluteTrigger(draft.original.trigger)
+  ) {
+    return false;
+  }
+  return draft.related === 'END' ? !dates.due : !dates.start;
+}
+
+/**
+ * What to do about an alarm with no date to count from. 'block' (refuse the save)
+ * when this edit made it so: the alarm is new, its timing was edited, or the date
+ * it counts from was cleared. 'warn' when it came that way from the server
+ * (another client wrote it): refusing an unrelated edit over it would leave the
+ * user stuck, and the alarm is written back as it was.
+ */
+export function anchorProblem(
+  draft: AlarmDraft,
+  dates: TaskDates,
+  loaded: TaskDates,
+): 'block' | 'warn' | null {
+  if (!anchorMissing(draft, dates)) return null;
+  if (!draft.original) return 'block';
+  const hadDate = draft.related === 'END' ? loaded.due : loaded.start;
+  return hadDate || timingEdited(draft) ? 'block' : 'warn';
+}
+
+function timingEdited(draft: AlarmDraft): boolean {
+  if (draft.triggerType === 'fixed' || !draft.original) return false;
+  const was = alarmToDraft(draft.original);
+  return (
+    draft.n !== was.n ||
+    draft.unit !== was.unit ||
+    draft.before !== was.before ||
+    draft.related !== was.related
+  );
 }
 
 /** A NONE alarm: a placeholder meaning "no alert", hidden from every alarm list. */
@@ -141,13 +219,16 @@ export function isAbsoluteTrigger(trigger: string): boolean {
 
 /**
  * A human label for any trigger: "15 minutes before", "1 hour before end", or the
- * date and time of an absolute one. Falls back to the raw text for a value it can't
- * read rather than throwing (formatting an Invalid Date throws a RangeError).
+ * date and time of an absolute one. A task's label always names the date it
+ * counts from ("before due", "before start"), since a task may have either.
+ * Falls back to the raw text for a value it can't read rather than throwing
+ * (formatting an Invalid Date throws a RangeError).
  */
 export function formatAlarmTrigger(
   trigger: string,
   fmt: DateFormat,
-  related?: 'START' | 'END',
+  related?: AlarmAnchor,
+  item: 'event' | 'task' = 'event',
 ): string {
   if (isAbsoluteTrigger(trigger)) {
     const at = new Date(trigger);
@@ -167,7 +248,10 @@ export function formatAlarmTrigger(
     Math.round(parseInt(match[5] ?? '0') / 60);
 
   const end = related === 'END';
-  if (totalMinutes === 0) return end ? 'At end' : 'At time of event';
+  if (totalMinutes === 0) {
+    if (item === 'task') return end ? 'At due time' : 'At start time';
+    return end ? 'At end' : 'At time of event';
+  }
 
   let label: string;
   if (totalMinutes % (7 * 24 * 60) === 0) {
@@ -182,5 +266,6 @@ export function formatAlarmTrigger(
   } else {
     label = `${totalMinutes} ${totalMinutes === 1 ? 'minute' : 'minutes'}`;
   }
-  return `${label} ${negative ? 'before' : 'after'}${end ? ' end' : ''}`;
+  const anchor = item === 'task' ? (end ? ' due' : ' start') : end ? ' end' : '';
+  return `${label} ${negative ? 'before' : 'after'}${anchor}`;
 }

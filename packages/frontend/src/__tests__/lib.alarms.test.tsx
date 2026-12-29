@@ -4,6 +4,7 @@ import type { AlarmJson, TaskJson } from '@dave/shared';
 import TaskEditForm from '../components/TaskEditForm';
 import {
   alarmToDraft,
+  defaultTaskAnchor,
   draftToAlarm,
   formatAlarmTrigger,
   newAlarmDraft,
@@ -130,6 +131,12 @@ describe('formatAlarmTrigger', () => {
     expect(formatAlarmTrigger('-PT1H', fmt, 'END')).toBe('1 hour before end');
   });
 
+  it('names the date a task alarm counts from', () => {
+    expect(formatAlarmTrigger('-PT1H30M', fmt, 'END', 'task')).toBe('90 minutes before due');
+    expect(formatAlarmTrigger('-P1D', fmt, 'START', 'task')).toBe('1 day before start');
+    expect(formatAlarmTrigger('PT0S', fmt, 'END', 'task')).toBe('At due time');
+  });
+
   it('returns unreadable text as-is instead of throwing', () => {
     expect(formatAlarmTrigger('garbage', fmt)).toBe('garbage');
   });
@@ -219,5 +226,149 @@ describe('TaskEditForm with a renamed title and a placeholder alarm', () => {
       initial.alarms[0],
       { action: 'DISPLAY', trigger: '-PT15M', description: '', related: 'START' },
     ]);
+  });
+});
+
+// #42: a task alarm counts from a date the task has. RELATED=START needs a
+// DTSTART and RELATED=END a DUE (RFC 5545 §3.8.6.3), and most tasks only have a
+// due date.
+describe('task alarm anchors', () => {
+  const task = (over: Partial<TaskJson>): TaskJson => ({
+    uid: 't3',
+    summary: 'Anchored',
+    description: '',
+    status: 'NEEDS-ACTION',
+    priority: null,
+    dtstart: null,
+    due: null,
+    completed: null,
+    percentComplete: null,
+    lastModified: null,
+    categories: [],
+    relations: [],
+    collectionUrl: '/c/',
+    alarms: [],
+    rrule: null,
+    ...over,
+  });
+
+  const renderForm = (initial: TaskJson) => {
+    const onSave = vi.fn();
+    render(
+      <TaskEditForm
+        initial={initial}
+        calendars={[]}
+        isNew={false}
+        saving={false}
+        onSave={onSave}
+        onCancel={() => {}}
+      />,
+    );
+    const more = screen.queryByRole('button', { name: 'More options' });
+    if (more) fireEvent.click(more);
+    return onSave;
+  };
+
+  const save = () => fireEvent.click(screen.getByRole('button', { name: /^save/i }));
+  const addReminder = () => fireEvent.click(screen.getByRole('button', { name: 'Add reminder' }));
+  const clearDate = (label: string) => {
+    const field = screen.getByLabelText(label);
+    fireEvent.change(field, { target: { value: '' } });
+    fireEvent.blur(field);
+  };
+  const anchorOptions = () =>
+    Array.from(
+      (screen.getByLabelText('Counts from') as HTMLSelectElement).options,
+      (o) => o.textContent,
+    );
+
+  it('picks the due date, else the start, else nothing', () => {
+    expect(defaultTaskAnchor({ start: true, due: true })).toBe('END');
+    expect(defaultTaskAnchor({ start: true, due: false })).toBe('START');
+    expect(defaultTaskAnchor({ start: false, due: false })).toBeNull();
+    expect(newAlarmDraft().related).toBe('START'); // events
+  });
+
+  it('counts a new reminder from the due date', () => {
+    const onSave = renderForm(task({ due: '2026-12-22', dtstart: '2026-12-20' }));
+    addReminder();
+    expect(anchorOptions()).toEqual(['before due', 'before start']);
+    save();
+    expect(onSave.mock.calls[0]![0].alarms).toEqual([
+      { action: 'DISPLAY', trigger: '-PT15M', description: '', related: 'END' },
+    ]);
+  });
+
+  it('counts a new reminder from the start when there is no due date', () => {
+    const onSave = renderForm(task({ dtstart: '2026-12-20' }));
+    addReminder();
+    expect(anchorOptions()).toEqual(['before start']);
+    save();
+    expect(onSave.mock.calls[0]![0].alarms[0].related).toBe('START');
+  });
+
+  it('offers no reminder on a task with neither date', () => {
+    renderForm(task({}));
+    expect(
+      (screen.getByRole('button', { name: 'Add reminder' }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+    expect(screen.getByText('Set a due or start date to add a reminder.')).toBeTruthy();
+  });
+
+  it("won't save a new reminder whose date was cleared, until it counts from another", () => {
+    const onSave = renderForm(task({ due: '2026-12-22', dtstart: '2026-12-20' }));
+    addReminder();
+    clearDate('Due');
+    save();
+    expect(onSave).not.toHaveBeenCalled();
+    expect(screen.getByRole('alert').textContent).toBe(
+      'Counts from the due date, which is empty. Set a due date, count from the start date, or remove the reminder.',
+    );
+
+    fireEvent.change(screen.getByLabelText('Counts from'), { target: { value: 'START' } });
+    expect(screen.queryByRole('alert')).toBeNull();
+    save();
+    expect(onSave.mock.calls[0]![0].alarms[0].related).toBe('START');
+  });
+
+  it("won't save a stored reminder once the date it counts from is cleared", () => {
+    const alarm: AlarmJson = {
+      action: 'DISPLAY',
+      trigger: '-PT1H30M', // read-only in the form, still relative
+      description: 'x',
+      related: 'START',
+    };
+    const onSave = renderForm(task({ dtstart: '2026-12-20', alarms: [alarm] }));
+    expect(screen.getByText('90 minutes before start')).toBeTruthy();
+    clearDate('Start date');
+    save();
+    expect(onSave).not.toHaveBeenCalled();
+    expect(screen.getByRole('alert').textContent).toBe(
+      'Counts from the start date, which is empty. Set a start date, or remove the reminder.',
+    );
+  });
+
+  it("only warns about another client's reminder with no date, until it's edited", () => {
+    const alarm: AlarmJson = {
+      action: 'DISPLAY',
+      trigger: '-PT15M',
+      description: 'x',
+      related: 'START',
+    };
+    const onSave = renderForm(task({ due: '2026-12-22', alarms: [alarm] }));
+    expect(
+      screen.getByText(
+        "Counts from the start date, which this task doesn't have, so other apps may ignore it.",
+      ),
+    ).toBeTruthy();
+    // The current anchor stays selectable next to the dates the task has.
+    expect(anchorOptions()).toEqual(['before due', 'before start']);
+    save();
+    expect(onSave.mock.calls[0]![0].alarms).toEqual([alarm]);
+
+    fireEvent.change(screen.getByDisplayValue('15'), { target: { value: '30' } });
+    save();
+    expect(onSave).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('alert')).toBeTruthy();
   });
 });
