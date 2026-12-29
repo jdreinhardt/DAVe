@@ -828,7 +828,9 @@ export function addExdate(rawIcs: string, occurrenceIso: string, allDay: boolean
 /**
  * Set UNTIL on the master RRULE to end the series before the given occurrence.
  * Used for scope="following" edits and deletes.
- * beforeIso is the DTSTART of the first occurrence to be cut (exclusive).
+ * beforeIso is the original start (RECURRENCE-ID) of the first occurrence to be
+ * cut, not where an edit moved it. The series' own DTSTART decides DATE vs
+ * DATE-TIME; `allDay` only matters when there is none.
  *
  * ical.js's getFirstValue() returns a decoded copy, not a mutable reference, so
  * we cannot simply assign to rruleVal.until. Instead we manipulate the RRULE as
@@ -853,10 +855,15 @@ export function truncateRrule(rawIcs: string, beforeIso: string, allDay: boolean
   const rawRrule: string = String(rruleVal?.toString?.() ?? '');
   if (!rawRrule) return rawIcs;
 
+  // UNTIL must have DTSTART's value type (RFC 5545 §3.3.10), even when the edit
+  // that splits an all-day series made the occurrence timed, or the reverse.
+  const seriesAllDay: boolean = master.getFirstPropertyValue('dtstart')?.isDate ?? allDay;
+  const cutDay = beforeIso.substring(0, 10);
+
   // Build the UNTIL value string (RFC 5545 §3.3.10).
   let untilStr: string;
-  if (allDay) {
-    const d = new Date(beforeIso + 'T00:00:00Z');
+  if (seriesAllDay) {
+    const d = new Date(cutDay + 'T00:00:00Z');
     d.setUTCDate(d.getUTCDate() - 1);
     untilStr = d.toISOString().substring(0, 10).replace(/-/g, ''); // YYYYMMDD
   } else {
@@ -887,17 +894,13 @@ export function truncateRrule(rawIcs: string, beforeIso: string, allDay: boolean
 
   // Drop exception VEVENTs, RDATEs and EXDATEs at or after the cut point: they
   // belong to the series that continues from there.
-  const cutTime = allDay
-    ? new Date(beforeIso + 'T00:00:00Z').getTime()
-    : new Date(beforeIso).getTime();
+  const cutTime = seriesAllDay ? Date.parse(cutDay + 'T00:00:00Z') : new Date(beforeIso).getTime();
   dropOccurrenceDates(master, (ms) => ms >= cutTime);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const exceptions: any[] = comp.getAllSubcomponents('vevent').filter((v: any) => v.hasProperty('recurrence-id'));
   for (const exc of exceptions) {
     const rid = exc.getFirstPropertyValue('recurrence-id');
-    if (!rid) continue;
-    const ridMs = rid.toJSDate ? rid.toJSDate().getTime() : new Date(String(rid)).getTime();
-    if (ridMs >= cutTime) comp.removeSubcomponent(exc);
+    if (rid && occurrenceMs(rid) >= cutTime) comp.removeSubcomponent(exc);
   }
 
   return comp.toString();
@@ -1013,22 +1016,78 @@ function shiftOccurrenceRefs(vcal: any, master: any, shift: any): void {
 }
 
 /**
- * The base for the new series a "this and following" edit starts at `fromIso`: the
- * original master alone (same VTIMEZONEs, attendees, unknown properties), without
- * the exceptions and the EXDATEs/RDATEs that stay with the original series. The
- * caller gives it a new UID and the edited fields. Undefined when unparseable.
+ * The new series a "this and following" edit starts: the original series split at
+ * the occurrence `event.recurrenceId` names, with `event`'s edits applied and
+ * `event.uid` as its UID. `event.recurrenceId` must be that occurrence's original
+ * start, as truncateRrule is given; `event.start` is where the edit put it.
+ *
+ * It is built as an "edit all" (updateMasterVevent) of the series rebased onto that
+ * occurrence, so the occurrences after the split behave exactly as they would in an
+ * "edit all": EXDATEs and edited occurrences move with a time change, in the
+ * series' own zone, and the edited occurrences go if the rule changes. The ones
+ * before the split stay with the original series. A COUNT is lowered by the
+ * occurrences that stayed behind, so the two series together keep the original
+ * number. The returned event carries that rule. Undefined when unparseable.
  */
-export function continuationBaseIcs(rawIcs: string, fromIso: string, allDay: boolean): string | undefined {
+export function continuationIcs(
+  rawIcs: string,
+  event: EventJson,
+): { ics: string; event: EventJson } | undefined {
   const vcal = parseVcalendar(rawIcs);
   const master = vcal && masterVevent(vcal);
-  if (!master) return undefined;
+  const at = event.recurrenceId;
+  if (!master || !at) return undefined;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const origStart: any = master.getFirstPropertyValue('dtstart');
+  const cut =
+    origStart?.isDate || DATE_ONLY.test(at)
+      ? Date.parse(at.substring(0, 10) + 'T00:00:00Z')
+      : Date.parse(at);
+
+  // The split occurrence itself becomes the new DTSTART, carrying the edit: an
+  // exception or RDATE for it would only duplicate or override that.
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   for (const v of vcal.getAllSubcomponents('vevent') as any[]) {
-    if (v !== master) vcal.removeSubcomponent(v);
+    if (v === master) continue;
+    const rid = v.getFirstPropertyValue('recurrence-id');
+    if (!rid || occurrenceMs(rid) <= cut) vcal.removeSubcomponent(v);
+    else v.updatePropertyWithValue('uid', event.uid);
   }
-  const cut = allDay ? Date.parse(fromIso.substring(0, 10) + 'T00:00:00Z') : Date.parse(fromIso);
-  dropOccurrenceDates(master, (ms) => ms < cut);
-  return vcal.toString();
+  dropOccurrenceDates(master, (ms) => ms <= cut);
+
+  // COUNT counts from DTSTART (RFC 5545 §3.3.10), whatever EXDATE removes later.
+  let rule = event.recurrenceRule;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const recur: any = master.getFirstPropertyValue('rrule');
+  if (rule && recur?.count && origStart && rule.raw === recur.toString()) {
+    const it = recur.iterator(origStart);
+    let before = 0;
+    for (let t = it.next(); t && occurrenceMs(t) < cut; t = it.next()) before++;
+    const left = recur.clone();
+    left.count = Math.max(1, recur.count - before);
+    master.updatePropertyWithValue('rrule', left);
+    rule = { ...rule, count: left.count, raw: left.toString() };
+  }
+
+  // Start the series at the split occurrence, in its own form, so updateMasterVevent
+  // measures the edit from there.
+  const dtstart = occurrenceProperty(vcal, master, 'dtstart', at, event.allDay);
+  master.removeAllProperties('dtstart');
+  master.addProperty(dtstart);
+
+  const next: EventJson = { ...event, recurrenceRule: rule };
+  return {
+    ics: updateMasterVevent(vcal.toString(), next),
+    event: { ...next, recurrenceId: null },
+  };
+}
+
+/** An occurrence reference as epoch ms: a DATE at UTC midnight, else its instant. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function occurrenceMs(t: any): number {
+  return t.isDate
+    ? Date.parse(icaltimeToDateString(t) + 'T00:00:00Z')
+    : (t.toJSDate() as Date).getTime();
 }
 
 /** Remove EXDATE/RDATE values for which `drop(ms)` holds (DATE values at UTC midnight). */
@@ -1040,10 +1099,7 @@ function dropOccurrenceDates(vevent: any, drop: (ms: number) => boolean): void {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const keep = prop.getValues().filter((t: any) => {
         if (!(t instanceof ICAL.Time)) return true; // RDATE;VALUE=PERIOD: leave alone
-        const ms = t.isDate
-          ? Date.parse(icaltimeToDateString(t) + 'T00:00:00Z')
-          : (t.toJSDate() as Date).getTime();
-        return !drop(ms);
+        return !drop(occurrenceMs(t));
       });
       if (keep.length === 0) vevent.removeProperty(prop);
       else if (keep.length !== prop.getValues().length) prop.setValues(keep);

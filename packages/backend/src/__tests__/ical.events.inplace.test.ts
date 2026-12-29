@@ -14,7 +14,7 @@ vi.hoisted(() => {
 
 import {
   addExdate,
-  continuationBaseIcs,
+  continuationIcs,
   injectException,
   parseIcalEvents,
   serializeIcalEvent,
@@ -349,32 +349,180 @@ describe('recurring events', () => {
     ]);
     expect(occurrence(out, '2026-02-02')).toEqual([]);
   });
+});
 
-  it('"this and following" splits RDATEs and EXDATEs between the two series', () => {
-    const cut = '2026-01-10T15:00:00.000Z';
-    const truncated = truncateRrule(RECURRING, cut, false);
-    expect(prop(truncated, 'RDATE')).toEqual(['RDATE;TZID=America/Chicago:20260108T090000']);
-    expect(prop(truncated, 'EXDATE')).toEqual([]);
+// "This and following" ends the original series before the edited occurrence and
+// starts a new one there. Occurrences after the split that were edited or deleted
+// used to be lost from the new series, or to reappear when the edit moved it (#47).
+describe('splitting a series ("this and following")', () => {
+  // RECURRING with a deleted occurrence on each side of the split, the March one
+  // after the DST change, and the summer occurrence moved 09:00 -> 10:00.
+  const SERIES = RECURRING.replace(
+    'EXDATE;TZID=America/Chicago:20260112T090000',
+    'EXDATE;TZID=America/Chicago:20260112T090000,20260316T090000',
+  );
+  const hour = 3_600_000;
+  const later = (ms: number) => (e: EventJson) => ({
+    start: new Date(Date.parse(e.start) + ms).toISOString(),
+    end: new Date(Date.parse(e.end) + ms).toISOString(),
+  });
 
-    const base = continuationBaseIcs(RECURRING, cut, false)!;
-    expect(base.match(/BEGIN:VEVENT/g)).toHaveLength(1);
-    expect(prop(base, 'RDATE')).toEqual([]);
-    expect(prop(base, 'EXDATE')).toEqual(['EXDATE;TZID=America/Chicago:20260112T090000']);
-    expect(vtimezones(base)).toEqual(vtimezones(RECURRING));
+  /** What updateEventScoped writes for a "following" edit of the occurrence on `day`. */
+  function split(
+    ics: string,
+    day: string,
+    edit: (e: EventJson) => Partial<EventJson> = () => ({}),
+  ) {
+    const occ = occurrence(ics, day)[0]!;
+    const data = { ...occ, ...edit(occ) };
+    const built = continuationIcs(ics, { ...data, uid: 'cont' })!;
+    return {
+      before: truncateRrule(ics, occ.recurrenceId!, data.allDay),
+      after: built.ics,
+      event: built.event,
+    };
+  }
+  const days = (ics: string, from: string, to: string) =>
+    parseIcalEvents(ics, 'cal', `${from}T00:00:00Z`, `${to}T23:59:59Z`).map((e) => e.start);
 
-    const next = serializeIcalEvent(
-      {
-        ...jan19(),
-        uid: 'cont',
-        recurrenceId: null,
-        start: '2026-01-19T15:00:00.000Z',
-        end: '2026-01-19T15:30:00.000Z',
-      },
-      base,
+  it('splits RDATEs, EXDATEs and edited occurrences between the two series', () => {
+    const { before, after } = split(SERIES, '2026-02-02');
+    expect(prop(before, 'RDATE')).toEqual(['RDATE;TZID=America/Chicago:20260108T090000']);
+    expect(prop(before, 'EXDATE')).toEqual(['EXDATE;TZID=America/Chicago:20260112T090000']);
+    expect(before.match(/BEGIN:VEVENT/g)).toHaveLength(1);
+
+    expect(prop(after, 'DTSTART')).toEqual(['DTSTART;TZID=America/Chicago:20260202T090000']);
+    expect(prop(after, 'RDATE')).toEqual([]);
+    expect(prop(after, 'EXDATE')).toEqual(['EXDATE;TZID=America/Chicago:20260316T090000']);
+    expect(prop(after, 'X-DAVE-PROBE')).toEqual(['X-DAVE-PROBE:keep me']);
+    expect(vtimezones(after)).toEqual(vtimezones(SERIES));
+    // The moved summer occurrence comes along, under the new series' UID.
+    expect(prop(after, 'UID', 'VEVENT', 0)).toEqual(['UID:cont']);
+    expect(prop(after, 'UID', 'VEVENT', 1)).toEqual(['UID:cont']);
+    expect(prop(after, 'RECURRENCE-ID', 'VEVENT', 1)).toEqual([
+      'RECURRENCE-ID;TZID=America/Chicago:20260706T090000',
+    ]);
+
+    expect(occurrence(after, '2026-03-16')).toEqual([]);
+    expect(occurrence(after, '2026-07-06').map((e) => [e.start, e.summary])).toEqual([
+      ['2026-07-06T15:00:00.000Z', 'Weekly standup (moved)'],
+    ]);
+  });
+
+  it('moving the split an hour later moves the deleted and edited occurrences with it', () => {
+    const { before, after } = split(SERIES, '2026-02-02', later(hour));
+    // The original series ends before the occurrence's own start, not the edited
+    // one: cutting at 10:00 kept the 09:00 occurrence too.
+    expect(days(before, '2026-02-02', '2026-02-02')).toEqual([]);
+    expect(days(after, '2026-02-02', '2026-02-02')).toEqual(['2026-02-02T16:00:00.000Z']);
+
+    expect(prop(after, 'EXDATE')).toEqual(['EXDATE;TZID=America/Chicago:20260316T100000']);
+    expect(occurrence(after, '2026-03-16')).toEqual([]);
+    // Still one entry on July 6, the moved one, and 10:00 local on either side of DST.
+    expect(occurrence(after, '2026-07-06').map((e) => [e.start, e.summary])).toEqual([
+      ['2026-07-06T15:00:00.000Z', 'Weekly standup (moved)'],
+    ]);
+    expect(days(after, '2026-02-09', '2026-02-09')).toEqual(['2026-02-09T16:00:00.000Z']);
+    expect(days(after, '2026-08-03', '2026-08-03')).toEqual(['2026-08-03T15:00:00.000Z']);
+  });
+
+  it('moving the split earlier keeps the occurrence before it in the original series', () => {
+    const { before, after } = split(SERIES, '2026-02-09', later(-2 * hour));
+    expect(days(before, '2026-02-02', '2026-02-09')).toEqual(['2026-02-02T15:00:00.000Z']);
+    expect(days(after, '2026-02-02', '2026-02-09')).toEqual(['2026-02-09T13:00:00.000Z']);
+    expect(occurrence(after, '2026-03-16')).toEqual([]);
+  });
+
+  it('splitting at an edited occurrence replaces that edit with the new one', () => {
+    const { before, after } = split(SERIES, '2026-07-06', () => ({ summary: 'Renamed' }));
+    expect(occurrence(before, '2026-07-06')).toEqual([]);
+    expect(after.match(/BEGIN:VEVENT/g)).toHaveLength(1);
+    expect(occurrence(after, '2026-07-06').map((e) => [e.start, e.summary])).toEqual([
+      ['2026-07-06T15:00:00.000Z', 'Renamed'],
+    ]);
+  });
+
+  it('a changed rule drops the edited occurrences, as "edit all" does', () => {
+    const { after } = split(SERIES, '2026-02-02', () => ({
+      recurrenceRule: { freq: 'WEEKLY', byDay: ['TU'], raw: 'FREQ=WEEKLY;BYDAY=TU' },
+    }));
+    expect(after.match(/BEGIN:VEVENT/g)).toHaveLength(1);
+    expect(prop(after, 'RRULE')).toEqual(['RRULE:FREQ=WEEKLY;BYDAY=TU']);
+  });
+
+  it('a COUNT is shared between the two series, not restarted', () => {
+    const counted = cal(
+      'BEGIN:VEVENT',
+      'UID:c1',
+      'DTSTAMP:20260101T000000Z',
+      'SUMMARY:Course',
+      'DTSTART:20260105T150000Z',
+      'DTEND:20260105T160000Z',
+      'RRULE:FREQ=WEEKLY;COUNT=10',
+      'EXDATE:20260119T150000Z',
+      'END:VEVENT',
     );
-    expect(prop(next, 'UID')).toEqual(['UID:cont']);
-    expect(prop(next, 'X-DAVE-PROBE')).toEqual(['X-DAVE-PROBE:keep me']);
-    expect(prop(next, 'DTSTART')).toEqual(['DTSTART;TZID=America/Chicago:20260119T090000']);
+    const { before, after, event } = split(counted, '2026-02-02');
+    expect(prop(after, 'RRULE')).toEqual(['RRULE:FREQ=WEEKLY;COUNT=6']);
+    expect(event.recurrenceRule).toMatchObject({ count: 6, raw: 'FREQ=WEEKLY;COUNT=6' });
+    const all = [
+      ...days(before, '2026-01-01', '2026-12-31'),
+      ...days(after, '2026-01-01', '2026-12-31'),
+    ];
+    // Ten occurrences, one of them deleted, ending on March 9 as before.
+    expect(all).toHaveLength(9);
+    expect(all.at(-1)).toBe('2026-03-09T15:00:00.000Z');
+  });
+
+  it('an all-day series moved a day keeps its deleted and edited dates in step', () => {
+    const allDay = cal(
+      'BEGIN:VEVENT',
+      'UID:ad2',
+      'DTSTAMP:20260101T000000Z',
+      'SUMMARY:Bins out',
+      'DTSTART;VALUE=DATE:20260105',
+      'DTEND;VALUE=DATE:20260106',
+      'RRULE:FREQ=WEEKLY',
+      'EXDATE;VALUE=DATE:20260302',
+      'END:VEVENT',
+      'BEGIN:VEVENT',
+      'UID:ad2',
+      'DTSTAMP:20260101T000000Z',
+      'SUMMARY:Bins out late',
+      'RECURRENCE-ID;VALUE=DATE:20260309',
+      'DTSTART;VALUE=DATE:20260310',
+      'DTEND;VALUE=DATE:20260311',
+      'END:VEVENT',
+    );
+    const { before, after } = split(allDay, '2026-02-02', () => ({
+      start: '2026-02-03',
+      end: '2026-02-04',
+    }));
+    expect(prop(before, 'RRULE')).toEqual(['RRULE:FREQ=WEEKLY;UNTIL=20260201']);
+    expect(prop(after, 'DTSTART')).toEqual(['DTSTART;VALUE=DATE:20260203']);
+    expect(prop(after, 'EXDATE')).toEqual(['EXDATE;VALUE=DATE:20260303']);
+    expect(prop(after, 'RECURRENCE-ID', 'VEVENT', 1)).toEqual([
+      'RECURRENCE-ID;VALUE=DATE:20260310',
+    ]);
+    const march = parseIcalEvents(after, 'cal', '2026-03-01T00:00:00Z', '2026-03-18T00:00:00Z');
+    expect(march.map((e) => [e.start, e.summary])).toEqual([
+      ['2026-03-10', 'Bins out late'],
+      ['2026-03-17', 'Bins out'],
+    ]);
+  });
+
+  it('ends an all-day series with a DATE UNTIL even when the edit made it timed', () => {
+    const allDay = cal(
+      'BEGIN:VEVENT',
+      'UID:ad3',
+      'DTSTAMP:20260101T000000Z',
+      'DTSTART;VALUE=DATE:20260105',
+      'RRULE:FREQ=WEEKLY',
+      'END:VEVENT',
+    );
+    expect(prop(truncateRrule(allDay, '2026-02-02', false), 'RRULE')).toEqual([
+      'RRULE:FREQ=WEEKLY;UNTIL=20260201',
+    ]);
   });
 });
 

@@ -8,7 +8,18 @@ import type { DbInstance } from '../db/index.js';
 import type { Calendar, AddressBook, Contact, ContactJson, CalendarEvent, EventJson, TaskJson, NoteJson } from '@dave/shared';
 import type { RecurrenceScope, CreateAddressBookRequest, UpdateAddressBookRequest, CreateCalendarRequest, UpdateCalendarRequest } from '@dave/shared';
 import { parseVCard, serializeVCard } from './vcard.js';
-import { parseIcalEvents, serializeIcalEvent, serializeIcalTask, serializeIcalJournal, injectException, addExdate, truncateRrule, updateMasterVevent, continuationBaseIcs, resetTaskToNeedsAction } from './ical.js';
+import {
+  parseIcalEvents,
+  serializeIcalEvent,
+  serializeIcalTask,
+  serializeIcalJournal,
+  injectException,
+  addExdate,
+  truncateRrule,
+  updateMasterVevent,
+  continuationIcs,
+  resetTaskToNeedsAction,
+} from './ical.js';
 
 // Node.js 22 treats tsdav.esm.js as CJS (no "type":"module" in tsdav's package.json)
 // and fails to parse its ESM syntax. createRequire loads the proper CJS build instead.
@@ -627,7 +638,16 @@ export async function createEvent(
 ): Promise<EventWriteResult> {
   const uid = data.uid || crypto.randomUUID();
   const eventData: EventJson = { ...data, uid, calendarId };
-  const icsStr = serializeIcalEvent(eventData, baseIcs);
+  return putNewEvent(session, eventData, serializeIcalEvent(eventData, baseIcs));
+}
+
+/** PUTs `ics` as a new object named after `data.uid`, refusing to overwrite one. */
+async function putNewEvent(
+  session: SessionData,
+  data: EventJson,
+  ics: string,
+): Promise<EventWriteResult> {
+  const { uid, calendarId } = data;
   const url = calendarObjectUrl(session, calendarId, uid);
 
   const res = await davFetch(url, {
@@ -637,7 +657,7 @@ export async function createEvent(
       'Content-Type': 'text/calendar; charset=utf-8',
       'If-None-Match': '*',
     },
-    body: icsStr,
+    body: ics,
   });
 
   if (!res.ok) {
@@ -646,7 +666,41 @@ export async function createEvent(
   }
 
   const etag = res.headers.get('ETag') ?? `"${uid}"`;
-  return { id: uid, url, etag, calendarId, data: eventData };
+  return { id: uid, url, etag, calendarId, data };
+}
+
+/**
+ * The two writes of a "this and following" edit, given the stored copy: end the
+ * original series before the edited occurrence (PUT with the client's ETag, first,
+ * so a stale edit writes nothing), then create the new series from that occurrence
+ * in `calendarId`, carrying the edited and deleted occurrences after it. Returns
+ * the truncated original's ETag and the new series.
+ */
+async function splitSeries(
+  session: SessionData,
+  url: string,
+  raw: string,
+  data: EventJson,
+  etag: string,
+  calendarId: string,
+  config: Config,
+): Promise<{ etag: string; continuation: EventWriteResult }> {
+  // Cut at the occurrence's original start, not where the edit moved it, or an
+  // occurrence moved later would stay in the original series as well.
+  const at = data.recurrenceId ?? data.start;
+  const truncatedEtag = await putRawIcs(session, url, truncateRrule(raw, at, data.allDay), etag);
+
+  const continuation: EventJson = {
+    ...data,
+    uid: crypto.randomUUID(),
+    calendarId,
+    recurrenceId: at,
+  };
+  const built = continuationIcs(raw, continuation);
+  const result = built
+    ? await putNewEvent(session, built.event, built.ics)
+    : await createEvent(session, calendarId, { ...continuation, recurrenceId: null }, config);
+  return { etag: truncatedEtag, continuation: result };
 }
 
 export async function updateEvent(
@@ -715,16 +769,16 @@ export async function moveEvent(
 
   if (scope === 'following') {
     // Truncate the original series in the old calendar; create the continuation in the new one.
-    // The truncation carries the client's ETag and goes first, so a stale move writes nothing.
     const { raw } = await fetchRawEvent(session, oldCalendarId, id);
-    const truncatedIcs = truncateRrule(raw, data.start, data.allDay);
     const oldUrl = calendarObjectUrl(session, oldCalendarId, id);
-    const truncatedEtag = await putRawIcs(session, oldUrl, truncatedIcs, etag);
-
-    const newUid = crypto.randomUUID();
-    const continuationData: EventJson = { ...data, uid: newUid, calendarId: newCalendarId, recurrenceId: null };
-    const continuationResult = await createEvent(
-      session, newCalendarId, continuationData, config, continuationBaseIcs(raw, data.start, data.allDay),
+    const { etag: truncatedEtag, continuation: continuationResult } = await splitSeries(
+      session,
+      oldUrl,
+      raw,
+      data,
+      etag,
+      newCalendarId,
+      config,
     );
 
     const result: EventWriteResult & { continuation?: EventWriteResult } = {
@@ -936,17 +990,15 @@ export async function updateEventScoped(
   }
 
   // scope === 'following'
-  // 1. Truncate the original series. This goes first, so a stale ETag (412)
-  //    stops the save before the continuation exists.
   const { raw } = await fetchRawEvent(session, calendarId, id);
-  const truncatedIcs = truncateRrule(raw, data.start, data.allDay);
-  const newEtag = await putRawIcs(session, url, truncatedIcs, etag);
-
-  // 2. Create a new event starting from this occurrence
-  const newUid = crypto.randomUUID();
-  const newData: EventJson = { ...data, uid: newUid, recurrenceId: null };
-  const continuationResult = await createEvent(
-    session, calendarId, newData, _config, continuationBaseIcs(raw, data.start, data.allDay),
+  const { etag: newEtag, continuation: continuationResult } = await splitSeries(
+    session,
+    url,
+    raw,
+    data,
+    etag,
+    calendarId,
+    _config,
   );
 
   const result: EventWriteResult & { continuation?: EventWriteResult } = {
