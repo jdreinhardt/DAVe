@@ -83,6 +83,8 @@ config.ts            Zod-validated environment variables
 - If the server rejects a stored sync token (`SyncTokenInvalidError` — Radicale prunes tokens after ~30 days), `cacheSync` clears that collection's rows and re-syncs from an empty token. This is the only correct rebuild path: a full REPORT lists current members but reports no deletions, so clearing first is what keeps gap-deleted objects out of the cache.
 - Eviction: completed tasks older than `COMPLETED_TASK_RETENTION_DAYS` leave the cache (not the server); `MAX_CACHED_ENTRIES_PER_USER` hard-caps growth. The "Search Archived" toggle in Tasks reaches past the cache with a ranged DAV query (`DAV_ARCHIVE_SEARCH_MAX_AGE_DAYS`).
 
+- Sync re-parses an object only when its ETag changes, so a change to how `parseEntry` derives a column would leave old rows with old values. Bump `CACHE_VERSION` in `db/cache.ts` with such a change: on startup a `cache.db` below that version (SQLite `user_version`) is emptied, sync state included, and re-seeds on the next visit to Tasks/Notes/Journals.
+
 The cache is disposable by design — deleting `cache.db` loses nothing; it rebuilds from the server.
 
 **Notes vs journals:** both are VJOURNAL components living in the same collections. A journal has a `DTSTART`; a note does not (`dtstart_present` in the cache schema). That single bit is the entire distinction — the two route files differ only in that filter plus journal-specific date sorting.

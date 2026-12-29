@@ -4,7 +4,7 @@
 //
 // The process zone is pinned to UTC, as in the Docker image, so floating values
 // are read the way production reads them.
-import { describe, it, expect, vi } from 'vitest';
+import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 import type { NoteJson, TaskJson } from '@dave/shared';
 
 vi.hoisted(() => {
@@ -132,9 +132,29 @@ describe('task dates on save', () => {
     ]);
   });
 
-  it('a TZID without its VTIMEZONE falls back to UTC when it moves', () => {
-    const ics = cal('BEGIN:VTODO', 'UID:z1', 'DTSTAMP:20260101T000000Z', 'SUMMARY:z',
-      'DUE;TZID=America/Chicago:20261222T090000', 'END:VTODO');
+  it('a TZID without its VTIMEZONE keeps its TZID when it moves, and gains a VTIMEZONE', () => {
+    const ics = cal(
+      'BEGIN:VTODO',
+      'UID:z1',
+      'DTSTAMP:20260101T000000Z',
+      'SUMMARY:z',
+      'DUE;TZID=America/Chicago:20261222T090000',
+      'END:VTODO',
+    );
+    const out = serializeIcalTask({ ...taskFromApi(ics), due: '2026-12-24T15:00:00.000Z' }, ics);
+    expect(prop(out, 'DUE')).toEqual(['DUE;TZID=America/Chicago:20261224T090000']);
+    expect(prop(out, 'TZID', 'VTIMEZONE')).toEqual(['TZID:America/Chicago']);
+  });
+
+  it('a TZID no zone database knows falls back to UTC when it moves', () => {
+    const ics = cal(
+      'BEGIN:VTODO',
+      'UID:z2',
+      'DTSTAMP:20260101T000000Z',
+      'SUMMARY:z',
+      'DUE;TZID=Not/AZone:20261222T090000',
+      'END:VTODO',
+    );
     const out = serializeIcalTask({ ...taskFromApi(ics), due: '2026-12-24T15:00:00.000Z' }, ics);
     expect(prop(out, 'DUE')).toEqual(['DUE:20261224T150000Z']);
   });
@@ -208,6 +228,92 @@ describe('recurring roll-forward', () => {
     expect(prop(serializeIcalTask(rolled, ics), 'DUE')).toEqual([
       'DUE;TZID=America/Chicago:20260308T090000',
     ]);
+  });
+});
+
+// RFC 7809 lets a server omit VTIMEZONEs for standard zones. ical.js resolves a
+// TZID only through the file's own VTIMEZONE, so these times used to be read as
+// floating, in the server's zone. The server zone here is Denver, so a reading
+// in the server's zone can't pass for the file's (Berlin) or for UTC.
+describe('a TZID without its VTIMEZONE (RFC 7809), server not in UTC', () => {
+  beforeEach(() => {
+    process.env.TZ = 'America/Denver';
+  });
+  afterEach(() => {
+    process.env.TZ = 'UTC';
+  });
+
+  const BARE_TODO = cal(
+    'BEGIN:VTODO',
+    'UID:b1',
+    'DTSTAMP:20270101T000000Z',
+    'SUMMARY:bare',
+    'DTSTART;TZID=Europe/Berlin:20270115T090000',
+    'DUE;TZID=Europe/Berlin:20270115T170000',
+    'END:VTODO',
+  );
+  const BARE_JOURNAL = cal(
+    'BEGIN:VJOURNAL',
+    'UID:j1',
+    'DTSTAMP:20270101T000000Z',
+    'SUMMARY:evening',
+    'DTSTART;TZID=Europe/Berlin:20270115T200000',
+    'END:VJOURNAL',
+  );
+
+  it('task dates are read in the TZID zone', () => {
+    const expected = { dtstart: '2027-01-15T08:00:00.000Z', due: '2027-01-15T16:00:00.000Z' };
+    expect(parseDateStringsFromIcs(BARE_TODO)).toEqual(expected);
+    const { dtstart, due } = parseVTodoToTaskJson(BARE_TODO)!.data;
+    expect({ dtstart, due }).toEqual(expected);
+  });
+
+  it('a journal DTSTART is read in the TZID zone', () => {
+    expect(parseDtstartFromVJournalIcs(BARE_JOURNAL)).toBe('2027-01-15T19:00:00.000Z');
+  });
+
+  // Reading and writing have to agree: with only the read fixed, the save path
+  // still saw the old instant, took the date as changed, and rewrote it as UTC.
+  it('a save that leaves the dates alone leaves DTSTART and DUE untouched', () => {
+    const out = serializeIcalTask({ ...taskFromApi(BARE_TODO), summary: 'renamed' }, BARE_TODO);
+    expect(prop(out, 'DTSTART')).toEqual(['DTSTART;TZID=Europe/Berlin:20270115T090000']);
+    expect(prop(out, 'DUE')).toEqual(['DUE;TZID=Europe/Berlin:20270115T170000']);
+  });
+
+  it('a moved task date keeps its TZID, with a VTIMEZONE added', () => {
+    const t = { ...taskFromApi(BARE_TODO), due: '2027-01-15T17:00:00.000Z' };
+    const out = serializeIcalTask(t, BARE_TODO);
+    expect(prop(out, 'DUE')).toEqual(['DUE;TZID=Europe/Berlin:20270115T180000']);
+    expect(prop(out, 'TZID', 'VTIMEZONE')).toEqual(['TZID:Europe/Berlin']);
+  });
+
+  it('a moved journal DTSTART keeps its TZID', () => {
+    const j = { ...journalFromApi(BARE_JOURNAL), dtstart: '2027-01-15T20:00:00.000Z' };
+    expect(prop(serializeIcalJournal(j, BARE_JOURNAL), 'DTSTART', 'VJOURNAL')).toEqual([
+      'DTSTART;TZID=Europe/Berlin:20270115T210000',
+    ]);
+  });
+
+  it('roll-forward keeps a daily 09:00 Berlin task at 09:00 local across DST', () => {
+    const ics = cal(
+      'BEGIN:VTODO',
+      'UID:r3',
+      'DTSTAMP:20270101T000000Z',
+      'SUMMARY:daily',
+      'DTSTART;TZID=Europe/Berlin:20270326T090000',
+      'DUE;TZID=Europe/Berlin:20270326T100000',
+      'RRULE:FREQ=DAILY',
+      'END:VTODO',
+    );
+    const t = { ...taskFromApi(ics), rrule: 'FREQ=DAILY', status: 'COMPLETED' as const };
+    const rolled = rollForwardTask(t, ics, '2027-03-28')!;
+    expect([rolled.dtstart, rolled.due]).toEqual([
+      '2027-03-28T07:00:00.000Z', // 09:00 CEST, the day DST starts
+      '2027-03-28T08:00:00.000Z',
+    ]);
+    const out = serializeIcalTask(rolled, ics);
+    expect(prop(out, 'DTSTART')).toEqual(['DTSTART;TZID=Europe/Berlin:20270328T090000']);
+    expect(prop(out, 'DUE')).toEqual(['DUE;TZID=Europe/Berlin:20270328T100000']);
   });
 });
 

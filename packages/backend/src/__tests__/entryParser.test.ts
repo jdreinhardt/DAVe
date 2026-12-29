@@ -87,6 +87,25 @@ describe('parseEntry — VTODO', () => {
     expect(entry.due).toBe(new Date('2024-01-16T09:00:00Z').getTime());
   });
 
+  // RFC 7809 lets a server omit the VTIMEZONE. These columns drive the due
+  // filters and sorting, so they must match what the API reads from the ICS.
+  it('reads a TZID with no VTIMEZONE in that zone, not the server zone', () => {
+    const ics = VTODO_MINIMAL.replace(
+      'SUMMARY:Minimal task',
+      'DTSTART;TZID=Europe/Berlin:20270115T090000\nDUE;TZID=Europe/Berlin:20270115T170000',
+    );
+    const saved = process.env.TZ;
+    process.env.TZ = 'America/Denver';
+    try {
+      const entry = parseEntry(ics, OBJ_URL, COL_URL, USER_ID, ETAG)!;
+      expect(entry.dtstart).toBe(Date.parse('2027-01-15T08:00:00Z'));
+      expect(entry.due).toBe(Date.parse('2027-01-15T16:00:00Z'));
+    } finally {
+      if (saved === undefined) delete process.env.TZ;
+      else process.env.TZ = saved;
+    }
+  });
+
   it('extracts categories', () => {
     const entry = parseEntry(VTODO_FULL, OBJ_URL, COL_URL, USER_ID, ETAG)!;
     expect(entry.categories).toContain('shopping');
