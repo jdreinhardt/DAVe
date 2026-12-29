@@ -399,7 +399,7 @@ export interface TaskJson {
   categories: string[];
   relations: TaskRelation[];
   collectionUrl: string;
-  alarms: AlarmJson[];          // VALARM components; empty array in list responses
+  alarms: AlarmJson[];          // VALARM components, in list responses too; [] on a write removes them all
   rrule: string | null;         // raw RRULE string; editable via the recurrence editor
   recurringInstance?: boolean;  // true when this task is a completed history copy of a recurring task
 }

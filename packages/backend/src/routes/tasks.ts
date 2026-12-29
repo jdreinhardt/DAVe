@@ -49,7 +49,7 @@ function rowToTask(
   row: EntryRow,
   categories: string[],
   relations: TaskRelation[],
-  alarms: AlarmJson[] = [],
+  alarms: AlarmJson[],
   timeZone = 'UTC',
 ): Task {
   const dateDates = parseDateStringsFromIcs(row.raw_ics ?? null);

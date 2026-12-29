@@ -521,7 +521,12 @@ function AlarmRow({
             ? `At ${formatAlarmTrigger(trigger, fmt)} (fixed time)`
             : formatAlarmTrigger(trigger, fmt, related)}
         </span>
-        <button type="button" onClick={onRemove} className="text-destructive hover:text-destructive/80">
+        <button
+          type="button"
+          onClick={onRemove}
+          aria-label="Remove reminder"
+          className="text-destructive hover:text-destructive/80"
+        >
           <Trash2 size={14} />
         </button>
       </div>
@@ -561,7 +566,12 @@ function AlarmRow({
         <option value="EMAIL">Email</option>
         {alarm.original?.action === 'AUDIO' && <option value="AUDIO">Sound</option>}
       </select>
-      <button type="button" onClick={onRemove} className="text-destructive hover:text-destructive/80 ml-auto">
+      <button
+        type="button"
+        onClick={onRemove}
+        aria-label="Remove reminder"
+        className="text-destructive hover:text-destructive/80 ml-auto"
+      >
         <Trash2 size={14} />
       </button>
     </div>

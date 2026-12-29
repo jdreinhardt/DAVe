@@ -196,6 +196,11 @@ describe.each(kinds)('VALARM fidelity: $name', ({ name, read, save }) => {
     expect(valarms(save(alarms))).toEqual([STORED[0], STORED[2], STORED[3]]);
   });
 
+  it('removing every alarm leaves none (#39)', () => {
+    // A task's empty list used to be read as "alarms not sent" and kept them all.
+    expect(valarms(save([]))).toEqual([]);
+  });
+
   it('an edit next to a removal keeps each alarm on its own VALARM', () => {
     // Without keys, the edited alarm could only be matched by position and would
     // have taken the removed one's details.
@@ -218,6 +223,15 @@ describe.each(kinds)('VALARM fidelity: $name', ({ name, read, save }) => {
   it('a stale key falls back to matching by content', () => {
     const alarms = read().map((a) => ({ ...a, key: 'h:stale' }));
     expect(valarms(save(alarms)).map(sorted)).toEqual(STORED.map(sorted));
+  });
+});
+
+describe('VALARM on a task save that leaves alarms out', () => {
+  it('keeps the stored alarms untouched', () => {
+    const task: Partial<TaskJson> = { ...parseVTodoToTaskJson(TODO)!.data, summary: 'Renamed' };
+    delete task.alarms;
+    const out = serializeIcalTask(task as TaskJson, TODO);
+    expect(valarms(out).map(sorted)).toEqual(STORED.map(sorted));
   });
 });
 

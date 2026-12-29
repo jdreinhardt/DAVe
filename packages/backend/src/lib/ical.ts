@@ -1739,13 +1739,12 @@ export function serializeIcalTask(task: TaskJson, rawIcs?: string): string {
   }
   // If task.rrule is null/undefined (not sent by client), leave any existing RRULE alone.
 
-  // VALARMs: apply only when the caller provides alarms data (non-empty).
-  // An empty array on an update path means "alarms weren't included in this
-  // request" (e.g. a list-response status toggle), so we leave existing
-  // VALARMs intact to avoid silent data loss. The full edit form always sends
-  // the real alarm list fetched from the single-task endpoint. Alarms the list
-  // still carries keep their stored VALARM (see applyAlarms).
-  if (!rawIcs || (task.alarms && task.alarms.length > 0)) {
+  // VALARMs: the list sent is the task's whole alarm list, so an empty one
+  // removes them all. List and single-task responses both carry the parsed
+  // alarms, and every client write starts from one of them. Alarms the list
+  // still carries keep their stored VALARM (see applyAlarms). Only a request
+  // that leaves `alarms` out entirely keeps the stored VALARMs untouched.
+  if (!rawIcs || Array.isArray(task.alarms)) {
     applyAlarms(vtodo, task.alarms ?? [], oldSummary, task.summary);
   }
 
