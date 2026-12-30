@@ -171,6 +171,20 @@ describe('recurring tasks use the client\'s today', () => {
     expect((await complete(DAILY_DUE_22, 'Asia/Tokyo')).due).toBe('2026-12-24');
   });
 
+  // A task with neither date has nothing to roll from but the day it's completed.
+  // The client used to send a filled-in due for it; now it sends the real none.
+  it('complete a dateless task at 21:30 CST on the 22nd: next due is the 23rd', async () => {
+    vi.setSystemTime(new Date('2026-12-23T03:30:00Z'));
+    const ics = [
+      'BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//test//EN', 'BEGIN:VTODO', 'UID:r1',
+      'DTSTAMP:20261201T000000Z', 'SUMMARY:daily', 'RRULE:FREQ=DAILY', 'END:VTODO',
+      'END:VCALENDAR',
+    ].join('\r\n');
+    const rolled = await complete(ics, 'America/Chicago', { due: null });
+    expect(rolled.status).toBe('NEEDS-ACTION');
+    expect(rolled.due).toBe('2026-12-23');
+  });
+
   // A timed task rolls to the first occurrence that hasn't started yet, so one
   // later today is kept. The cut-off used to be UTC midnight of the user's date:
   // west of UTC that let last night's occurrence through, east of UTC it dropped

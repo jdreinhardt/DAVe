@@ -1367,7 +1367,8 @@ export interface CompletionMoment {
  * (COUNT exhausted or UNTIL passed).
  *
  * When the VTODO has no DTSTART (DUE-only), DUE is used as the expansion
- * anchor and nextDtstart is null in the return value.
+ * anchor and nextDtstart is null in the return value. With neither, a completion
+ * anchors it on the day it is completed, so the next occurrence still comes.
  *
  * completion (optional): when the task is being completed. The result is then
  * also the first occurrence that has not started by that moment, so completing
@@ -1407,10 +1408,13 @@ export function computeNextOccurrence(
   const usingDue = !anchorTime;
 
   if (usingDue) {
-    if (!currentDue) return null;
+    // A task with neither date is anchored on the day it is completed, in the
+    // user's zone: the day the task list shows such a task as due.
+    const due = currentDue ?? (completion ? dateInZone(completion.at, completion.timeZone) : null);
+    if (!due) return null;
     // Anchor on DUE in its own zone, not as a UTC instant: a daily 09:00 Chicago
     // task must stay at 09:00 local across a DST change, not drift by an hour.
-    anchorTime = apiValueToTime(currentDue, vtodo.getFirstPropertyValue('due'));
+    anchorTime = apiValueToTime(due, vtodo.getFirstPropertyValue('due'));
   }
 
   // Build an expansion component. For DUE-only tasks, create a minimal one
