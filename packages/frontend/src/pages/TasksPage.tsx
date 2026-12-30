@@ -50,7 +50,7 @@ import type { GanttZoom } from '../lib/gantt';
 import { useHotkey } from '../hooks/useHotkey';
 import { useDateFormat } from '../hooks/useDateFormat';
 import { formatDate, formatDateTime, formatTime } from '../lib/dateFormat';
-import { dateOnly } from '../lib/calendarLayers';
+import { dateOnly, shownDue } from '../lib/calendarLayers';
 import { hasZoneDesignator, todayInZone, wallTimeToIso } from '../lib/timeZone';
 import type { DateFormat } from '../lib/dateFormat';
 import BulkDeleteDialog from '../components/BulkDeleteDialog';
@@ -289,7 +289,7 @@ function TaskRow({
   const [deepExpanded, setDeepExpanded] = useState(false);
   const isSelected = selectedUid === task.uid;
   const isChecked = isSelectedFn(task.uid);
-  const due = dueDateDisplay(task.data.due, dateFmt);
+  const due = dueDateDisplay(shownDue(task), dateFmt);
 
   return (
     <>
@@ -672,7 +672,7 @@ function KanbanColumn({
           </p>
         )}
         {tasks.map((task) => {
-          const due = dueDateDisplay(task.data.due, dateFmt);
+          const due = dueDateDisplay(shownDue(task), dateFmt);
           const calColor = collectionColorMap.get(task.collectionUrl);
           const hasAlarms = visibleAlarms(task.data.alarms).length > 0;
           const pct = task.data.percentComplete ?? 0;
@@ -997,7 +997,7 @@ function TaskDetailPanel({
   calendarColor?: string;
 }) {
   const dateFmt = useDateFormat();
-  const due = dueDateDisplay(task.data.due, dateFmt);
+  const due = dueDateDisplay(shownDue(task), dateFmt);
   const rows: { label: string; value: React.ReactNode }[] = [];
 
   if (task.data.status)
@@ -1404,7 +1404,7 @@ function MultiTaskPanel({
       <div className="flex-1 overflow-y-auto p-4">
         <div className="grid grid-cols-2 gap-2 xl:grid-cols-3">
           {tasks.map((task) => {
-            const due = dueDateDisplay(task.data.due, dateFmt);
+            const due = dueDateDisplay(shownDue(task), dateFmt);
             return (
               <button
                 key={task.uid}

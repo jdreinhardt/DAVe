@@ -28,7 +28,14 @@ import { cn, buildMapUrl, lightenHex, darkenHex } from '../lib/utils';
 import DateJumpButton, { useDateJumper } from '../components/DateJumper';
 import EventEditForm, { emptyEventJson } from '../components/EventEditForm';
 import TaskEditForm from '../components/TaskEditForm';
-import { taskToFcEvent, journalToFcEvent, computeTaskDrop, computeJournalDrop } from '../lib/calendarLayers';
+import {
+  taskToFcEvent,
+  journalToFcEvent,
+  computeTaskDrop,
+  computeJournalDrop,
+  shownDue,
+  withShownDue,
+} from '../lib/calendarLayers';
 import { dateInZone } from '../lib/timeZone';
 import { AGENDA_VIEW, CUSTOM_VIEWS, restoredCalendarDate } from '../lib/calendarViews';
 import { formatAlarmTrigger, visibleAlarms } from '../lib/alarms';
@@ -662,7 +669,7 @@ export default function CalendarPage() {
     if (arg.event.extendedProps.componentType === 'task') {
       const task = arg.event.extendedProps.task as Task;
       const newStart = (arg.event.startStr as string).substring(0, 10);
-      const data = computeTaskDrop(task.data, calendarTaskDate, newStart);
+      const data = computeTaskDrop(withShownDue(task), calendarTaskDate, newStart);
       if (!data) { arg.revert(); return; } // span task with no anchor date
       updateTaskMutation.mutate({ task, data }, { onError: () => arg.revert() });
       return;
@@ -1407,6 +1414,7 @@ function TaskPopup({
 }) {
   const fmt = useDateFormat();
   const t = task.data;
+  const due = shownDue(task);
   const accent = calendar ? lightenHex(calendar.color) : '#6C757D';
   const status = taskStatusStyle(t.status);
   const done = t.status === 'COMPLETED';
@@ -1461,10 +1469,10 @@ function TaskPopup({
           </div>
 
           {/* Due */}
-          {t.due && (
+          {due && (
             <div className="flex items-center gap-2 text-sm">
               <Clock className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-              <span>Due {formatTaskDate(t.due, fmt)}</span>
+              <span>Due {formatTaskDate(due, fmt)}</span>
             </div>
           )}
 

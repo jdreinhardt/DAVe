@@ -54,6 +54,7 @@ function makeTask(uid: string, partial: Partial<TaskJson> = {}): Task {
     collectionUrl: 'https://dav.test/cal/work/',
     collectionId: 'work',
     data: makeTaskData({ uid, ...partial }),
+    fallbackDue: null,
   };
 }
 
