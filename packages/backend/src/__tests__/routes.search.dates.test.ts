@@ -35,6 +35,15 @@ const ENTRIES: Record<string, string> = {
     'DTSTART:20261223T020000Z', 'END:VJOURNAL'),
   n1: cal('BEGIN:VJOURNAL', 'UID:n1', 'DTSTAMP:20261201T000000Z', 'SUMMARY:needle note',
     'END:VJOURNAL'),
+  // Recurring tasks without DUE (#46), found by "haystack".
+  r1: cal('BEGIN:VTODO', 'UID:r1', 'DTSTAMP:20261201T000000Z', 'SUMMARY:haystack date start',
+    'DTSTART;VALUE=DATE:20261220', 'RRULE:FREQ=WEEKLY', 'END:VTODO'),
+  r2: cal('BEGIN:VTODO', 'UID:r2', 'DTSTAMP:20261201T000000Z', 'SUMMARY:haystack timed start',
+    'DTSTART:20261223T020000Z', 'RRULE:FREQ=WEEKLY', 'END:VTODO'),
+  r3: cal('BEGIN:VTODO', 'UID:r3', 'DTSTAMP:20261201T000000Z', 'SUMMARY:haystack no dates',
+    'RRULE:FREQ=WEEKLY', 'END:VTODO'),
+  r4: cal('BEGIN:VTODO', 'UID:r4', 'DTSTAMP:20261201T000000Z', 'SUMMARY:haystack completed',
+    'DTSTART;VALUE=DATE:20261220', 'RRULE:FREQ=WEEKLY', 'STATUS:COMPLETED', 'END:VTODO'),
 };
 
 describe('search result dates', () => {
@@ -77,5 +86,19 @@ describe('search result dates', () => {
     expect(dates(body.tasks)).toEqual({ t1: '2026-12-22', t2: '2026-12-23T02:00:00.000Z' });
     expect(dates(body.journals)).toEqual({ j1: '2026-12-22', j2: '2026-12-23T02:00:00.000Z' });
     expect(dates(body.notes)).toEqual({ n1: null });
+  });
+
+  // The task list shows these due on their start, or today. Search shows the
+  // start too, but not "today": among search results it would read as a real due.
+  it('a recurring task without DUE shows its start; with no dates, nothing', async () => {
+    const res = await app.inject({ method: 'GET', url: '/api/search?q=haystack', headers: { cookie } });
+    expect(res.statusCode).toBe(200);
+    const body = res.json() as GlobalSearchResponse;
+    expect(Object.fromEntries(body.tasks.map((r) => [r.uid, r.date]))).toEqual({
+      r1: '2026-12-20',
+      r2: '2026-12-23T02:00:00.000Z',
+      r3: null,
+      r4: null,
+    });
   });
 });
