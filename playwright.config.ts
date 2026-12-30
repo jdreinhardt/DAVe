@@ -19,6 +19,9 @@ const STACKS = {
 
 const stack = STACKS[DAV_SERVER];
 
+// Matches settings.spec.ts only, not settings-modal.spec.ts.
+const SETTINGS_SPEC = /(^|\/)settings\.spec\.ts$/;
+
 /**
  * Opt-in for the OIDC project. Its specs need a second DAVe running in OIDC mode
  * plus the mock provider, so registering the project unconditionally would break
@@ -48,10 +51,21 @@ export default defineConfig({
       name: 'chromium',
       // oidc.spec.ts is excluded: it needs a second app instance running in OIDC
       // mode, where password sign-in is refused and the shared session from
-      // `setup` cannot exist.
-      testIgnore: /oidc\.spec\.ts/,
+      // `setup` cannot exist. settings.spec.ts runs in its own project below.
+      testIgnore: [/oidc\.spec\.ts/, SETTINGS_SPEC],
       use: { ...devices['Desktop Chrome'], storageState: AUTH_STATE_PATH },
       dependencies: ['setup'],
+    },
+    // settings.spec.ts changes the shared account's settings (home view, time zone,
+    // week start, clock), which other specs read. Run alongside them, it sent a
+    // login to /calendar instead of the default /contacts, so it runs after the
+    // rest, alone. If a `chromium` test fails, Playwright skips this project.
+    {
+      name: 'settings',
+      testMatch: SETTINGS_SPEC,
+      use: { ...devices['Desktop Chrome'], storageState: AUTH_STATE_PATH },
+      // `setup` directly too, so its `cleanup` teardown waits for this project.
+      dependencies: ['setup', 'chromium'],
     },
     // The OIDC sign-in flow, against the mock provider in
     // test/compose/radicale-oidc.yml and a DAVe started with
