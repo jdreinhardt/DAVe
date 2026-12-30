@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { computeNextOccurrence, rollForwardTask } from '../lib/ical.js';
+import { computeNextOccurrence, rollForwardTask, type CompletionMoment } from '../lib/ical.js';
 import type { TaskJson } from '@dave/shared';
 
 function makeIcs(lines: string[]): string {
@@ -12,6 +12,11 @@ function makeIcs(lines: string[]): string {
     'END:VTODO',
     'END:VCALENDAR',
   ].join('\r\n');
+}
+
+// Completed at midday UTC on `date`.
+function on(date: string): CompletionMoment {
+  return { at: Date.parse(`${date}T12:00:00Z`), timeZone: 'UTC' };
 }
 
 function baseTask(overrides: Partial<TaskJson> = {}): TaskJson {
@@ -302,7 +307,7 @@ describe('rollForwardTask', () => {
     expect(rolled.rrule).toBe('FREQ=DAILY');
   });
 
-  it('skips past overdue occurrences when completionDate = today', () => {
+  it('skips past overdue occurrences when completed today', () => {
     // Daily task anchored 3 days ago; completing it today should land tomorrow.
     const ics = makeIcs([
       'UID:test-uid',
@@ -311,12 +316,12 @@ describe('rollForwardTask', () => {
     ]);
     const task = baseTask({ dtstart: '2024-01-01', rrule: 'FREQ=DAILY' });
     // Completing on 2024-01-04 (3 days after anchor): next should be 2024-01-05.
-    const rolled = rollForwardTask(task, ics, '2024-01-04');
+    const rolled = rollForwardTask(task, ics, on('2024-01-04'));
     expect(rolled).not.toBeNull();
     expect(rolled!.dtstart).toBe('2024-01-05');
   });
 
-  it('still advances by one when completionDate equals DTSTART (normal case)', () => {
+  it('still advances by one when completed on its DTSTART (normal case)', () => {
     // Completing a task on its due date: next should still be +1 period.
     const ics = makeIcs([
       'UID:test-uid',
@@ -324,49 +329,85 @@ describe('rollForwardTask', () => {
       'RRULE:FREQ=DAILY',
     ]);
     const task = baseTask({ dtstart: '2024-01-01', rrule: 'FREQ=DAILY' });
-    const rolled = rollForwardTask(task, ics, '2024-01-01');
+    const rolled = rollForwardTask(task, ics, on('2024-01-01'));
     expect(rolled).not.toBeNull();
     expect(rolled!.dtstart).toBe('2024-01-02');
   });
 });
 
-// ── computeNextOccurrence afterDate ──────────────────────────────────────────
+// ── computeNextOccurrence on completion ──────────────────────────────────────────
 
-describe('computeNextOccurrence with afterDate', () => {
-  it('advances past afterDate when it is later than the anchor', () => {
-    // Daily task anchored 2024-01-01; afterDate = 2024-01-05 → next = 2024-01-06.
+describe('computeNextOccurrence on completion', () => {
+  it('skips to the first day after the completion day when that is later', () => {
+    // Daily task anchored 2024-01-01, completed on 2024-01-05 → next = 2024-01-06.
     const ics = makeIcs([
       'UID:test-uid',
       'DTSTART;VALUE=DATE:20240101',
       'RRULE:FREQ=DAILY',
     ]);
-    const result = computeNextOccurrence(ics, null, null, '2024-01-05');
+    const result = computeNextOccurrence(ics, null, null, on('2024-01-05'));
     expect(result).not.toBeNull();
     expect(result!.nextDtstart).toBe('2024-01-06');
   });
 
-  it('behaves the same as no afterDate when afterDate <= anchor', () => {
-    // afterDate before anchor: should just advance one step from anchor.
+  it('advances one step from the anchor when completed before it', () => {
     const ics = makeIcs([
       'UID:test-uid',
       'DTSTART;VALUE=DATE:20240105',
       'RRULE:FREQ=DAILY',
     ]);
-    const result = computeNextOccurrence(ics, null, null, '2024-01-01');
+    const result = computeNextOccurrence(ics, null, null, on('2024-01-01'));
     expect(result).not.toBeNull();
     expect(result!.nextDtstart).toBe('2024-01-06');
   });
 
-  it('yesterday trick yields first occurrence >= today', () => {
-    // Weekly task anchored on 2024-01-01 (Monday). Passing yesterday=2024-01-07
-    // (Sunday) → first > Sunday = 2024-01-08 (the next Monday).
+  it('a weekly task completed late lands on the next occurrence after that day', () => {
+    // Weekly task anchored on Monday 2024-01-01, completed on Sunday 2024-01-07
+    // → the next Monday, 2024-01-08.
     const ics = makeIcs([
       'UID:test-uid',
       'DTSTART;VALUE=DATE:20240101',
       'RRULE:FREQ=WEEKLY',
     ]);
-    const result = computeNextOccurrence(ics, null, null, '2024-01-07');
+    const result = computeNextOccurrence(ics, null, null, on('2024-01-07'));
     expect(result).not.toBeNull();
     expect(result!.nextDtstart).toBe('2024-01-08');
+  });
+});
+
+// A floating time means that wall-clock time wherever the user is, so the
+// cut-off reads it in the user's zone. Results stay in the existing floating
+// convention, an instant in the server process's zone, so read them back with
+// local getters.
+describe('computeNextOccurrence: floating times on completion', () => {
+  const CHICAGO = 'America/Chicago';
+
+  function floatingDaily(due: string): string {
+    return makeIcs(['UID:test-uid', `DUE:${due}`, 'RRULE:FREQ=DAILY']);
+  }
+
+  function nextLocal(ics: string, due: Date, at: string): [number, number] {
+    const result = computeNextOccurrence(ics, null, due.toISOString(), {
+      at: Date.parse(at),
+      timeZone: CHICAGO,
+    });
+    const next = new Date(result!.nextDue!);
+    return [next.getDate(), next.getHours()];
+  }
+
+  it('an evening occurrence today is next, read in the user\'s zone', () => {
+    // Daily at 20:00 floating, due the 20th, completed at 19:00 CST on the 22nd
+    // (01:00 UTC on the 23rd, after 20:00 read as UTC).
+    const ics = floatingDaily('20261220T200000');
+    expect(nextLocal(ics, new Date(2026, 11, 20, 20), '2026-12-23T01:00:00Z')).toEqual([22, 20]);
+  });
+
+  it('on the day DST starts, 09:00 counts as started from 09:00 CDT', () => {
+    const ics = floatingDaily('20260306T090000');
+    const due = new Date(2026, 2, 6, 9);
+    // 08:30 CDT: today's 09:00 is still ahead.
+    expect(nextLocal(ics, due, '2026-03-08T13:30:00Z')).toEqual([8, 9]);
+    // 09:30 CDT (still before 09:00 at the CST offset): it has started.
+    expect(nextLocal(ics, due, '2026-03-08T14:30:00Z')).toEqual([9, 9]);
   });
 });

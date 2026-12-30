@@ -90,9 +90,13 @@ describe('recurring tasks use the client\'s today', () => {
     return (res.json() as TaskWriteResponse).data;
   }
 
-  async function complete(ics: string, tz: string | null): Promise<TaskJson> {
+  async function complete(
+    ics: string,
+    tz: string | null,
+    over: Partial<TaskJson> = { due: '2026-12-22' },
+  ): Promise<TaskJson> {
     upsertEntry(cacheDb, parseEntry(ics, `${COL}r1.ics`, COL, USER, '"e"')!);
-    const data = task({ due: '2026-12-22', status: 'COMPLETED' });
+    const data = task({ ...over, status: 'COMPLETED' });
     const res = await app.inject({
       method: 'PUT',
       url: tz ? `/api/tasks/r1?tz=${tz}` : '/api/tasks/r1',
@@ -140,6 +144,55 @@ describe('recurring tasks use the client\'s today', () => {
     // the 23rd is already today there, so the next open occurrence is the 24th.
     vi.setSystemTime(new Date('2026-12-22T23:00:00Z'));
     expect((await complete(DAILY_DUE_22, 'Asia/Tokyo')).due).toBe('2026-12-24');
+  });
+
+  // A timed task rolls to the first occurrence that hasn't started yet, so one
+  // later today is kept. The cut-off used to be UTC midnight of the user's date:
+  // west of UTC that let last night's occurrence through, east of UTC it dropped
+  // this morning's. Times are UTC in the ICS, which keeps a bare TZID (#44) out.
+  function timedDaily(prop: string, rrule = 'FREQ=DAILY'): string {
+    return [
+      'BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//test//EN', 'BEGIN:VTODO', 'UID:r1',
+      'DTSTAMP:20261201T000000Z', 'SUMMARY:daily', prop, `RRULE:${rrule}`,
+      'END:VTODO', 'END:VCALENDAR',
+    ].join('\r\n');
+  }
+
+  it('complete a timed task at 10:00 CST: tonight\'s 22:00 is next, not last night\'s', async () => {
+    // Daily at 22:00 CST, due the 20th, completed at 10:00 CST on the 22nd.
+    vi.setSystemTime(new Date('2026-12-22T16:00:00Z'));
+    const rolled = await complete(timedDaily('DUE:20261221T040000Z'), 'America/Chicago', {
+      due: '2026-12-21T04:00:00.000Z',
+    });
+    expect(rolled.due).toBe('2026-12-23T04:00:00.000Z'); // 22:00 CST on the 22nd
+  });
+
+  it('complete a timed task at 07:00 JST: this morning\'s 08:00 is next', async () => {
+    // Daily at 08:00 JST, due the 22nd, completed at 07:00 JST on the 23rd.
+    vi.setSystemTime(new Date('2026-12-22T22:00:00Z'));
+    const rolled = await complete(timedDaily('DUE:20261221T230000Z'), 'Asia/Tokyo', {
+      due: '2026-12-21T23:00:00.000Z',
+    });
+    expect(rolled.due).toBe('2026-12-22T23:00:00.000Z'); // 08:00 JST on the 23rd
+  });
+
+  it('complete a timed task in UTC: today\'s occurrence is next only until it starts', async () => {
+    const ics = timedDaily('DUE:20261220T090000Z');
+    const over = { due: '2026-12-20T09:00:00.000Z' };
+    vi.setSystemTime(new Date('2026-12-22T08:00:00Z'));
+    expect((await complete(ics, 'UTC', over)).due).toBe('2026-12-22T09:00:00.000Z');
+    vi.setSystemTime(new Date('2026-12-22T10:00:00Z'));
+    expect((await complete(ics, 'UTC', over)).due).toBe('2026-12-23T09:00:00.000Z');
+  });
+
+  it('complete a task that repeats during the day: the next slot today is next', async () => {
+    // Daily at 09:00, 13:00 and 17:00 UTC, completed at 11:30.
+    vi.setSystemTime(new Date('2026-12-22T11:30:00Z'));
+    const rrule = 'FREQ=DAILY;BYHOUR=9,13,17';
+    const ics = timedDaily('DTSTART:20261220T090000Z', rrule);
+    const over = { dtstart: '2026-12-20T09:00:00.000Z', due: null, rrule };
+    const rolled = await complete(ics, 'America/Chicago', over);
+    expect(rolled.dtstart).toBe('2026-12-22T13:00:00.000Z');
   });
 
   it('list: a dateless recurring task with an evening start shows that local day as due', async () => {
