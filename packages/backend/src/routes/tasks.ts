@@ -94,6 +94,48 @@ function rowToTask(
   };
 }
 
+/** The due a task is shown with: its DUE, or the fill-in of a recurring task without one. */
+function shownDue(task: Task): string | null {
+  return task.data.due ?? task.fallbackDue;
+}
+
+const SQL_SORTS: readonly string[] = ['summary', 'due', 'priority', 'category', 'modified'];
+
+/**
+ * SQL orders by the cached DUE, so a recurring task shown with a filled-in due
+ * sorts among the undated ones. For the orders that use the due (by due, and the
+ * default), sort again by the due each task is shown with, keeping the rest of
+ * the SQL ordering. Array.sort is stable, so remaining ties keep the SQL order.
+ */
+function sortByShownDue(rows: EntryRow[], tasks: Task[], params: TasksQueryParams): Task[] {
+  const byDue = params.sort === 'due';
+  const byDefault = !SQL_SORTS.includes(params.sort ?? '');
+  if ((!byDue && !byDefault) || !tasks.some((t) => t.fallbackDue !== null)) return tasks;
+
+  // Ms on the cache's scale: a filled-in due is the start (cached as dtstart) or
+  // today, a DATE, which the cache keeps as UTC midnight like any other DATE.
+  const keyed = tasks.map((task, i) => {
+    const row = rows[i]!;
+    const fill = task.fallbackDue;
+    const due = row.due ?? (fill === null ? null : (row.dtstart ?? Date.parse(fill)));
+    return { task, row, due };
+  });
+  const nullsLast = (a: number | null, b: number | null, dir: number): number =>
+    a === b ? 0 : a === null ? 1 : b === null ? -1 : (a - b) * dir;
+  const done = (r: EntryRow) => (r.status === 'COMPLETED' || r.status === 'CANCELLED' ? 1 : 0);
+
+  keyed.sort((a, b) => {
+    if (byDue) return nullsLast(a.due, b.due, params.order === 'desc' ? -1 : 1);
+    return (
+      done(a.row) - done(b.row) ||
+      nullsLast(a.due, b.due, 1) ||
+      nullsLast(a.row.priority, b.row.priority, 1) ||
+      (a.row.summary < b.row.summary ? -1 : a.row.summary > b.row.summary ? 1 : 0)
+    );
+  });
+  return keyed.map((k) => k.task);
+}
+
 type SqlValue = string | number | null;
 
 function buildTasksQuery(
@@ -123,8 +165,9 @@ function buildTasksQuery(
   }
 
   // due date filter. The cached column only narrows the scan; dueMatch makes
-  // the call from the DUE string, since date-only and timed values need
-  // different rules (see dueFilterWindow).
+  // the call from the due the task is shown with (shownDue), since date-only and
+  // timed values need different rules (see dueFilterWindow). Rows without DUE
+  // stay in: a recurring one is shown with a filled-in due, which may match.
   let dueMatch: ((due: string | null) => boolean) | null = null;
   if (params.due === 'overdue' || params.due === 'today' || params.due === 'this_week') {
     const dueWindow = dueFilterWindow(params.due, Date.now(), zoneOrUtc(params.tz));
@@ -132,14 +175,16 @@ function buildTasksQuery(
     // A day of slack each side: floating DUE times are cached as if they were
     // UTC but parsed in the server's zone, so the two can disagree by hours.
     const slack = 86_400_000;
-    clauses.push('e.due IS NOT NULL AND e.due < ?');
+    let inWindow = 'e.due < ?';
     values.push(dueWindow.to + slack);
     if (dueWindow.from !== null) {
-      clauses.push('e.due >= ?');
+      inWindow += ' AND e.due >= ?';
       values.push(dueWindow.from - slack);
     }
+    clauses.push(`(e.due IS NULL OR (${inWindow}))`);
   } else if (params.due === 'no_due_date') {
     clauses.push('e.due IS NULL');
+    dueMatch = (due) => due === null;
   }
 
   // priority filter
@@ -466,7 +511,8 @@ export async function tasksRoutes(
           timeZone,
         ),
       );
-      if (dueMatch) tasks = tasks.filter((t) => dueMatch(t.data.due));
+      tasks = sortByShownDue(rows, tasks, req.query);
+      if (dueMatch) tasks = tasks.filter((t) => dueMatch(shownDue(t)));
 
       const response: TasksResponse = { tasks, total: tasks.length };
       return reply.send(response);
