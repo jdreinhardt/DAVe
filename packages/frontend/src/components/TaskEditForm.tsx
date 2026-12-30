@@ -205,14 +205,23 @@ export default function TaskEditForm({
     const wasNull = prevRruleRef.current === null;
     const isNowSet = rruleState !== null;
     prevRruleRef.current = rruleState;
-    // Auto-populate due from the start when recurrence is first enabled and due is empty
-    if (wasNull && isNowSet && !dueStr && start) {
-      setDueStr(start);
+    // When recurrence is first enabled without a due, give it one to recur from:
+    // the start, or today, as the server does for a new recurring task (#62).
+    if (wasNull && isNowSet && !dueStr) {
+      const today = todayInZone();
+      setDueStr(start || (allDay ? today : `${today}T${DUE_TIME}`));
     }
-  }, [rruleState, dueStr, start]);
+  }, [rruleState, dueStr, start, allDay]);
 
   // Both fields share a format, so they compare as strings.
   const dueBeforeStart = !!(start && dueStr && dueStr < start);
+  // A repeat with neither date has nothing to recur from (#62). A task another
+  // client stored that way can still be saved as it is.
+  const repeatNeedsDate =
+    rruleState !== null &&
+    !start &&
+    !dueStr &&
+    !!(initial.dtstart || initial.due || !initial.rrule);
 
   // The dates a reminder can count from, as the form has them and as loaded.
   const dates: TaskDates = { start: !!start, due: !!dueStr };
@@ -250,7 +259,7 @@ export default function TaskEditForm({
     }
     setSummaryError(false);
 
-    if (dueBeforeStart) {
+    if (dueBeforeStart || repeatNeedsDate) {
       setDateError(true);
       return;
     }
@@ -415,7 +424,10 @@ export default function TaskEditForm({
                 value={dueStr}
                 onChange={setDueStr}
                 min={start || undefined}
-                className={cn(dateInputCls, dateError && dueBeforeStart && 'border-red-500')}
+                className={cn(
+                  dateInputCls,
+                  dateError && (dueBeforeStart || repeatNeedsDate) && 'border-red-500',
+                )}
               />
             ) : (
               <DateTimeInput
@@ -423,7 +435,10 @@ export default function TaskEditForm({
                 value={dueStr}
                 onChange={setDueStr}
                 min={start || undefined}
-                className={cn(dateInputCls, dateError && dueBeforeStart && 'border-red-500')}
+                className={cn(
+                  dateInputCls,
+                  dateError && (dueBeforeStart || repeatNeedsDate) && 'border-red-500',
+                )}
               />
             )}
           </DateRow>
@@ -431,6 +446,11 @@ export default function TaskEditForm({
         {dateError && dueBeforeStart && (
           <p role="alert" className="text-xs text-red-500 mt-1">
             The due date can&apos;t be before the start.
+          </p>
+        )}
+        {dateError && repeatNeedsDate && (
+          <p role="alert" className="text-xs text-red-500 mt-1">
+            A repeating task needs a due date.
           </p>
         )}
       </div>

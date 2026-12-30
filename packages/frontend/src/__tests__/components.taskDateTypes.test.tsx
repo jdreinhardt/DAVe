@@ -217,3 +217,34 @@ describe('specify start', () => {
     expect(data.due).toBe('2026-12-20');
   });
 });
+
+// #62: a repeat with neither date has nothing to recur from.
+describe('a repeating task keeps a date', () => {
+  it('turning on repeat for an undated task fills in today as its due', () => {
+    const { saved } = renderForm(task({}));
+    fireEvent.click(screen.getByRole('button', { name: 'More options' }));
+    fireEvent.change(screen.getByDisplayValue('Does not repeat'), {
+      target: { value: 'DAILY' },
+    });
+    const data = saved();
+    expect(data.rrule).toMatch(/^FREQ=DAILY/);
+    expect(data.due).toBe('2026-12-22');
+  });
+
+  it("won't save a repeating task once its due is cleared", () => {
+    const { onSave, save } = renderForm(task({ rrule: 'FREQ=DAILY', due: '2026-12-22' }));
+    const due = screen.getByRole('textbox', { name: 'Due' });
+    fireEvent.change(due, { target: { value: '' } });
+    fireEvent.blur(due);
+    save();
+    expect(onSave).not.toHaveBeenCalled();
+    expect(screen.getByRole('alert').textContent).toBe('A repeating task needs a due date.');
+  });
+
+  it('saves a repeating task another client stored without dates as it is', () => {
+    const { saved } = renderForm(task({ rrule: 'FREQ=DAILY' }));
+    const data = saved();
+    expect(data.dtstart).toBeNull();
+    expect(data.due).toBeNull();
+  });
+});
