@@ -119,14 +119,20 @@ describe('recurring tasks use the client\'s today', () => {
     expect((await create(task({}))).due).toBe('2026-12-22');
   });
 
-  // DUE takes DTSTART's value type (RFC 5545 §3.8.2.3, #43), so a timed start
-  // gets a timed due: the start itself, on its local day even when UTC's is later.
-  it('create: a recurring task with a timed evening start today gets that start as its due', async () => {
+  // A start today or later is the task's date; a DUE equal to it would break RFC
+  // 5545 §3.8.2.3, which has DUE later than DTSTART (#65). "Today" is the user's:
+  // this start is today in Chicago but yesterday in UTC, which would get a due.
+  it('create: a start today in the user\'s zone gets no due', async () => {
+    vi.setSystemTime(new Date('2026-12-23T03:30:00Z')); // 21:30 CST on the 22nd
+    // 08:00 CST on the 22nd, the 22nd in UTC too, where it's already the 23rd.
+    expect((await create(task({ dtstart: '2026-12-22T14:00:00.000Z' }))).due).toBeNull();
+    expect((await create(task({ dtstart: '2026-12-22' }))).due).toBeNull();
+  });
+
+  it('create: a future start gets no due', async () => {
     vi.setSystemTime(new Date('2026-12-22T18:00:00Z')); // noon CST
-    // Start 20:00 CST on the 22nd, already the 23rd in UTC.
-    expect((await create(task({ dtstart: '2026-12-23T02:00:00.000Z' }))).due).toBe(
-      '2026-12-23T02:00:00.000Z',
-    );
+    expect((await create(task({ dtstart: '2026-12-23T02:00:00.000Z' }))).due).toBeNull();
+    expect((await create(task({ dtstart: '2026-12-30' }))).due).toBeNull();
   });
 
   it("create: a past timed start gives a due today at the start's local time", async () => {
