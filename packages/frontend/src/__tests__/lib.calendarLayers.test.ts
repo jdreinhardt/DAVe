@@ -13,6 +13,7 @@ import {
   computeJournalDrop,
   shownDue,
   withShownDue,
+  taskDropData,
 } from '../lib/calendarLayers';
 
 // ── Fixtures ──────────────────────────────────────────────────────────────────
@@ -323,6 +324,33 @@ describe('computeTaskDrop', () => {
     const input = makeTaskData({ due: '2024-01-15' });
     computeTaskDrop(input, 'due', '2024-02-20');
     expect(input.due).toBe('2024-01-15');
+  });
+});
+
+describe('taskDropData', () => {
+  // A recurring task with a start and no due, placed at its start (#65).
+  const START = '2024-01-10T14:00:00';
+  const startOnly = () => makeTask({ rrule: 'FREQ=WEEKLY', dtstart: START, due: null }, START);
+
+  it('a drop by start or span moves the start and adds no due', () => {
+    for (const basis of ['dtstart', 'span'] as const) {
+      const next = computeTaskDrop(taskDropData(startOnly(), basis), basis, '2024-01-12')!;
+      expect(next.dtstart).toBe('2024-01-12T14:00:00');
+      expect(next.due).toBeNull();
+    }
+  });
+
+  it('a drop by due sets a due of the start\'s value type', () => {
+    const next = computeTaskDrop(taskDropData(startOnly(), 'due'), 'due', '2024-01-12')!;
+    expect(next.dtstart).toBe('2024-01-10T14:00:00');
+    expect(next.due).toBe('2024-01-12T14:00:00');
+  });
+
+  it('a task with no dates moves by its filled-in due on any basis', () => {
+    const undated = makeTask({ rrule: 'FREQ=WEEKLY' }, '2024-01-10');
+    expect(computeTaskDrop(taskDropData(undated, 'span'), 'span', '2024-01-12')!.due).toBe(
+      '2024-01-12',
+    );
   });
 });
 
