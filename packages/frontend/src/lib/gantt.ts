@@ -385,9 +385,12 @@ export function computeRangeSchedule(data: TaskJson, dayA: string, dayB: string)
 /**
  * The task fields after clearing its schedule, or null when there is nothing to
  * clear so the caller can skip a pointless write. Never mutates the input.
+ *
+ * A recurring task can't be unscheduled: with neither date it has nothing to
+ * recur from, and the server would give it today as its due (#62).
  */
 export function computeUnschedule(data: TaskJson): TaskJson | null {
-  if (!data.dtstart && !data.due) return null;
+  if (data.rrule || (!data.dtstart && !data.due)) return null;
   return { ...data, dtstart: null, due: null };
 }
 

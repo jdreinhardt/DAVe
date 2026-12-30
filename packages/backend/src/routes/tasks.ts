@@ -55,6 +55,18 @@ function defaultRecurringDue(dtstart: string | null, timeZone: string): string {
   return new Date(moveToDayInZone(ms, today, timeZone)).toISOString();
 }
 
+/**
+ * Whether a save would leave a recurring task with neither DTSTART nor DUE, which
+ * RFC 5545 gives nothing to recur from (§3.8.5.3), when the stored task had a date
+ * or didn't recur: the save would be what made it dateless. A task already stored
+ * that way, by another client or an older DAVe, is left as it is.
+ */
+function savesDatelessRecurrence(next: TaskJson, storedIcs: string | null): boolean {
+  if (!next.rrule || next.dtstart || next.due) return false;
+  const stored = parseDateStringsFromIcs(storedIcs);
+  return Boolean(stored.dtstart || stored.due) || !parseRruleFromIcs(storedIcs);
+}
+
 function rowToTask(
   row: EntryRow,
   categories: string[],
@@ -647,6 +659,12 @@ export async function tasksRoutes(
       }
 
       let taskData = applyCompletion({ ...data, uid });
+
+      // A recurring task keeps a date (#62): one this save would leave without
+      // any gets the due a new one gets, today, as create does.
+      if (savesDatelessRecurrence(taskData, existing.raw_ics)) {
+        taskData = { ...taskData, due: defaultRecurringDue(null, zoneOrUtc(req.query.tz)) };
+      }
 
       // Recurring roll-forward: completing a recurring task advances it to the
       // next occurrence instead of marking it done (spec §5.5).

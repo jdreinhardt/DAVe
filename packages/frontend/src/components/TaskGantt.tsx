@@ -34,6 +34,7 @@ import {
   computeBarDrag,
   computeScheduleDrop,
   computeRangeSchedule,
+  computeUnschedule,
 } from '../lib/gantt';
 import type { GanttZoom, GanttWindow, GanttRow, BarLayout, GanttShape, DragMode } from '../lib/gantt';
 import { addDaysToDateStr, withShownDue } from '../lib/calendarLayers';
@@ -223,10 +224,10 @@ function GanttSidebarRow({
       {/* The two states share this slot and are mutually exclusive: an undated row
           says so, a dated one offers to become undated. A slashed *calendar* rather
           than an ✕ so it reads as "clear the dates", not "delete the task". A
-          recurring task charted only by its filled-in due has no dates to clear. */}
+          recurring task is never unscheduled (computeUnschedule), so it gets neither. */}
       {isUnscheduled ? (
         <span className="ml-auto shrink-0 text-[10px] text-muted-foreground">Unscheduled</span>
-      ) : task.data.dtstart || task.data.due ? (
+      ) : computeUnschedule(task.data) ? (
         <button
           type="button"
           onClick={(e) => {

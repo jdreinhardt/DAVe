@@ -289,4 +289,37 @@ describe('recurring tasks use the client\'s today', () => {
     expect(saved.data.summary).toBe('renamed');
     expect(saved.data.due).toBeNull();
   });
+
+  // A save that would leave a recurring task with no date gives it today as its
+  // due, as create does (#62). The one above was stored dateless and stays so.
+  async function save(ics: string, over: Partial<TaskJson>): Promise<TaskJson> {
+    upsertEntry(cacheDb, parseEntry(ics, `${COL}r1.ics`, COL, USER, '"e"')!);
+    const res = await app.inject({
+      method: 'PUT', url: '/api/tasks/r1?tz=America/Chicago', headers: { cookie },
+      payload: { data: task(over), etag: '"e"' },
+    });
+    expect(res.statusCode).toBe(200);
+    return (res.json() as TaskWriteResponse).data;
+  }
+
+  it('clearing the dates of a recurring task gives it the local today as its due', async () => {
+    vi.setSystemTime(new Date('2026-12-23T03:30:00Z')); // 21:30 CST on the 22nd
+    expect((await save(DAILY_DUE_22, { dtstart: null, due: null })).due).toBe('2026-12-22');
+  });
+
+  it('adding a repeat to an undated task gives it the local today as its due', async () => {
+    vi.setSystemTime(new Date('2026-12-23T03:30:00Z'));
+    const undated = [
+      'BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//test//EN', 'BEGIN:VTODO', 'UID:r1',
+      'DTSTAMP:20261201T000000Z', 'SUMMARY:daily', 'END:VTODO', 'END:VCALENDAR',
+    ].join('\r\n');
+    expect((await save(undated, { dtstart: null, due: null })).due).toBe('2026-12-22');
+  });
+
+  it('a recurring task saved with a start alone keeps no due', async () => {
+    vi.setSystemTime(new Date('2026-12-23T03:30:00Z'));
+    const saved = await save(DAILY_DUE_22, { dtstart: '2026-12-20', due: null });
+    expect(saved.dtstart).toBe('2026-12-20');
+    expect(saved.due).toBeNull();
+  });
 });

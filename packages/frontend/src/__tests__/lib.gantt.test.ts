@@ -528,13 +528,19 @@ describe('computeUnschedule', () => {
     expect(computeUnschedule(makeTaskData())).toBeNull();
   });
 
+  // Undated, it would have nothing to recur from (#62).
+  it('returns null for a recurring task', () => {
+    const data = makeTaskData({ dtstart: '2026-06-15', due: '2026-06-18', rrule: 'FREQ=WEEKLY' });
+    expect(computeUnschedule(data)).toBeNull();
+  });
+
   it('leaves every other field alone', () => {
     const data = makeTaskData({
       dtstart: '2026-06-15', due: '2026-06-18', summary: 'Keep me',
-      categories: ['work'], rrule: 'FREQ=WEEKLY', percentComplete: 40,
+      categories: ['work'], priority: 3, percentComplete: 40,
     });
     expect(computeUnschedule(data)).toMatchObject({
-      summary: 'Keep me', categories: ['work'], rrule: 'FREQ=WEEKLY', percentComplete: 40,
+      summary: 'Keep me', categories: ['work'], priority: 3, percentComplete: 40,
     });
   });
 

@@ -2074,7 +2074,7 @@ export default function TasksPage() {
   useHotkey('Backspace', (e) => {
     if (layout !== 'gantt' || archiveMode || !selectedTask) return;
     // Only swallow the keystroke when there is something to clear.
-    if (!selectedTask.data.dtstart && !selectedTask.data.due) return;
+    if (!computeUnschedule(selectedTask.data)) return;
     e.preventDefault();
     handleUnschedule(selectedTask);
   });
