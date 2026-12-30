@@ -156,17 +156,37 @@ describe('scoped writes and moves against a copy changed elsewhere', () => {
         return `${init.method} ${c[0]} ${new Headers(init.headers).get('if-match') ?? ''}`.trim();
       });
 
-  it.each(['all', 'this', 'following'] as const)(
-    'a "%s" edit writes with the client\'s ETag',
-    async (scope) => {
-      server('"newer"');
-      await expect(
-        updateEventScoped(session, 'home', 'e1', occurrence, '"old"', scope, testConfig),
-      ).rejects.toMatchObject({ statusCode: 412 });
-      // Refused at the first write: "following" never creates its continuation.
-      expect(writes()).toEqual([`PUT ${OLD_URL} "old"`]);
-    },
-  );
+  it.each(['all', 'this'] as const)('a "%s" edit writes with the client\'s ETag', async (scope) => {
+    server('"newer"');
+    await expect(
+      updateEventScoped(session, 'home', 'e1', occurrence, '"old"', scope, testConfig),
+    ).rejects.toMatchObject({ statusCode: 412 });
+    expect(writes()).toEqual([`PUT ${OLD_URL} "old"`]);
+  });
+
+  it('a stale "following" edit writes nothing', async () => {
+    // Its first write creates the new series, which If-Match can't protect, so the
+    // ETag is compared before it.
+    server('"newer"');
+    await expect(
+      updateEventScoped(session, 'home', 'e1', occurrence, '"old"', 'following', testConfig),
+    ).rejects.toMatchObject({ statusCode: 412 });
+    expect(writes()).toEqual([]);
+  });
+
+  it('a "following" edit truncates with the client\'s ETag', async () => {
+    // No ETag on GET, so only the truncation can see the change; on its 412 the new
+    // series goes again.
+    const objects = server('"newer"', null);
+    await expect(
+      updateEventScoped(session, 'home', 'e1', occurrence, '"old"', 'following', testConfig),
+    ).rejects.toMatchObject({ statusCode: 412 });
+    const [create = '', truncate, rollback] = writes();
+    expect(create).toMatch(/^PUT http:\/\/dav\.test\/dav\.php\/cal\/alice\/home\/[^/]+\.ics$/);
+    expect(truncate).toBe(`PUT ${OLD_URL} "old"`);
+    expect(rollback).toBe(`${create.replace(/^PUT/, 'DELETE')} "v2"`);
+    expect([...objects.keys()]).toEqual([OLD_URL]);
+  });
 
   it.each(['this', 'following'] as const)(
     'a "%s" delete writes with the client\'s ETag',
@@ -249,6 +269,130 @@ describe('scoped writes and moves against a copy changed elsewhere', () => {
       moveEvent(session, 'home', 'e1', moved, '"cur"', 'all', testConfig),
     ).rejects.toMatchObject({ statusCode: 502 });
     expect(writes().filter((w) => w.startsWith('DELETE'))).toEqual([`DELETE ${OLD_URL} "cur"`]);
+  });
+
+  it.each([undefined, 'all'] as const)(
+    'a move (scope %s) the old calendar refuses leaves the event only where it was',
+    async (scope) => {
+      // A read-only calendar can't give the event up: the new copy goes again.
+      const objects = server('"cur"');
+      const serve = fetchMock.getMockImplementation()!;
+      fetchMock.mockImplementation(async (url: string, init?: RequestInit) =>
+        init?.method === 'DELETE' && url === OLD_URL
+          ? new Response(null, { status: 403 })
+          : serve(url, init),
+      );
+      await expect(
+        moveEvent(session, 'home', 'e1', moved, '"cur"', scope, testConfig),
+      ).rejects.toMatchObject({ statusCode: 403 });
+      expect(writes()).toContain('DELETE http://dav.test/dav.php/cal/alice/work/e1.ics "v2"');
+      expect([...objects.keys()]).toEqual([OLD_URL]);
+    },
+  );
+});
+
+// A split is two writes CalDAV can't make atomic: the new series, then the
+// truncated original. Whichever fails, the original keeps its occurrences (#49).
+describe('a split that fails partway', () => {
+  const SERIES = STORED.replace('SUMMARY:Standup', 'SUMMARY:Standup\r\nRRULE:FREQ=WEEKLY');
+  const OLD_URL = 'http://dav.test/dav.php/cal/alice/home/e1.ics';
+  const occurrence: EventJson = {
+    ...data,
+    calendarId: 'home',
+    start: '2026-07-22T15:00:00.000Z',
+    end: '2026-07-22T16:00:00.000Z',
+    recurrenceRule: { freq: 'WEEKLY', raw: 'FREQ=WEEKLY' },
+    recurrenceId: '2026-07-22T14:00:00.000Z',
+  };
+
+  /**
+   * A DAV server holding the series at OLD_URL (ETag "cur"). `fail` names the status
+   * a write answers instead of succeeding (null to let it through); `putEtag` is
+   * false for a server that sends no ETag on PUT.
+   */
+  function server(
+    fail: (url: string, method: string) => number | null,
+    putEtag = true,
+  ): Map<string, string> {
+    const objects = new Map<string, string>([[OLD_URL, SERIES]]);
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      const method = init?.method ?? 'GET';
+      if (method === 'GET') {
+        return new Response(objects.get(url) ?? null, {
+          status: objects.has(url) ? 200 : 404,
+          headers: { ETag: '"cur"' },
+        });
+      }
+      const status = fail(url, method);
+      if (status) return new Response(null, { status });
+      if (method === 'DELETE') objects.delete(url);
+      else objects.set(url, String(init?.body));
+      return new Response(null, { status: 201, headers: putEtag ? { ETag: '"v2"' } : {} });
+    });
+    return objects;
+  }
+  const writes = () =>
+    fetchMock.mock.calls
+      .filter((c) => ((c[1] as RequestInit | undefined)?.method ?? 'GET') !== 'GET')
+      .map((c) => {
+        const init = c[1] as RequestInit;
+        return `${init.method} ${c[0]} ${new Headers(init.headers).get('if-match') ?? ''}`.trim();
+      });
+  const isNew = (url: string) => url !== OLD_URL;
+
+  const splits = [
+    [
+      'an edit',
+      () => updateEventScoped(session, 'home', 'e1', occurrence, '"cur"', 'following', testConfig),
+    ],
+    [
+      'a move',
+      () =>
+        moveEvent(
+          session,
+          'home',
+          'e1',
+          { ...occurrence, calendarId: 'work' },
+          '"cur"',
+          'following',
+          testConfig,
+        ),
+    ],
+  ] as const;
+
+  it.each(splits)('%s whose new series is refused leaves the original whole', async (_, run) => {
+    const objects = server((url, method) => (method === 'PUT' && isNew(url) ? 403 : null));
+    await expect(run()).rejects.toMatchObject({ statusCode: 403 });
+    expect(writes().filter((w) => w.includes(OLD_URL))).toEqual([]);
+    expect([...objects.entries()]).toEqual([[OLD_URL, SERIES]]);
+  });
+
+  it.each(splits)('%s whose truncation is refused takes the new series out', async (_, run) => {
+    // A 4xx proves the original unchanged, so the new series would only duplicate it.
+    const objects = server((url, method) => (method === 'PUT' && url === OLD_URL ? 403 : null));
+    await expect(run()).rejects.toMatchObject({ statusCode: 403 });
+    expect(writes().at(-1)).toMatch(/^DELETE .* "v2"$/);
+    expect([...objects.entries()]).toEqual([[OLD_URL, SERIES]]);
+  });
+
+  it.each(splits)('%s whose truncation may have gone through keeps both', async (_, run) => {
+    // After a 502 the original may already be cut short: the new series is then all
+    // that holds the rest, and a duplicate is the safe side to err on.
+    const objects = server((url, method) => (method === 'PUT' && url === OLD_URL ? 502 : null));
+    await expect(run()).rejects.toMatchObject({ statusCode: 502 });
+    expect(writes().filter((w) => w.startsWith('DELETE'))).toEqual([]);
+    expect(objects.size).toBe(2);
+  });
+
+  it('takes a new series without an ETag out unconditionally', async () => {
+    // Its name is a fresh UUID, so nothing but this request can have touched it.
+    const objects = server(
+      (url, method) => (method === 'PUT' && url === OLD_URL ? 403 : null),
+      false,
+    );
+    await expect(splits[0][1]()).rejects.toMatchObject({ statusCode: 403 });
+    expect(writes().at(-1)).toMatch(/^DELETE \S+$/);
+    expect([...objects.keys()]).toEqual([OLD_URL]);
   });
 });
 
