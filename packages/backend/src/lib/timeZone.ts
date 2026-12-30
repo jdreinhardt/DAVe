@@ -100,6 +100,12 @@ export function wallTimeToMs(w: WallTime, timeZone: string): number {
   return ms;
 }
 
+/** The instant `ms` moved to day `dateStr`, keeping its wall-clock time in `timeZone`. */
+export function moveToDayInZone(ms: number, dateStr: string, timeZone: string): number {
+  const [year, month, day] = ymd(dateStr);
+  return wallTimeToMs({ ...wallTime(ms, timeZone), year, month, day }, timeZone);
+}
+
 /**
  * The instant the day `dateStr` starts in `timeZone`. Where a DST change skips
  * midnight, that is the first instant of the day that exists.

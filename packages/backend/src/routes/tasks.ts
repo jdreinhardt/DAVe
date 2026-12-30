@@ -14,7 +14,7 @@ import {
 import { createTask as davCreateTask, updateTask as davUpdateTask, deleteTask as davDeleteTask, createTaskRaw, fetchArchivedCompletedTasks, archiveSearchWindow, restoreArchivedTask as davRestoreArchivedTask } from '../lib/dav.js';
 import { parseEntry } from '../lib/entryParser.js';
 import { upsertEntry, deleteEntryByUid } from '../db/cacheOps.js';
-import { dateInZone, dueFilterWindow, zoneOrUtc } from '../lib/timeZone.js';
+import { dateInZone, dueFilterWindow, moveToDayInZone, zoneOrUtc } from '../lib/timeZone.js';
 import { collectionIdFromUrl, msToIso, buildFtsQuery, isWithinArchiveWindow, type CategoryRow, type RelationRow } from '../lib/routeUtils.js';
 
 interface EntryRow {
@@ -37,12 +37,22 @@ interface EntryRow {
 }
 
 
-/** The calendar day of an API date value in `timeZone`; a date-only value is its own day. */
-function dayOf(value: string, timeZone: string): string {
-  const ms = Date.parse(value);
-  return /^\d{4}-\d{2}-\d{2}$/.test(value) || Number.isNaN(ms)
-    ? value.substring(0, 10)
-    : dateInZone(ms, timeZone);
+/**
+ * The DUE a recurring task without one gets: its start, or today when it has none.
+ * DUE must take DTSTART's value type (RFC 5545 §3.8.2.3), so a timed start gives a
+ * timed due. With `notPast`, a start before today gives today instead, at the
+ * start's time of day in `timeZone`.
+ */
+function defaultRecurringDue(dtstart: string | null, timeZone: string, notPast: boolean): string {
+  const today = dateInZone(Date.now(), timeZone);
+  if (!dtstart) return today;
+  const ms = Date.parse(dtstart);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(dtstart) || Number.isNaN(ms)) {
+    const day = dtstart.substring(0, 10);
+    return notPast && day < today ? today : day;
+  }
+  if (!notPast || dateInZone(ms, timeZone) >= today) return dtstart;
+  return new Date(moveToDayInZone(ms, today, timeZone)).toISOString();
 }
 
 function rowToTask(
@@ -81,10 +91,8 @@ function rowToTask(
     data.status !== 'CANCELLED' &&
     !data.due
   ) {
-    const todayStr = dateInZone(Date.now(), timeZone);
-    const dtstartDate = data.dtstart ? dayOf(data.dtstart, timeZone) : null;
     // Mirror DTSTART when present; fall back to today for completely dateless tasks.
-    data = { ...data, due: dtstartDate ?? todayStr };
+    data = { ...data, due: defaultRecurringDue(data.dtstart, timeZone, false) };
   }
 
   return {
@@ -536,12 +544,9 @@ export async function tasksRoutes(
       // Auto-set due to today (or dtstart if it's future) when rrule is set
       // and the user didn't provide an explicit due date.
       if (taskData.rrule && !taskData.due) {
-        const timeZone = zoneOrUtc(req.query.tz);
-        const todayStr = dateInZone(Date.now(), timeZone);
-        const dtstartDate = taskData.dtstart ? dayOf(taskData.dtstart, timeZone) : null;
         taskData = {
           ...taskData,
-          due: dtstartDate && dtstartDate >= todayStr ? dtstartDate : todayStr,
+          due: defaultRecurringDue(taskData.dtstart, zoneOrUtc(req.query.tz), true),
         };
       }
 

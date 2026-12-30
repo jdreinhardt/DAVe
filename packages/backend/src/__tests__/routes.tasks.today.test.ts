@@ -119,10 +119,35 @@ describe('recurring tasks use the client\'s today', () => {
     expect((await create(task({}))).due).toBe('2026-12-22');
   });
 
-  it('create: a recurring task with a timed evening start gets that local day as its due', async () => {
+  // DUE takes DTSTART's value type (RFC 5545 §3.8.2.3, #43), so a timed start
+  // gets a timed due: the start itself, on its local day even when UTC's is later.
+  it('create: a recurring task with a timed evening start today gets that start as its due', async () => {
     vi.setSystemTime(new Date('2026-12-22T18:00:00Z')); // noon CST
-    // Start 20:00 CST on the 22nd.
-    expect((await create(task({ dtstart: '2026-12-23T02:00:00.000Z' }))).due).toBe('2026-12-22');
+    // Start 20:00 CST on the 22nd, already the 23rd in UTC.
+    expect((await create(task({ dtstart: '2026-12-23T02:00:00.000Z' }))).due).toBe(
+      '2026-12-23T02:00:00.000Z',
+    );
+  });
+
+  it("create: a past timed start gives a due today at the start's local time", async () => {
+    vi.setSystemTime(new Date('2026-12-23T03:30:00Z')); // 21:30 CST on the 22nd
+    // 09:00 CST on the 20th; due 09:00 CST on the 22nd (UTC's today is the 23rd).
+    expect((await create(task({ dtstart: '2026-12-20T15:00:00.000Z' }))).due).toBe(
+      '2026-12-22T15:00:00.000Z',
+    );
+  });
+
+  it('create: a past timed start keeps its local time across a DST change', async () => {
+    vi.setSystemTime(new Date('2026-12-22T18:00:00Z')); // noon CST
+    // 09:00 CDT on Oct 30 (UTC−5) is still 09:00 on Dec 22, now CST (UTC−6).
+    expect((await create(task({ dtstart: '2026-10-30T14:00:00.000Z' }))).due).toBe(
+      '2026-12-22T15:00:00.000Z',
+    );
+  });
+
+  it('create: a past date start gives today as its due', async () => {
+    vi.setSystemTime(new Date('2026-12-23T03:30:00Z')); // 21:30 CST on the 22nd
+    expect((await create(task({ dtstart: '2026-12-20' }))).due).toBe('2026-12-22');
   });
 
   it('create: without a zone, today is UTC\'s', async () => {
@@ -195,7 +220,7 @@ describe('recurring tasks use the client\'s today', () => {
     expect(rolled.dtstart).toBe('2026-12-22T13:00:00.000Z');
   });
 
-  it('list: a dateless recurring task with an evening start shows that local day as due', async () => {
+  it('list: a recurring task with a timed start and no due shows the start as its due', async () => {
     vi.setSystemTime(new Date('2026-12-22T18:00:00Z'));
     const ics = [
       'BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//test//EN', 'BEGIN:VTODO', 'UID:r1',
@@ -206,7 +231,7 @@ describe('recurring tasks use the client\'s today', () => {
     const res = await app.inject({
       method: 'GET', url: '/api/tasks?tz=America/Chicago', headers: { cookie },
     });
-    expect((res.json() as TasksResponse).tasks[0]!.data.due).toBe('2026-12-22');
+    expect((res.json() as TasksResponse).tasks[0]!.data.due).toBe('2026-12-23T02:00:00.000Z');
   });
 
   // The edit form loads a task from GET /api/tasks/:uid and saves what it got, so

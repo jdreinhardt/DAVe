@@ -3,7 +3,7 @@ import { Plus, Trash2, ChevronDown, ChevronUp } from 'lucide-react';
 import type { AlarmAction, Calendar, Task, TaskJson, RecurrenceRule } from '@dave/shared';
 import { cn } from '../lib/utils';
 import { useDateFormat } from '../hooks/useDateFormat';
-import { applyNewDate, dateOnly } from '../lib/calendarLayers';
+import { dateOnly } from '../lib/calendarLayers';
 import { todayInZone, wallTimeInZone, wallTimeToIso } from '../lib/timeZone';
 import { RecurrenceEditor } from './RecurrenceEditor.js';
 import { DateInput, DateTimeInput } from './DatePicker';
@@ -81,22 +81,44 @@ function priorityColor(p: number): string {
 
 // ── Date helpers ──────────────────────────────────────────────────────────────
 
+// RFC 5545 §3.8.2.3: DUE takes DTSTART's value type. One "All day" setting covers
+// both fields, so the form can't save a date start with a timed due or the reverse.
+// A field holds 'YYYY-MM-DD' when all-day, else wall time 'YYYY-MM-DDTHH:mm' in the
+// display zone.
+
+// Times a date gets when it becomes timed: the start comes first on a one-day task.
+const START_TIME = '09:00';
+const DUE_TIME = '12:00';
+
 function isDatetime(iso: string | null): boolean {
   return iso !== null && iso.includes('T');
 }
 
-function isoToDateInput(iso: string | null): string {
-  if (!iso) return '';
-  return dateOnly(iso);
+/**
+ * `value` as a field of the given kind. Going back to timed on the stored day
+ * restores the stored time rather than the default.
+ */
+function retypeField(value: string, allDay: boolean, stored: string | null, time: string): string {
+  if (!value) return '';
+  const day = value.slice(0, 10);
+  if (allDay) return day;
+  if (value.includes('T')) return value;
+  if (stored && isDatetime(stored) && dateOnly(stored) === day) return wallTimeInZone(stored);
+  return `${day}T${time}`;
 }
 
-// Date-time fields show and take wall time in the display zone.
-function isoToDatetimeInput(iso: string | null): string {
-  return iso ? wallTimeInZone(iso) : '';
+/** A stored date as a field. Timed if either of the task's dates is. */
+function initialField(stored: string | null, allDay: boolean, time: string): string {
+  if (!stored) return '';
+  return retypeField(isDatetime(stored) ? wallTimeInZone(stored) : stored, allDay, stored, time);
 }
 
-function datetimeInputToIso(localStr: string): string | null {
-  return localStr ? wallTimeToIso(localStr) : null;
+/** A field as the API date to save. An unchanged time keeps its stored value exactly. */
+function fieldToIso(value: string, stored: string | null): string | null {
+  if (!value) return null;
+  if (!value.includes('T')) return value;
+  if (stored && isDatetime(stored) && wallTimeInZone(stored) === value) return stored;
+  return wallTimeToIso(value) || null;
 }
 
 // ── Recurrence helpers ────────────────────────────────────────────────────────
@@ -119,6 +141,8 @@ function rruleStringToRule(raw: string | null): RecurrenceRule | null {
 
 // ── Main component ────────────────────────────────────────────────────────────
 
+const dateInputCls = 'w-full rounded-md border border-input px-3 py-2 text-sm bg-background';
+
 export default function TaskEditForm({
   initial,
   calendars,
@@ -135,19 +159,19 @@ export default function TaskEditForm({
   const [status, setStatus] = useState<string>(initial.status ?? 'NEEDS-ACTION');
   const [hasPriority, setHasPriority] = useState(initial.priority != null);
   const [priority, setPriority] = useState<number>(initial.priority ?? 5);
-  const [dtstartStr, setDtstartStr] = useState(() => isoToDateInput(initial.dtstart));
-  const [dueAllDay, setDueAllDay] = useState(() => !isDatetime(initial.due));
-  const [dueDateStr, setDueDateStr] = useState(() => isoToDateInput(initial.due));
-  const [dueDatetimeStr, setDueDatetimeStr] = useState(() =>
-    isDatetime(initial.due) ? isoToDatetimeInput(initial.due) : '',
+  const [allDay, setAllDay] = useState(
+    () => !isDatetime(initial.dtstart) && !isDatetime(initial.due),
   );
+  const [startStr, setStartStr] = useState(() => initialField(initial.dtstart, allDay, START_TIME));
+  const [dueStr, setDueStr] = useState(() => initialField(initial.due, allDay, DUE_TIME));
+  const [dateError, setDateError] = useState(false);
   const [percentComplete, setPercentComplete] = useState<number>(initial.percentComplete ?? 0);
   const [categoryStr, setCategoryStr] = useState(initial.categories.join(', '));
   const [collectionUrl, setCollectionUrl] = useState(initial.collectionUrl);
   const [alarms, setAlarms] = useState<AlarmDraft[]>(() => (initial.alarms ?? []).map(alarmToDraft));
   const [showMore, setShowMore] = useState(
     () =>
-      !!(visibleAlarms(initial.alarms ?? []).length || initial.dtstart || initial.percentComplete),
+      !!(visibleAlarms(initial.alarms ?? []).length || initial.rrule || initial.percentComplete),
   );
   const [parentUid, setParentUid] = useState<string>(
     () => initial.relations.find((r) => r.reltype === 'PARENT')?.relatedUid ?? '',
@@ -162,17 +186,17 @@ export default function TaskEditForm({
     const wasNull = prevRruleRef.current === null;
     const isNowSet = rruleState !== null;
     prevRruleRef.current = rruleState;
-    // Auto-populate due from dtstart when recurrence is first enabled and due is empty
-    if (wasNull && isNowSet && !dueDateStr && dtstartStr) {
-      setDueDateStr(dtstartStr);
+    // Auto-populate due from the start when recurrence is first enabled and due is empty
+    if (wasNull && isNowSet && !dueStr && startStr) {
+      setDueStr(startStr);
     }
-  }, [rruleState, dueDateStr, dtstartStr]);
+  }, [rruleState, dueStr, startStr]);
+
+  // Both fields share a format, so they compare as strings.
+  const dueBeforeStart = !!(startStr && dueStr && dueStr < startStr);
 
   // The dates a reminder can count from, as the form has them and as loaded.
-  const dates: TaskDates = {
-    start: !!dtstartStr,
-    due: !!(dueAllDay ? dueDateStr : dueDatetimeStr),
-  };
+  const dates: TaskDates = { start: !!startStr, due: !!dueStr };
   const loadedDates: TaskDates = { start: !!initial.dtstart, due: !!initial.due };
   const newAlarmAnchor = defaultTaskAnchor(dates);
 
@@ -188,12 +212,23 @@ export default function TaskEditForm({
   const updateAlarm = (i: number, patch: Partial<AlarmDraft>) =>
     setAlarms((a) => a.map((al, idx) => idx === i ? { ...al, ...patch } : al));
 
+  const changeAllDay = (next: boolean) => {
+    setAllDay(next);
+    setStartStr((v) => retypeField(v, next, initial.dtstart, START_TIME));
+    setDueStr((v) => retypeField(v, next, initial.due, DUE_TIME));
+  };
+
   const handleSubmit = () => {
     if (!summary.trim()) {
       setSummaryError(true);
       return;
     }
     setSummaryError(false);
+
+    if (dueBeforeStart) {
+      setDateError(true);
+      return;
+    }
 
     if (alarms.some((a) => anchorProblem(a, dates, loadedDates) === 'block')) {
       // The reminders, with the error on each, are in the "More options" section.
@@ -213,13 +248,8 @@ export default function TaskEditForm({
       description: description.trim(),
       status: status || 'NEEDS-ACTION',
       priority: hasPriority ? priority : null,
-      // The form edits only the start's day; keep a timed start's time of day.
-      dtstart: dtstartStr
-        ? isDatetime(initial.dtstart)
-          ? applyNewDate(initial.dtstart!, dtstartStr)
-          : dtstartStr
-        : null,
-      due: dueAllDay ? (dueDateStr || null) : datetimeInputToIso(dueDatetimeStr),
+      dtstart: fieldToIso(startStr, initial.dtstart),
+      due: fieldToIso(dueStr, initial.due),
       completed: initial.completed, // completion timestamp managed by backend applyCompletion
       percentComplete: percentComplete || null,
       categories: parseCategoryInput(categoryStr),
@@ -308,43 +338,64 @@ export default function TaskEditForm({
         </div>
       )}
 
-      {/* Due date */}
-      <div>
+      {/* Dates */}
+      <div className="@container">
         <div className="flex items-center justify-between mb-1">
-          <label className="text-sm font-medium">Due date</label>
+          <span className="text-sm font-medium">Dates</span>
           <label className="flex items-center gap-1.5 text-xs text-muted-foreground cursor-pointer select-none">
             <input
               type="checkbox"
-              checked={dueAllDay}
-              onChange={(e) => {
-                setDueAllDay(e.target.checked);
-                if (e.target.checked && dueDatetimeStr) {
-                  // Switching to all-day — keep the date portion.
-                  setDueDateStr(dueDatetimeStr.substring(0, 10));
-                } else if (!e.target.checked && dueDateStr) {
-                  // Switching to timed — pre-fill with date + noon.
-                  setDueDatetimeStr(dueDateStr + 'T12:00');
-                }
-              }}
+              checked={allDay}
+              onChange={(e) => changeAllDay(e.target.checked)}
               className="rounded"
             />
             All day
           </label>
         </div>
-        {dueAllDay ? (
-          <DateInput
-            aria-label="Due"
-            value={dueDateStr}
-            onChange={setDueDateStr}
-            className="w-full rounded-md border border-input px-3 py-2 text-sm bg-background"
-          />
-        ) : (
-          <DateTimeInput
-            aria-label="Due"
-            value={dueDatetimeStr}
-            onChange={setDueDatetimeStr}
-            className="w-full rounded-md border border-input px-3 py-2 text-sm bg-background"
-          />
+        <div className={cn('grid gap-3', allDay ? '@xs:grid-cols-2' : '@md:grid-cols-2')}>
+          <div>
+            <label className="block text-xs text-muted-foreground mb-1">Start</label>
+            {allDay ? (
+              <DateInput
+                aria-label="Start date"
+                value={startStr}
+                onChange={setStartStr}
+                className={dateInputCls}
+              />
+            ) : (
+              <DateTimeInput
+                aria-label="Start date"
+                value={startStr}
+                onChange={setStartStr}
+                className={dateInputCls}
+              />
+            )}
+          </div>
+          <div>
+            <label className="block text-xs text-muted-foreground mb-1">Due</label>
+            {allDay ? (
+              <DateInput
+                aria-label="Due"
+                value={dueStr}
+                onChange={setDueStr}
+                min={startStr || undefined}
+                className={cn(dateInputCls, dateError && dueBeforeStart && 'border-red-500')}
+              />
+            ) : (
+              <DateTimeInput
+                aria-label="Due"
+                value={dueStr}
+                onChange={setDueStr}
+                min={startStr || undefined}
+                className={cn(dateInputCls, dateError && dueBeforeStart && 'border-red-500')}
+              />
+            )}
+          </div>
+        </div>
+        {dateError && dueBeforeStart && (
+          <p role="alert" className="text-xs text-red-500 mt-1">
+            The due date can&apos;t be before the start.
+          </p>
         )}
       </div>
 
@@ -414,17 +465,6 @@ export default function TaskEditForm({
 
       {showMore && (
         <div className="flex flex-col gap-4 border-l pl-4 ml-1 border-border">
-          {/* Start date */}
-          <div>
-            <label className="block text-sm font-medium mb-1">Start date</label>
-            <DateInput
-              aria-label="Start date"
-              value={dtstartStr}
-              onChange={setDtstartStr}
-              className="w-full rounded-md border border-input px-3 py-2 text-sm bg-background"
-            />
-          </div>
-
           {/* Percent complete */}
           <div>
             <label className="block text-sm font-medium mb-1">
@@ -447,7 +487,7 @@ export default function TaskEditForm({
             <RecurrenceEditor
               value={rruleState}
               onChange={setRruleState}
-              dtstart={dtstartStr || dueDateStr || todayInZone()}
+              dtstart={startStr.slice(0, 10) || dueStr.slice(0, 10) || todayInZone()}
             />
           </div>
 
