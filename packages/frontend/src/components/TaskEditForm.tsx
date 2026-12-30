@@ -142,6 +142,19 @@ function rruleStringToRule(raw: string | null): RecurrenceRule | null {
 // ── Main component ────────────────────────────────────────────────────────────
 
 const dateInputCls = 'w-full rounded-md border border-input px-3 py-2 text-sm bg-background';
+const checkboxLabelCls =
+  'flex items-center gap-1.5 text-xs text-muted-foreground cursor-pointer select-none';
+
+/** One date field on its own line, labelled only when Start and Due are both shown. */
+function DateRow({ label, children }: { label: string | null; children: React.ReactNode }) {
+  if (!label) return <>{children}</>;
+  return (
+    <div className="flex items-center gap-2">
+      <span className="w-10 shrink-0 text-xs text-muted-foreground">{label}</span>
+      <div className="flex-1 min-w-0">{children}</div>
+    </div>
+  );
+}
 
 export default function TaskEditForm({
   initial,
@@ -162,6 +175,8 @@ export default function TaskEditForm({
   const [allDay, setAllDay] = useState(
     () => !isDatetime(initial.dtstart) && !isDatetime(initial.due),
   );
+  // Start stays out of the way unless the task has one or the user asks for it.
+  const [hasStart, setHasStart] = useState(() => !!initial.dtstart);
   const [startStr, setStartStr] = useState(() => initialField(initial.dtstart, allDay, START_TIME));
   const [dueStr, setDueStr] = useState(() => initialField(initial.due, allDay, DUE_TIME));
   const [dateError, setDateError] = useState(false);
@@ -179,6 +194,10 @@ export default function TaskEditForm({
   const [rruleState, setRruleState] = useState<RecurrenceRule | null>(
     () => rruleStringToRule(initial.rrule),
   );
+  // The start as saved: none while "Specify start" is off. The field keeps its
+  // value meanwhile, so turning it back on restores it.
+  const start = hasStart ? startStr : '';
+
   // Track previous rruleState to detect when recurrence is first enabled
   const prevRruleRef = useRef(rruleState);
 
@@ -187,16 +206,16 @@ export default function TaskEditForm({
     const isNowSet = rruleState !== null;
     prevRruleRef.current = rruleState;
     // Auto-populate due from the start when recurrence is first enabled and due is empty
-    if (wasNull && isNowSet && !dueStr && startStr) {
-      setDueStr(startStr);
+    if (wasNull && isNowSet && !dueStr && start) {
+      setDueStr(start);
     }
-  }, [rruleState, dueStr, startStr]);
+  }, [rruleState, dueStr, start]);
 
   // Both fields share a format, so they compare as strings.
-  const dueBeforeStart = !!(startStr && dueStr && dueStr < startStr);
+  const dueBeforeStart = !!(start && dueStr && dueStr < start);
 
   // The dates a reminder can count from, as the form has them and as loaded.
-  const dates: TaskDates = { start: !!startStr, due: !!dueStr };
+  const dates: TaskDates = { start: !!start, due: !!dueStr };
   const loadedDates: TaskDates = { start: !!initial.dtstart, due: !!initial.due };
   const newAlarmAnchor = defaultTaskAnchor(dates);
 
@@ -211,6 +230,12 @@ export default function TaskEditForm({
 
   const updateAlarm = (i: number, patch: Partial<AlarmDraft>) =>
     setAlarms((a) => a.map((al, idx) => idx === i ? { ...al, ...patch } : al));
+
+  const changeHasStart = (next: boolean) => {
+    setHasStart(next);
+    // A start being added begins at the due date.
+    if (next && !startStr) setStartStr(dueStr);
+  };
 
   const changeAllDay = (next: boolean) => {
     setAllDay(next);
@@ -248,7 +273,7 @@ export default function TaskEditForm({
       description: description.trim(),
       status: status || 'NEEDS-ACTION',
       priority: hasPriority ? priority : null,
-      dtstart: fieldToIso(startStr, initial.dtstart),
+      dtstart: fieldToIso(start, initial.dtstart),
       due: fieldToIso(dueStr, initial.due),
       completed: initial.completed, // completion timestamp managed by backend applyCompletion
       percentComplete: percentComplete || null,
@@ -339,46 +364,57 @@ export default function TaskEditForm({
       )}
 
       {/* Dates */}
-      <div className="@container">
-        <div className="flex items-center justify-between mb-1">
-          <span className="text-sm font-medium">Dates</span>
-          <label className="flex items-center gap-1.5 text-xs text-muted-foreground cursor-pointer select-none">
-            <input
-              type="checkbox"
-              checked={allDay}
-              onChange={(e) => changeAllDay(e.target.checked)}
-              className="rounded"
-            />
-            All day
-          </label>
+      <div>
+        <div className="flex items-center justify-between gap-3 mb-1">
+          <span className="text-sm font-medium">{hasStart ? 'Dates' : 'Due date'}</span>
+          <div className="flex items-center gap-3">
+            <label className={checkboxLabelCls}>
+              <input
+                type="checkbox"
+                checked={hasStart}
+                onChange={(e) => changeHasStart(e.target.checked)}
+                className="rounded"
+              />
+              Specify start
+            </label>
+            <label className={checkboxLabelCls}>
+              <input
+                type="checkbox"
+                checked={allDay}
+                onChange={(e) => changeAllDay(e.target.checked)}
+                className="rounded"
+              />
+              All day
+            </label>
+          </div>
         </div>
-        <div className={cn('grid gap-3', allDay ? '@xs:grid-cols-2' : '@md:grid-cols-2')}>
-          <div>
-            <label className="block text-xs text-muted-foreground mb-1">Start</label>
-            {allDay ? (
-              <DateInput
-                aria-label="Start date"
-                value={startStr}
-                onChange={setStartStr}
-                className={dateInputCls}
-              />
-            ) : (
-              <DateTimeInput
-                aria-label="Start date"
-                value={startStr}
-                onChange={setStartStr}
-                className={dateInputCls}
-              />
-            )}
-          </div>
-          <div>
-            <label className="block text-xs text-muted-foreground mb-1">Due</label>
+        <div className="flex flex-col gap-2">
+          {hasStart && (
+            <DateRow label="Start">
+              {allDay ? (
+                <DateInput
+                  aria-label="Start date"
+                  value={startStr}
+                  onChange={setStartStr}
+                  className={dateInputCls}
+                />
+              ) : (
+                <DateTimeInput
+                  aria-label="Start date"
+                  value={startStr}
+                  onChange={setStartStr}
+                  className={dateInputCls}
+                />
+              )}
+            </DateRow>
+          )}
+          <DateRow label={hasStart ? 'Due' : null}>
             {allDay ? (
               <DateInput
                 aria-label="Due"
                 value={dueStr}
                 onChange={setDueStr}
-                min={startStr || undefined}
+                min={start || undefined}
                 className={cn(dateInputCls, dateError && dueBeforeStart && 'border-red-500')}
               />
             ) : (
@@ -386,11 +422,11 @@ export default function TaskEditForm({
                 aria-label="Due"
                 value={dueStr}
                 onChange={setDueStr}
-                min={startStr || undefined}
+                min={start || undefined}
                 className={cn(dateInputCls, dateError && dueBeforeStart && 'border-red-500')}
               />
             )}
-          </div>
+          </DateRow>
         </div>
         {dateError && dueBeforeStart && (
           <p role="alert" className="text-xs text-red-500 mt-1">
@@ -487,7 +523,7 @@ export default function TaskEditForm({
             <RecurrenceEditor
               value={rruleState}
               onChange={setRruleState}
-              dtstart={startStr.slice(0, 10) || dueStr.slice(0, 10) || todayInZone()}
+              dtstart={start.slice(0, 10) || dueStr.slice(0, 10) || todayInZone()}
             />
           </div>
 

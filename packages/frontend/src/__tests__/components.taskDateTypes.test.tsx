@@ -64,6 +64,8 @@ function renderForm(initial: TaskJson) {
 }
 
 const allDay = () => screen.getByRole('checkbox', { name: 'All day' }) as HTMLInputElement;
+const specifyStart = () =>
+  screen.getByRole('checkbox', { name: 'Specify start' }) as HTMLInputElement;
 const isDate = (v: string | null) => v !== null && /^\d{4}-\d{2}-\d{2}$/.test(v);
 
 describe('task start and due share a value type', () => {
@@ -167,5 +169,51 @@ describe('due before start', () => {
     save();
     expect(onSave).not.toHaveBeenCalled();
     expect(screen.getByRole('alert')).toBeTruthy();
+  });
+});
+
+describe('specify start', () => {
+  it('is off for a task without a start, which saves none', () => {
+    const { saved } = renderForm(task({ due: '2026-12-22' }));
+    expect(specifyStart().checked).toBe(false);
+    expect(screen.queryByLabelText('Start date')).toBeNull();
+    expect(saved().dtstart).toBeNull();
+  });
+
+  it('is on for a task with a start', () => {
+    renderForm(task({ dtstart: '2026-12-20', due: '2026-12-22' }));
+    expect(specifyStart().checked).toBe(true);
+    expect(screen.getByLabelText('Start date')).toBeTruthy();
+  });
+
+  it('turning it on starts at the due date', () => {
+    const { saved } = renderForm(task({ due: '2026-12-22' }));
+    fireEvent.click(specifyStart());
+    expect(saved().dtstart).toBe('2026-12-22');
+  });
+
+  it('turning it on starts at a timed due, timed', () => {
+    const { saved } = renderForm(task({ due: '2026-12-23T02:00:00.000Z' }));
+    fireEvent.click(specifyStart());
+    const data = saved();
+    expect(data.dtstart).toBe('2026-12-23T02:00:00.000Z');
+    expect(data.due).toBe('2026-12-23T02:00:00.000Z');
+  });
+
+  it('turning it off removes the start, and back on restores it', () => {
+    const { saved } = renderForm(task({ dtstart: '2026-12-20', due: '2026-12-22' }));
+    fireEvent.click(specifyStart());
+    expect(screen.queryByLabelText('Start date')).toBeNull();
+    expect(saved().dtstart).toBeNull();
+    fireEvent.click(specifyStart());
+    expect(saved().dtstart).toBe('2026-12-20');
+  });
+
+  it('a removed start no longer blocks an earlier due', () => {
+    const { saved } = renderForm(task({ dtstart: '2026-12-22', due: '2026-12-20' }));
+    fireEvent.click(specifyStart());
+    const data = saved();
+    expect(data.dtstart).toBeNull();
+    expect(data.due).toBe('2026-12-20');
   });
 });
