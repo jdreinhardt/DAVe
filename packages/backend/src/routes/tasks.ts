@@ -610,10 +610,13 @@ export async function tasksRoutes(
       // Recurring roll-forward: completing a recurring task advances it to the
       // next occurrence instead of marking it done (spec §5.5).
       if (taskData.status === 'COMPLETED' && taskData.rrule && existing.raw_ics) {
-        // The user's today, not UTC's: west of UTC in the evening, UTC's date is
-        // already tomorrow and the roll-forward would skip an occurrence.
-        const today = dateInZone(Date.now(), zoneOrUtc(req.query.tz));
-        const rolled = rollForwardTask(taskData, existing.raw_ics, today);
+        // The next occurrence is the first that hasn't started now, with the day
+        // boundaries the user's, not UTC's: west of UTC in the evening, UTC's date
+        // is already tomorrow and the roll-forward would skip an occurrence.
+        const rolled = rollForwardTask(taskData, existing.raw_ics, {
+          at: Date.now(),
+          timeZone: zoneOrUtc(req.query.tz),
+        });
         if (rolled !== null) {
           // Persist the just-completed occurrence as a history record before
           // advancing the main task. Non-fatal if the copy fails.

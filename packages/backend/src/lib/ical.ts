@@ -11,7 +11,7 @@ import type {
 // crypto is available as a global in Node 19+; the import keeps older Node happy.
 import { createHash, randomUUID } from 'node:crypto';
 import { vtimezoneFromIntl } from './vtimezone.js';
-import { isValidTimeZone, wallTimeToMs } from './timeZone.js';
+import { dateInZone, isValidTimeZone, wallTimeToMs } from './timeZone.js';
 
 const _req = createRequire(import.meta.url);
 // ical.js ships CommonJS only with no official TypeScript types.
@@ -1353,6 +1353,12 @@ export function resetTaskToNeedsAction(rawIcs: string): string {
   return vcal.toString() as string;
 }
 
+/** The moment a task is completed, and the user's zone, which says what day it is. */
+export interface CompletionMoment {
+  at: number;
+  timeZone: string;
+}
+
 /**
  * Compute the next occurrence of a recurring VTODO after its current DTSTART.
  *
@@ -1363,15 +1369,18 @@ export function resetTaskToNeedsAction(rawIcs: string): string {
  * When the VTODO has no DTSTART (DUE-only), DUE is used as the expansion
  * anchor and nextDtstart is null in the return value.
  *
- * afterDate (optional): when provided, the result is the first occurrence
- * strictly after max(anchor, afterDate). Pass today's date when completing
- * an overdue task so the next due always lands in the future.
+ * completion (optional): when the task is being completed. The result is then
+ * also the first occurrence that has not started by that moment, so completing
+ * an overdue task skips every occurrence it has missed. A completion covers the
+ * occurrence in progress: a date-only occurrence starts at midnight in the
+ * user's zone, so completing on its day covers it, while a timed one later
+ * today has not started and comes next. A floating time is read in that zone.
  */
 export function computeNextOccurrence(
   rawIcs: string,
   currentDtstart: string | null,
   currentDue: string | null,
-  afterDate?: string | null,
+  completion?: CompletionMoment | null,
 ): { nextDtstart: string | null; nextDue: string | null } | null {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let vtodo: any;
@@ -1424,23 +1433,26 @@ export function computeNextOccurrence(
     dtstart: anchorTime,
   });
 
-  // Find the first occurrence strictly after max(anchorTime, afterDate).
-  // When afterDate is later than the anchor (e.g. today for an overdue task),
-  // we keep iterating until we clear that date so the result is always future.
+  // The first occurrence after the current one that, when completing, has not
+  // started yet. Days and instants are compared separately: ical.js would
+  // compare a date with an instant as UTC midnight, not the user's midnight.
+  const today = completion ? dateInZone(completion.at, completion.timeZone) : null;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  let stopAfter: any = anchorTime;
-  if (afterDate) {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const afterTime: any = /^\d{4}-\d{2}-\d{2}$/.test(afterDate)
-      ? ICAL.Time.fromDateString(afterDate)
-      : ICAL.Time.fromJSDate(new Date(afterDate), true);
-    if ((afterTime.compare(anchorTime) as number) > 0) stopAfter = afterTime;
-  }
+  const notStarted = (t: any): boolean => {
+    if (!completion) return true;
+    if (t.isDate) return icaltimeToDateString(t) > (today as string);
+    if (t.zone !== ICAL.Timezone.localTimezone) {
+      return (t.toJSDate() as Date).getTime() > completion.at;
+    }
+    // ical.js reads a floating time in the server's zone; it means the user's.
+    const { year, month, day, hour, minute, second } = t;
+    const wall = { year, month, day, hour, minute, second };
+    return wallTimeToMs(wall, completion.timeZone) > completion.at;
+  };
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let next: any = expansion.next();
-  while (next) {
-    if ((next.compare(stopAfter) as number) > 0) break;
+  while (next && ((next.compare(anchorTime) as number) <= 0 || !notStarted(next))) {
     next = expansion.next();
   }
 
@@ -1641,11 +1653,11 @@ function decrementCount(rrule: string): string {
 export function rollForwardTask(
   task: TaskJson,
   rawIcs: string,
-  completionDate?: string | null,
+  completion?: CompletionMoment | null,
 ): TaskJson | null {
   if (!task.rrule) return null;
 
-  const result = computeNextOccurrence(rawIcs, task.dtstart, task.due, completionDate);
+  const result = computeNextOccurrence(rawIcs, task.dtstart, task.due, completion);
   if (!result) return null;
 
   // When there is no explicit DUE, set it equal to the next DTSTART so the task

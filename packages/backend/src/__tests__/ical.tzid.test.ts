@@ -208,7 +208,10 @@ describe('recurring roll-forward', () => {
       'SUMMARY:daily', 'DTSTART;TZID=America/Chicago:20260306T090000',
       'DUE;TZID=America/Chicago:20260306T100000', 'RRULE:FREQ=DAILY', 'END:VTODO');
     const t = { ...taskFromApi(ics), rrule: 'FREQ=DAILY', status: 'COMPLETED' as const };
-    const rolled = rollForwardTask(t, ics, '2026-03-08')!;
+    const rolled = rollForwardTask(t, ics, {
+      at: Date.parse('2026-03-08T12:00:00Z'), // 07:00 CDT, before that day's 09:00
+      timeZone: 'America/Chicago',
+    })!;
     expect([rolled.dtstart, rolled.due]).toEqual([
       '2026-03-08T14:00:00.000Z', // 09:00 CDT
       '2026-03-08T15:00:00.000Z',
@@ -218,12 +221,28 @@ describe('recurring roll-forward', () => {
     expect(prop(out, 'DUE')).toEqual(['DUE;TZID=America/Chicago:20260308T100000']);
   });
 
+  it('completed after 09:00 CDT on the day DST starts, rolls to the next day', () => {
+    // 09:30 CDT is 14:30Z, still before 09:00 at the CST offset (15:00Z).
+    const ics = cal(...CHI_VTZ, 'BEGIN:VTODO', 'UID:r1', 'DTSTAMP:20260101T000000Z',
+      'SUMMARY:daily', 'DTSTART;TZID=America/Chicago:20260306T090000', 'RRULE:FREQ=DAILY',
+      'END:VTODO');
+    const t = { ...taskFromApi(ics), rrule: 'FREQ=DAILY', status: 'COMPLETED' as const };
+    const rolled = rollForwardTask(t, ics, {
+      at: Date.parse('2026-03-08T14:30:00Z'),
+      timeZone: 'America/Chicago',
+    })!;
+    expect(rolled.dtstart).toBe('2026-03-09T14:00:00.000Z'); // 09:00 CDT on the 9th
+  });
+
   it('DUE only: a daily 09:00 Chicago task stays at 09:00 local across DST', () => {
     const ics = cal(...CHI_VTZ, 'BEGIN:VTODO', 'UID:r2', 'DTSTAMP:20260101T000000Z',
       'SUMMARY:daily', 'DUE;TZID=America/Chicago:20260306T090000', 'RRULE:FREQ=DAILY',
       'END:VTODO');
     const t = { ...taskFromApi(ics), rrule: 'FREQ=DAILY', status: 'COMPLETED' as const };
-    const rolled = rollForwardTask(t, ics, '2026-03-08')!;
+    const rolled = rollForwardTask(t, ics, {
+      at: Date.parse('2026-03-08T12:00:00Z'), // 07:00 CDT, before that day's 09:00
+      timeZone: 'America/Chicago',
+    })!;
     expect(rolled.due).toBe('2026-03-08T14:00:00.000Z'); // 09:00 CDT, not 10:00
     expect(prop(serializeIcalTask(rolled, ics), 'DUE')).toEqual([
       'DUE;TZID=America/Chicago:20260308T090000',
@@ -306,7 +325,10 @@ describe('a TZID without its VTIMEZONE (RFC 7809), server not in UTC', () => {
       'END:VTODO',
     );
     const t = { ...taskFromApi(ics), rrule: 'FREQ=DAILY', status: 'COMPLETED' as const };
-    const rolled = rollForwardTask(t, ics, '2027-03-28')!;
+    const rolled = rollForwardTask(t, ics, {
+      at: Date.parse('2027-03-28T05:00:00Z'), // 07:00 CEST, before that day's 09:00
+      timeZone: 'Europe/Berlin',
+    })!;
     expect([rolled.dtstart, rolled.due]).toEqual([
       '2027-03-28T07:00:00.000Z', // 09:00 CEST, the day DST starts
       '2027-03-28T08:00:00.000Z',
