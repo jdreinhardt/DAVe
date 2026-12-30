@@ -15,7 +15,7 @@ import { createTask as davCreateTask, updateTask as davUpdateTask, deleteTask as
 import { parseEntry } from '../lib/entryParser.js';
 import { upsertEntry, deleteEntryByUid } from '../db/cacheOps.js';
 import { dateInZone, dueFilterWindow, moveToDayInZone, zoneOrUtc } from '../lib/timeZone.js';
-import { collectionIdFromUrl, msToIso, buildFtsQuery, isWithinArchiveWindow, type CategoryRow, type RelationRow } from '../lib/routeUtils.js';
+import { collectionIdFromUrl, msToIso, buildFtsQuery, isWithinArchiveWindow, recurringFallbackDue, type CategoryRow, type RelationRow } from '../lib/routeUtils.js';
 
 interface EntryRow {
   id: number;
@@ -38,20 +38,20 @@ interface EntryRow {
 
 
 /**
- * The DUE a recurring task without one gets: its start, or today when it has none.
- * DUE must take DTSTART's value type (RFC 5545 §3.8.2.3), so a timed start gives a
- * timed due. With `notPast`, a start before today gives today instead, at the
+ * The DUE a recurring task created without one gets: its start, or today when it
+ * has none. DUE must take DTSTART's value type (RFC 5545 §3.8.2.3), so a timed
+ * start gives a timed due. A start before today gives today instead, at the
  * start's time of day in `timeZone`.
  */
-function defaultRecurringDue(dtstart: string | null, timeZone: string, notPast: boolean): string {
+function defaultRecurringDue(dtstart: string | null, timeZone: string): string {
   const today = dateInZone(Date.now(), timeZone);
   if (!dtstart) return today;
   const ms = Date.parse(dtstart);
   if (/^\d{4}-\d{2}-\d{2}$/.test(dtstart) || Number.isNaN(ms)) {
     const day = dtstart.substring(0, 10);
-    return notPast && day < today ? today : day;
+    return day < today ? today : day;
   }
-  if (!notPast || dateInZone(ms, timeZone) >= today) return dtstart;
+  if (dateInZone(ms, timeZone) >= today) return dtstart;
   return new Date(moveToDayInZone(ms, today, timeZone)).toISOString();
 }
 
@@ -63,7 +63,7 @@ function rowToTask(
   timeZone = 'UTC',
 ): Task {
   const dateDates = parseDateStringsFromIcs(row.raw_ics ?? null);
-  let data: TaskJson = {
+  const data: TaskJson = {
     uid: row.uid,
     summary: row.summary,
     description: row.description,
@@ -82,25 +82,15 @@ function rowToTask(
     recurringInstance: parseRecurringInstanceFromIcs(row.raw_ics ?? null) || undefined,
   };
 
-  // For active recurring tasks with no due date: fill one in so the task
-  // always has a visible anchor. A user-supplied due (even in the past) is
-  // preserved as-is — it serves as the seed for future roll-forward math.
-  if (
-    data.rrule &&
-    data.status !== 'COMPLETED' &&
-    data.status !== 'CANCELLED' &&
-    !data.due
-  ) {
-    // Mirror DTSTART when present; fall back to today for completely dateless tasks.
-    data = { ...data, due: defaultRecurringDue(data.dtstart, timeZone, false) };
-  }
-
   return {
     uid: row.uid,
     etag: row.etag,
     collectionUrl: row.collection_url,
     collectionId: collectionIdFromUrl(row.collection_url),
     data,
+    // Beside data, not in data.due: the client sends data back on every write,
+    // and a filled-in due there was saved as the task's real DUE.
+    fallbackDue: recurringFallbackDue(data, dateInZone(Date.now(), timeZone)),
   };
 }
 
@@ -546,7 +536,7 @@ export async function tasksRoutes(
       if (taskData.rrule && !taskData.due) {
         taskData = {
           ...taskData,
-          due: defaultRecurringDue(taskData.dtstart, zoneOrUtc(req.query.tz), true),
+          due: defaultRecurringDue(taskData.dtstart, zoneOrUtc(req.query.tz)),
         };
       }
 

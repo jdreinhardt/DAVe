@@ -234,7 +234,7 @@ describe('recurring tasks use the client\'s today', () => {
     expect(rolled.dtstart).toBe('2026-12-22T13:00:00.000Z');
   });
 
-  it('list: a recurring task with a timed start and no due shows the start as its due', async () => {
+  it('list: a recurring task with a timed start and no due is shown due at its start', async () => {
     vi.setSystemTime(new Date('2026-12-22T18:00:00Z'));
     const ics = [
       'BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//test//EN', 'BEGIN:VTODO', 'UID:r1',
@@ -245,12 +245,12 @@ describe('recurring tasks use the client\'s today', () => {
     const res = await app.inject({
       method: 'GET', url: '/api/tasks?tz=America/Chicago', headers: { cookie },
     });
-    expect((res.json() as TasksResponse).tasks[0]!.data.due).toBe('2026-12-23T02:00:00.000Z');
+    const listed = (res.json() as TasksResponse).tasks[0]!;
+    expect(listed.fallbackDue).toBe('2026-12-23T02:00:00.000Z');
+    expect(listed.data.due).toBeNull();
   });
 
-  // The edit form loads a task from GET /api/tasks/:uid and saves what it got, so
-  // a due filled in here in the wrong zone would be written to the server.
-  it('get one: a dateless recurring task gets the local today as its due', async () => {
+  it('get one: a dateless recurring task is shown due on the local today', async () => {
     vi.setSystemTime(new Date('2026-12-23T03:30:00Z')); // 21:30 CST on the 22nd
     const ics = [
       'BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//test//EN', 'BEGIN:VTODO', 'UID:r1',
@@ -261,6 +261,32 @@ describe('recurring tasks use the client\'s today', () => {
     const res = await app.inject({
       method: 'GET', url: '/api/tasks/r1?tz=America/Chicago', headers: { cookie },
     });
-    expect((res.json() as Task).data.due).toBe('2026-12-22');
+    const got = res.json() as Task;
+    expect(got.fallbackDue).toBe('2026-12-22');
+    expect(got.data.due).toBeNull();
+  });
+
+  // The edit form, bulk edit, moves and drops all send back the data they loaded.
+  // A due filled in there used to be saved as the task's DUE (#61).
+  it('saving what GET gave keeps a dateless recurring task without a DUE', async () => {
+    vi.setSystemTime(new Date('2026-12-23T03:30:00Z'));
+    const ics = [
+      'BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//test//EN', 'BEGIN:VTODO', 'UID:r1',
+      'DTSTAMP:20261201T000000Z', 'SUMMARY:daily', 'RRULE:FREQ=DAILY', 'END:VTODO',
+      'END:VCALENDAR',
+    ].join('\r\n');
+    upsertEntry(cacheDb, parseEntry(ics, `${COL}r1.ics`, COL, USER, '"e"')!);
+    const got = await app.inject({
+      method: 'GET', url: '/api/tasks/r1?tz=America/Chicago', headers: { cookie },
+    });
+    const data = { ...(got.json() as Task).data, summary: 'renamed' };
+    const res = await app.inject({
+      method: 'PUT', url: '/api/tasks/r1?tz=America/Chicago', headers: { cookie },
+      payload: { data, etag: '"e"' },
+    });
+    expect(res.statusCode).toBe(200);
+    const saved = res.json() as TaskWriteResponse;
+    expect(saved.data.summary).toBe('renamed');
+    expect(saved.data.due).toBeNull();
   });
 });

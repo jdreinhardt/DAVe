@@ -36,7 +36,7 @@ import {
   computeRangeSchedule,
 } from '../lib/gantt';
 import type { GanttZoom, GanttWindow, GanttRow, BarLayout, GanttShape, DragMode } from '../lib/gantt';
-import { addDaysToDateStr } from '../lib/calendarLayers';
+import { addDaysToDateStr, withShownDue } from '../lib/calendarLayers';
 
 /** Same wire format the kanban board uses, so a task can be dragged from either. */
 const TASK_DND_TYPE = 'application/dave-task';
@@ -222,10 +222,11 @@ function GanttSidebarRow({
       {isOrphan && <span className="shrink-0 text-xs text-muted-foreground">↑</span>}
       {/* The two states share this slot and are mutually exclusive: an undated row
           says so, a dated one offers to become undated. A slashed *calendar* rather
-          than an ✕ so it reads as "clear the dates", not "delete the task". */}
+          than an ✕ so it reads as "clear the dates", not "delete the task". A
+          recurring task charted only by its filled-in due has no dates to clear. */}
       {isUnscheduled ? (
         <span className="ml-auto shrink-0 text-[10px] text-muted-foreground">Unscheduled</span>
-      ) : (
+      ) : task.data.dtstart || task.data.due ? (
         <button
           type="button"
           onClick={(e) => {
@@ -244,7 +245,7 @@ function GanttSidebarRow({
         >
           <CalendarOff className="h-3.5 w-3.5" />
         </button>
-      )}
+      ) : null}
     </div>
   );
 }
@@ -581,7 +582,7 @@ export default function TaskGantt({
       // nothing to undo here beyond clearing our own state.
       if (!drag || !drag.moved || drag.deltaDays === 0) return;
       suppressClickRef.current = true;
-      const next = computeBarDrag(task.data, drag.mode, drag.deltaDays);
+      const next = computeBarDrag(withShownDue(task), drag.mode, drag.deltaDays);
       if (next) onCommitDates(task, next);
     },
     [endDrag, onCommitDates],
@@ -735,7 +736,7 @@ export default function TaskGantt({
   );
 
   const offWindowCount = useMemo(
-    () => rows.filter((r) => layoutBar(win, taskGanttShape(r.task.data))?.offWindow).length,
+    () => rows.filter((r) => layoutBar(win, taskGanttShape(withShownDue(r.task)))?.offWindow).length,
     [rows, win],
   );
 
@@ -821,7 +822,7 @@ export default function TaskGantt({
                 style={{ width: SIDEBAR_W }}
               >
                 {rows.map((row) => {
-                  const unscheduled = taskGanttShape(row.task.data).kind === 'none';
+                  const unscheduled = taskGanttShape(withShownDue(row.task)).kind === 'none';
                   return (
                     <div key={row.task.uid} style={{ height: ROW_H }}>
                       <GanttSidebarRow
@@ -886,7 +887,7 @@ export default function TaskGantt({
               )}
 
               {rows.map((row) => {
-                const shape = taskGanttShape(row.task.data);
+                const shape = taskGanttShape(withShownDue(row.task));
                 const bar = layoutBar(win, shape);
                 const drag = activeDrag?.uid === row.task.uid ? activeDrag : null;
                 const sweep = rangeDrag?.uid === row.task.uid ? rangeDrag : null;

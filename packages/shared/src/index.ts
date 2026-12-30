@@ -410,6 +410,12 @@ export interface Task {
   collectionUrl: string;
   collectionId: string;  // last path segment of collectionUrl; matches Calendar.id
   data: TaskJson;
+  /**
+   * The due date an active recurring task without a DUE is shown with: its start,
+   * or today in the request's zone when it has none; null for any other task.
+   * Display only. data.due stays the task's real DUE, so a write never saves this.
+   */
+  fallbackDue: string | null;
 }
 
 export interface TasksResponse {

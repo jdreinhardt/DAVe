@@ -1,4 +1,4 @@
-import type { Note, NoteJson, TaskRelation } from '@dave/shared';
+import type { Note, NoteJson, TaskJson, TaskRelation } from '@dave/shared';
 import { parseDtstartFromVJournalIcs } from './ical.js';
 
 export interface VJournalEntryRow {
@@ -37,6 +37,22 @@ export function collectionIdFromUrl(url: string): string {
 export function msToIso(ms: number | null | undefined): string | null {
   if (ms == null) return null;
   return new Date(ms).toISOString();
+}
+
+/**
+ * The due date an active recurring task without a DUE is shown with, so it always
+ * has a visible anchor: its start, or `today` when it has none. null for any other
+ * task, and for a dateless one when `today` is null. It is not the task's DUE and
+ * must never be written as one; see Task.fallbackDue.
+ */
+export function recurringFallbackDue(
+  data: Pick<TaskJson, 'rrule' | 'status' | 'dtstart' | 'due'>,
+  today: string | null,
+): string | null {
+  if (!data.rrule || data.due || data.status === 'COMPLETED' || data.status === 'CANCELLED') {
+    return null;
+  }
+  return data.dtstart ?? today;
 }
 
 export function buildFtsQuery(q: string): string {
