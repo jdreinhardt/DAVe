@@ -35,9 +35,10 @@ import {
   computeScheduleDrop,
   computeRangeSchedule,
   computeUnschedule,
+  chartedData,
 } from '../lib/gantt';
 import type { GanttZoom, GanttWindow, GanttRow, BarLayout, GanttShape, DragMode } from '../lib/gantt';
-import { addDaysToDateStr, withShownDue } from '../lib/calendarLayers';
+import { addDaysToDateStr } from '../lib/calendarLayers';
 
 /** Same wire format the kanban board uses, so a task can be dragged from either. */
 const TASK_DND_TYPE = 'application/dave-task';
@@ -583,7 +584,7 @@ export default function TaskGantt({
       // nothing to undo here beyond clearing our own state.
       if (!drag || !drag.moved || drag.deltaDays === 0) return;
       suppressClickRef.current = true;
-      const next = computeBarDrag(withShownDue(task), drag.mode, drag.deltaDays);
+      const next = computeBarDrag(chartedData(task), drag.mode, drag.deltaDays);
       if (next) onCommitDates(task, next);
     },
     [endDrag, onCommitDates],
@@ -737,7 +738,7 @@ export default function TaskGantt({
   );
 
   const offWindowCount = useMemo(
-    () => rows.filter((r) => layoutBar(win, taskGanttShape(withShownDue(r.task)))?.offWindow).length,
+    () => rows.filter((r) => layoutBar(win, taskGanttShape(chartedData(r.task)))?.offWindow).length,
     [rows, win],
   );
 
@@ -823,7 +824,7 @@ export default function TaskGantt({
                 style={{ width: SIDEBAR_W }}
               >
                 {rows.map((row) => {
-                  const unscheduled = taskGanttShape(withShownDue(row.task)).kind === 'none';
+                  const unscheduled = taskGanttShape(chartedData(row.task)).kind === 'none';
                   return (
                     <div key={row.task.uid} style={{ height: ROW_H }}>
                       <GanttSidebarRow
@@ -888,7 +889,7 @@ export default function TaskGantt({
               )}
 
               {rows.map((row) => {
-                const shape = taskGanttShape(withShownDue(row.task));
+                const shape = taskGanttShape(chartedData(row.task));
                 const bar = layoutBar(win, shape);
                 const drag = activeDrag?.uid === row.task.uid ? activeDrag : null;
                 const sweep = rangeDrag?.uid === row.task.uid ? rangeDrag : null;

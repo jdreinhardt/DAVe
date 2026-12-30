@@ -12,6 +12,7 @@ import {
   addDaysToDateStr,
   daysBetween,
   localDateStr,
+  withShownDue,
 } from './calendarLayers';
 
 // ── Zoom levels ───────────────────────────────────────────────────────────────
@@ -151,6 +152,16 @@ export type GanttShape =
   | { kind: 'span'; startStr: string; endStr: string; inverted: boolean }
   | { kind: 'milestone'; dateStr: string; anchor: 'dtstart' | 'due' }
   | { kind: 'none' };
+
+/**
+ * The dates the chart places a task by. A recurring task without DUE is charted
+ * at its filled-in due (Task.fallbackDue) only when it has no start: with one it
+ * is a milestone at the start, since a one-day span from the start to a due equal
+ * to it would make a move write that DUE, which RFC 5545 §3.8.2.3 forbids (#65).
+ */
+export function chartedData(task: Task): TaskJson {
+  return task.data.dtstart ? task.data : withShownDue(task);
+}
 
 /**
  * How a task is drawn: both dates give a span (DUE inclusive), exactly one gives
