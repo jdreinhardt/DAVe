@@ -810,3 +810,118 @@ describe('a write with an ETag another client has since changed', () => {
     expect(await list(src.id, '2026-01-05')).toEqual([]);
   });
 });
+
+describe('a "this and following" split whose second write fails', () => {
+  // A split is two writes: the new series, then the truncated original. Whichever
+  // one the server refuses, the original must keep every occurrence after the
+  // split (#49). A calendar that doesn't exist refuses a write on every server.
+  const davAuth = {
+    authorization: `Basic ${Buffer.from(`${TEST_USER}:${TEST_PASS}`).toString('base64')}`,
+  };
+  const UID = 'split-failure-probe';
+  let src: { id: string; url: string };
+  let dst: { id: string; url: string };
+
+  const objectUrl = () => `${src.url.replace(/\/?$/, '/')}${UID}.ics`;
+  const list = async (calId: string, day: string) => {
+    const res = await app.inject({
+      method: 'GET',
+      url: `/api/calendars/${calId}/events?start=${day}T00:00:00Z&end=${day}T23:59:59Z`,
+      headers: { cookie },
+    });
+    expect(res.statusCode).toBe(200);
+    return res.json() as CalendarEvent[];
+  };
+  const createCalendar = async (displayName: string) => {
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/calendars',
+      headers: { cookie },
+      payload: { displayName, color: '#00aa00', components: ['VEVENT'] },
+    });
+    expect(res.statusCode).toBe(201);
+    return (res.json() as Array<{ id: string; url: string; displayName: string }>).find(
+      (c) => c.displayName === displayName,
+    )!;
+  };
+  /** Seeds a weekly series from Jan 5 and loads its Jan 19 occurrence through DAVe. */
+  const seededOccurrence = async () => {
+    const put = await fetch(objectUrl(), {
+      method: 'PUT',
+      headers: { ...davAuth, 'content-type': 'text/calendar; charset=utf-8' },
+      body: [
+        'BEGIN:VCALENDAR',
+        'VERSION:2.0',
+        'PRODID:-//integration//EN',
+        'BEGIN:VEVENT',
+        `UID:${UID}`,
+        'DTSTAMP:20260101T000000Z',
+        'SUMMARY:Weekly',
+        'DTSTART:20260105T150000Z',
+        'DTEND:20260105T153000Z',
+        'RRULE:FREQ=WEEKLY',
+        'END:VEVENT',
+        'END:VCALENDAR',
+        '',
+      ].join('\r\n'),
+    });
+    expect(put.ok).toBe(true);
+    const [occ] = await list(src.id, '2026-01-19');
+    expect(occ?.data.uid).toBe(UID);
+    return occ!;
+  };
+  const moveFollowing = (occ: CalendarEvent, toCalendarId: string) =>
+    app.inject({
+      method: 'PUT',
+      url: `/api/events/${occ.id}`,
+      headers: { cookie },
+      payload: {
+        data: { ...occ.data, summary: 'Moved', calendarId: toCalendarId },
+        etag: occ.etag,
+        oldCalendarId: src.id,
+        scope: 'following',
+      },
+    });
+
+  beforeEach(async () => {
+    const tag = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    src = await createCalendar(`Split source ${tag}`);
+    dst = await createCalendar(`Split target ${tag}`);
+  });
+
+  afterEach(async () => {
+    for (const cal of [src, dst]) {
+      if (cal)
+        await app.inject({
+          method: 'DELETE',
+          url: `/api/calendars/${cal.id}`,
+          headers: { cookie },
+        });
+    }
+  });
+
+  it('a move into a calendar that refuses it leaves the series whole', async () => {
+    const occ = await seededOccurrence();
+    const res = await moveFollowing(occ, `no-such-calendar-${Date.now()}`);
+    expect(res.statusCode).toBeGreaterThanOrEqual(400);
+
+    const raw = await (await fetch(objectUrl(), { headers: davAuth })).text();
+    expect(raw).toContain('RRULE:FREQ=WEEKLY');
+    expect(raw).not.toContain('UNTIL=');
+    for (const day of ['2026-01-19', '2026-01-26']) {
+      expect((await list(src.id, day)).map((e) => e.data.summary)).toEqual(['Weekly']);
+    }
+  });
+
+  it('a move into a calendar that takes it splits the series there', async () => {
+    // The control: the same move into a real calendar goes through.
+    const occ = await seededOccurrence();
+    const res = await moveFollowing(occ, dst.id);
+    expect(res.statusCode).toBe(200);
+    expect((await list(src.id, '2026-01-12')).map((e) => e.data.summary)).toEqual(['Weekly']);
+    for (const day of ['2026-01-19', '2026-01-26']) {
+      expect(await list(src.id, day)).toEqual([]);
+      expect((await list(dst.id, day)).map((e) => e.data.summary)).toEqual(['Moved']);
+    }
+  });
+});

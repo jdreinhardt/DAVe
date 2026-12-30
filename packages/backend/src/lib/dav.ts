@@ -649,7 +649,19 @@ async function putNewEvent(
 ): Promise<EventWriteResult> {
   const { uid, calendarId } = data;
   const url = calendarObjectUrl(session, calendarId, uid);
+  const etag = await putNewObject(session, url, ics);
+  return { id: uid, url, etag: etag ?? `"${uid}"`, calendarId, data };
+}
 
+/**
+ * PUTs `ics` to `url`, refusing to overwrite an existing object. Returns the new
+ * object's ETag, or null when the server sends none.
+ */
+async function putNewObject(
+  session: SessionData,
+  url: string,
+  ics: string,
+): Promise<string | null> {
   const res = await davFetch(url, {
     method: 'PUT',
     headers: {
@@ -659,48 +671,87 @@ async function putNewEvent(
     },
     body: ics,
   });
-
   if (!res.ok) {
     const body = await res.text().catch(() => '');
     throw Object.assign(new Error(`PUT failed: ${res.status}`), { statusCode: res.status, body });
   }
-
-  const etag = res.headers.get('ETag') ?? `"${uid}"`;
-  return { id: uid, url, etag, calendarId, data };
+  return res.headers.get('ETag');
 }
 
 /**
- * The two writes of a "this and following" edit, given the stored copy: end the
- * original series before the edited occurrence (PUT with the client's ETag, first,
- * so a stale edit writes nothing), then create the new series from that occurrence
- * in `calendarId`, carrying the edited and deleted occurrences after it. Returns
- * the truncated original's ETag and the new series.
+ * The two writes of an operation that adds a new object and changes the original
+ * (a move, or a "this and following" split): create `ics` at `newUrl`, then run
+ * `finish`, the write to the original. CalDAV can't make the pair atomic, so the
+ * new object goes first: if `finish` fails, the original still holds everything,
+ * and the worst left behind is a duplicate, never a loss.
+ *
+ * When the server refuses `finish` (any 4xx: a conflict, a read-only calendar, the
+ * original deleted elsewhere), the original is provably unchanged, so the new
+ * object is deleted again and the operation fails having changed nothing. After a
+ * 5xx or a network error `finish` may have gone through, and the new object may be
+ * all that's left, so it is kept.
+ */
+async function createThen<T>(
+  session: SessionData,
+  newUrl: string,
+  ics: string,
+  finish: () => Promise<T>,
+): Promise<{ etag: string | null; result: T }> {
+  const etag = await putNewObject(session, newUrl, ics);
+  try {
+    return { etag, result: await finish() };
+  } catch (e) {
+    const status = (e as { statusCode?: number }).statusCode;
+    if (status !== undefined && status >= 400 && status < 500) {
+      // Without an ETag, delete unconditionally: the object was created just now,
+      // under a name nothing else has seen.
+      await davFetch(newUrl, {
+        method: 'DELETE',
+        headers: { ...authHeadersFor(session), ...(etag ? { 'If-Match': etag } : {}) },
+      }).catch(() => undefined);
+    }
+    throw e;
+  }
+}
+
+/**
+ * The two writes of a "this and following" edit, given the stored copy (`raw`, as
+ * read with `storedEtag`): create the new series from the edited occurrence in
+ * `calendarId`, carrying the edited and deleted occurrences after it, then end the
+ * original series before that occurrence (PUT with the client's ETag). See
+ * `createThen` for why in that order. Returns the truncated original's ETag and the
+ * new series.
  */
 async function splitSeries(
   session: SessionData,
   url: string,
   raw: string,
+  storedEtag: string,
   data: EventJson,
   etag: string,
   calendarId: string,
-  config: Config,
 ): Promise<{ etag: string; continuation: EventWriteResult }> {
+  // The new series is built from the stored copy, so a stale one is refused before
+  // it is written, not only when the truncation's If-Match catches it.
+  assertEtagCurrent(etag, storedEtag);
+
   // Cut at the occurrence's original start, not where the edit moved it, or an
   // occurrence moved later would stay in the original series as well.
   const at = data.recurrenceId ?? data.start;
-  const truncatedEtag = await putRawIcs(session, url, truncateRrule(raw, at, data.allDay), etag);
+  const uid = crypto.randomUUID();
+  const continuation: EventJson = { ...data, uid, calendarId, recurrenceId: at };
+  const fromSeries = continuationIcs(raw, continuation);
+  const event = fromSeries?.event ?? { ...continuation, recurrenceId: null };
+  const ics = fromSeries?.ics ?? serializeIcalEvent(event);
+  const newUrl = calendarObjectUrl(session, calendarId, uid);
 
-  const continuation: EventJson = {
-    ...data,
-    uid: crypto.randomUUID(),
-    calendarId,
-    recurrenceId: at,
+  const { etag: newEtag, result: truncatedEtag } = await createThen(session, newUrl, ics, () =>
+    putRawIcs(session, url, truncateRrule(raw, at, data.allDay), etag),
+  );
+  return {
+    etag: truncatedEtag,
+    continuation: { id: uid, url: newUrl, etag: newEtag ?? `"${uid}"`, calendarId, data: event },
   };
-  const built = continuationIcs(raw, continuation);
-  const result = built
-    ? await putNewEvent(session, built.event, built.ics)
-    : await createEvent(session, calendarId, { ...continuation, recurrenceId: null }, config);
-  return { etag: truncatedEtag, continuation: result };
 }
 
 export async function updateEvent(
@@ -743,7 +794,8 @@ export async function updateEvent(
  *
  * scope=undefined / non-recurring: edit the stored copy, PUT it to the new calendar, DELETE the old.
  * scope='all':  update the stored copy's master VEVENT, PUT to new, DELETE old.
- * scope='following': truncate original series in old calendar, create continuation in new calendar.
+ * scope='following': create the continuation in the new calendar, truncate the original series
+ *                    in the old one.
  * scope='this': moving a single exception between CalDAV calendars is not meaningful — the
  *               calendar change is silently ignored and the exception is injected into the
  *               original calendar as usual.
@@ -768,17 +820,17 @@ export async function moveEvent(
   }
 
   if (scope === 'following') {
-    // Truncate the original series in the old calendar; create the continuation in the new one.
-    const { raw } = await fetchRawEvent(session, oldCalendarId, id);
+    // Create the continuation in the new calendar; truncate the original series in the old one.
+    const { raw, etag: storedEtag } = await fetchRawEvent(session, oldCalendarId, id);
     const oldUrl = calendarObjectUrl(session, oldCalendarId, id);
     const { etag: truncatedEtag, continuation: continuationResult } = await splitSeries(
       session,
       oldUrl,
       raw,
+      storedEtag,
       data,
       etag,
       newCalendarId,
-      config,
     );
 
     const result: EventWriteResult & { continuation?: EventWriteResult } = {
@@ -820,14 +872,14 @@ export async function moveEvent(
 }
 
 /**
- * Refuses (412) a move of a copy that changed after the client loaded it. A move's
- * first write goes to the new calendar, where the client's ETag protects nothing, so
- * it is checked here, before anything is written.
+ * Refuses (412) a move or split of a copy that changed after the client loaded it.
+ * Their first write creates a new object, where the client's ETag protects nothing,
+ * so it is checked here, before anything is written.
  *
  * The comparison is weak (RFC 9110 §8.8.3.2): a proxy that compresses responses may
  * mark the GET's ETag weak while the listing's getetag stays strong, which a strict
  * comparison would read as a change on every move. A server that sends no ETag on
- * GET can't be checked here; the DELETE of the old copy still carries the client's.
+ * GET can't be checked here; the write to the original still carries the client's.
  */
 function assertEtagCurrent(clientEtag: string, storedEtag: string): void {
   const opaque = (tag: string) => tag.trim().replace(/^W\//, '');
@@ -837,8 +889,9 @@ function assertEtagCurrent(clientEtag: string, storedEtag: string): void {
 }
 
 /**
- * Creates `ics` at `newUrl`, then deletes the old copy with the client's ETag.
- * Returns the new copy's ETag.
+ * Creates `ics` at `newUrl`, then deletes the old copy with the client's ETag (see
+ * `createThen`: a refused DELETE takes the new copy back out). Returns the new
+ * copy's ETag.
  */
 async function relocateEvent(
   session: SessionData,
@@ -849,38 +902,9 @@ async function relocateEvent(
   etag: string,
   config: Config,
 ): Promise<string> {
-  const putRes = await davFetch(newUrl, {
-    method: 'PUT',
-    headers: {
-      ...authHeadersFor(session),
-      'Content-Type': 'text/calendar; charset=utf-8',
-      'If-None-Match': '*',
-    },
-    body: ics,
-  });
-  if (!putRes.ok) {
-    const body = await putRes.text().catch(() => '');
-    throw Object.assign(new Error(`PUT failed: ${putRes.status}`), {
-      statusCode: putRes.status,
-      body,
-    });
-  }
-  const newEtag = putRes.headers.get('ETag');
-  try {
-    await deleteEvent(session, oldCalendarId, id, etag, config);
-  } catch (e) {
-    // Another client changed the old copy since the check above: take the new copy
-    // back out, so the move fails with the event where it was rather than in both
-    // calendars. Only on a 412, which proves the old copy is still there; after any
-    // other failure the DELETE may have gone through, and the new copy is all that's left.
-    if ((e as { statusCode?: number }).statusCode === 412) {
-      await davFetch(newUrl, {
-        method: 'DELETE',
-        headers: { ...authHeadersFor(session), ...(newEtag ? { 'If-Match': newEtag } : {}) },
-      }).catch(() => undefined);
-    }
-    throw e;
-  }
+  const { etag: newEtag } = await createThen(session, newUrl, ics, () =>
+    deleteEvent(session, oldCalendarId, id, etag, config),
+  );
   return newEtag ?? etag;
 }
 
@@ -990,15 +1014,15 @@ export async function updateEventScoped(
   }
 
   // scope === 'following'
-  const { raw } = await fetchRawEvent(session, calendarId, id);
+  const { raw, etag: storedEtag } = await fetchRawEvent(session, calendarId, id);
   const { etag: newEtag, continuation: continuationResult } = await splitSeries(
     session,
     url,
     raw,
+    storedEtag,
     data,
     etag,
     calendarId,
-    _config,
   );
 
   const result: EventWriteResult & { continuation?: EventWriteResult } = {
