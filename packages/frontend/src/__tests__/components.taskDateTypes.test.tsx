@@ -66,7 +66,6 @@ function renderForm(initial: TaskJson) {
 const allDay = () => screen.getByRole('checkbox', { name: 'All day' }) as HTMLInputElement;
 const specifyStart = () =>
   screen.getByRole('checkbox', { name: 'Specify start' }) as HTMLInputElement;
-const isDate = (v: string | null) => v !== null && /^\d{4}-\d{2}-\d{2}$/.test(v);
 
 describe('task start and due share a value type', () => {
   it('turning off all-day makes both dates timed, start before due', () => {
@@ -124,7 +123,9 @@ describe('task start and due share a value type', () => {
     expect(data.due).toBeNull();
   });
 
-  it('turning on repeat fills in a due of the same type as a timed start', () => {
+  // A due equal to the start would break RFC 5545 §3.8.2.3, which has DUE later
+  // than DTSTART (#65); the start alone gives the repeat its date.
+  it('turning on repeat adds no due to a task with a timed start', () => {
     const { saved } = renderForm(task({ dtstart: '2026-12-22T15:00:00.000Z' }));
     fireEvent.click(screen.getByRole('button', { name: 'More options' }));
     fireEvent.change(screen.getByDisplayValue('Does not repeat'), {
@@ -132,18 +133,19 @@ describe('task start and due share a value type', () => {
     });
     const data = saved();
     expect(data.rrule).toMatch(/^FREQ=DAILY/);
-    expect(data.due).toBe('2026-12-22T15:00:00.000Z');
+    expect(data.dtstart).toBe('2026-12-22T15:00:00.000Z');
+    expect(data.due).toBeNull();
   });
 
-  it('turning on repeat fills in a date due from a date start', () => {
+  it('turning on repeat adds no due to a task with a date start', () => {
     const { saved } = renderForm(task({ dtstart: '2026-12-20' }));
     fireEvent.click(screen.getByRole('button', { name: 'More options' }));
     fireEvent.change(screen.getByDisplayValue('Does not repeat'), {
       target: { value: 'DAILY' },
     });
     const data = saved();
-    expect(data.due).toBe('2026-12-20');
-    expect(isDate(data.dtstart) && isDate(data.due)).toBe(true);
+    expect(data.dtstart).toBe('2026-12-20');
+    expect(data.due).toBeNull();
   });
 });
 

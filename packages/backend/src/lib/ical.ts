@@ -1664,14 +1664,13 @@ export function rollForwardTask(
   const result = computeNextOccurrence(rawIcs, task.dtstart, task.due, completion);
   if (!result) return null;
 
-  // When there is no explicit DUE, set it equal to the next DTSTART so the task
-  // always shows a visible due date in the list after roll-forward.
-  const nextDue = result.nextDue ?? result.nextDtstart;
-
+  // A task without DUE rolls forward without one: a DUE equal to DTSTART breaks
+  // RFC 5545 §3.8.2.3 (DUE must be later), and the list already shows such a
+  // task by its start (Task.fallbackDue, #65).
   return {
     ...task,
     dtstart: result.nextDtstart,
-    due: nextDue,
+    due: result.nextDue,
     rrule: decrementCount(task.rrule),
     status: 'NEEDS-ACTION',
     percentComplete: 0,

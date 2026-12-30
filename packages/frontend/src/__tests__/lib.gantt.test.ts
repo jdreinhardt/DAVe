@@ -21,6 +21,7 @@ import {
   computeScheduleDrop,
   computeRangeSchedule,
   computeUnschedule,
+  chartedData,
   flattenGanttRows,
 } from '../lib/gantt';
 
@@ -510,6 +511,29 @@ describe('computeScheduleDrop', () => {
 });
 
 // ── flattenGanttRows ──────────────────────────────────────────────────────────
+
+describe('chartedData', () => {
+  const recurring = (partial: Partial<TaskJson>, fallbackDue: string | null): Task => ({
+    ...makeTask('r1', { rrule: 'FREQ=WEEKLY', ...partial }),
+    fallbackDue,
+  });
+
+  // A span from the start to a due equal to it would write DUE = DTSTART on a
+  // move, which RFC 5545 §3.8.2.3 forbids (#65).
+  it('charts a recurring task with a start and no due as a milestone at the start', () => {
+    const task = recurring({ dtstart: '2026-06-15' }, '2026-06-15');
+    const data = chartedData(task);
+    expect(taskGanttShape(data)).toMatchObject({ kind: 'milestone', anchor: 'dtstart' });
+    const moved = computeBarDrag(data, 'milestone', 2)!;
+    expect(moved.dtstart).toBe('2026-06-17');
+    expect(moved.due).toBeNull();
+  });
+
+  it('charts a recurring task with no dates at its filled-in due', () => {
+    const data = chartedData(recurring({}, '2026-06-15'));
+    expect(taskGanttShape(data)).toMatchObject({ kind: 'milestone', anchor: 'due' });
+  });
+});
 
 describe('computeUnschedule', () => {
   it('clears both dates of a span', () => {

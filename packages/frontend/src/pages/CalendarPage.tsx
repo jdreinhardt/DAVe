@@ -34,7 +34,7 @@ import {
   computeTaskDrop,
   computeJournalDrop,
   shownDue,
-  withShownDue,
+  taskDropData,
 } from '../lib/calendarLayers';
 import { dateInZone } from '../lib/timeZone';
 import { AGENDA_VIEW, CUSTOM_VIEWS, restoredCalendarDate } from '../lib/calendarViews';
@@ -669,7 +669,8 @@ export default function CalendarPage() {
     if (arg.event.extendedProps.componentType === 'task') {
       const task = arg.event.extendedProps.task as Task;
       const newStart = (arg.event.startStr as string).substring(0, 10);
-      const data = computeTaskDrop(withShownDue(task), calendarTaskDate, newStart);
+      const dropped = taskDropData(task, calendarTaskDate);
+      const data = computeTaskDrop(dropped, calendarTaskDate, newStart);
       if (!data) { arg.revert(); return; } // span task with no anchor date
       updateTaskMutation.mutate({ task, data }, { onError: () => arg.revert() });
       return;

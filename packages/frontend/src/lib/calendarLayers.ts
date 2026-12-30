@@ -191,6 +191,18 @@ export function computeTaskDrop(
   return next;
 }
 
+/**
+ * The data a calendar drop on `basis` starts from. A recurring task without DUE
+ * is placed at its filled-in due, but a drop only carries that due into the write
+ * when the task has no start, or when the drop sets the due itself (where it
+ * gives the new due the start's value type). Otherwise a drop by the start would
+ * write the old filled-in due, and one by the span a due equal to the new start,
+ * which RFC 5545 §3.8.2.3 forbids (#65).
+ */
+export function taskDropData(task: Task, basis: CalendarTaskDate): TaskJson {
+  return basis === 'due' || !task.data.dtstart ? withShownDue(task) : task.data;
+}
+
 /** Compute the new journal fields after dragging its tile to `newStart`. */
 export function computeJournalDrop(data: NoteJson, newStart: string): NoteJson {
   if (!data.dtstart) return data;

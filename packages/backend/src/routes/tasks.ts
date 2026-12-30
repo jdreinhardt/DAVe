@@ -38,20 +38,21 @@ interface EntryRow {
 
 
 /**
- * The DUE a recurring task created without one gets: its start, or today when it
- * has none. DUE must take DTSTART's value type (RFC 5545 §3.8.2.3), so a timed
- * start gives a timed due. A start before today gives today instead, at the
- * start's time of day in `timeZone`.
+ * The DUE a recurring task created without one gets, or null when it needs none.
+ * With no start, today. A start today or later is the task's visible date already,
+ * and a DUE equal to it would break RFC 5545 §3.8.2.3, which has DUE later than
+ * DTSTART (#65). A start before today gives today, so a new task isn't overdue
+ * from the outset: of the start's value type (also §3.8.2.3), at the start's time
+ * of day in `timeZone`.
  */
-function defaultRecurringDue(dtstart: string | null, timeZone: string): string {
+function defaultRecurringDue(dtstart: string | null, timeZone: string): string | null {
   const today = dateInZone(Date.now(), timeZone);
   if (!dtstart) return today;
   const ms = Date.parse(dtstart);
   if (/^\d{4}-\d{2}-\d{2}$/.test(dtstart) || Number.isNaN(ms)) {
-    const day = dtstart.substring(0, 10);
-    return day < today ? today : day;
+    return dtstart.substring(0, 10) < today ? today : null;
   }
-  if (dateInZone(ms, timeZone) >= today) return dtstart;
+  if (dateInZone(ms, timeZone) >= today) return null;
   return new Date(moveToDayInZone(ms, today, timeZone)).toISOString();
 }
 
@@ -589,8 +590,8 @@ export async function tasksRoutes(
 
       let taskData = applyCompletion(data);
 
-      // Auto-set due to today (or dtstart if it's future) when rrule is set
-      // and the user didn't provide an explicit due date.
+      // A recurring task without a due gets today's when it has no start, or a
+      // start before today; see defaultRecurringDue.
       if (taskData.rrule && !taskData.due) {
         taskData = {
           ...taskData,
@@ -663,7 +664,7 @@ export async function tasksRoutes(
       // A recurring task keeps a date (#62): one this save would leave without
       // any gets the due a new one gets, today, as create does.
       if (savesDatelessRecurrence(taskData, existing.raw_ics)) {
-        taskData = { ...taskData, due: defaultRecurringDue(null, zoneOrUtc(req.query.tz)) };
+        taskData = { ...taskData, due: dateInZone(Date.now(), zoneOrUtc(req.query.tz)) };
       }
 
       // Recurring roll-forward: completing a recurring task advances it to the
