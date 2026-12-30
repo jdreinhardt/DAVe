@@ -271,6 +271,15 @@ describe('rollForwardTask', () => {
     expect(rolled!.due).toBe('2024-01-10');
   });
 
+  // A DUE equal to DTSTART breaks RFC 5545 §3.8.2.3, and the user never set one (#65).
+  it('rolls a task with a start and no due forward without adding a due', () => {
+    const ics = makeIcs(['UID:test-uid', 'DTSTART;VALUE=DATE:20240101', 'RRULE:FREQ=WEEKLY']);
+    const task = baseTask({ dtstart: '2024-01-01', due: null, rrule: 'FREQ=WEEKLY' });
+    const rolled = rollForwardTask(task, ics);
+    expect(rolled!.dtstart).toBe('2024-01-08');
+    expect(rolled!.due).toBeNull();
+  });
+
   it('handles DST transition (spring forward) without losing a day', () => {
     // Weekly task crossing the US spring-forward (2024-03-10 in America/New_York).
     // All-day tasks should not be affected by DST at all.
