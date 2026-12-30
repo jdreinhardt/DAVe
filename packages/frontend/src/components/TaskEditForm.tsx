@@ -205,11 +205,12 @@ export default function TaskEditForm({
     const wasNull = prevRruleRef.current === null;
     const isNowSet = rruleState !== null;
     prevRruleRef.current = rruleState;
-    // When recurrence is first enabled without a due, give it one to recur from:
-    // the start, or today, as the server does for a new recurring task (#62).
-    if (wasNull && isNowSet && !dueStr) {
+    // When recurrence is first enabled on a task with no dates, give it today as
+    // its due to recur from, as the server does for a new one (#62). A start is
+    // enough on its own: a due equal to it would break RFC 5545 §3.8.2.3 (#65).
+    if (wasNull && isNowSet && !dueStr && !start) {
       const today = todayInZone();
-      setDueStr(start || (allDay ? today : `${today}T${DUE_TIME}`));
+      setDueStr(allDay ? today : `${today}T${DUE_TIME}`);
     }
   }, [rruleState, dueStr, start, allDay]);
 
