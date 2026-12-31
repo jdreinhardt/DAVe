@@ -1,13 +1,32 @@
 import { useState, useEffect, useRef } from 'react';
 import { Plus, Trash2, ChevronDown, ChevronUp } from 'lucide-react';
-import type { Calendar, Task, TaskJson, AlarmJson, RecurrenceRule } from '@dave/shared';
+import type { AlarmAction, Calendar, Task, TaskJson, RecurrenceRule } from '@dave/shared';
 import { cn } from '../lib/utils';
-import { formatDateTime } from '../lib/dateFormat';
 import { useDateFormat } from '../hooks/useDateFormat';
 import { dateOnly } from '../lib/calendarLayers';
-import { todayInZone, wallTimeInZone, wallTimeToIso } from '../lib/timeZone';
+import { rruleUntilDate, todayInZone, wallTimeInZone, wallTimeToIso } from '../lib/timeZone';
 import { RecurrenceEditor } from './RecurrenceEditor.js';
-import { DateInput, DateTimeInput } from './DatePicker';
+import { DateInput, DateTimeInput, TimeInput } from './DatePicker';
+import {
+  alarmActionLabel,
+  alarmToDraft,
+  allDayDayChoices,
+  allDayDayLabel,
+  anchorProblem,
+  dayTimeToTiming,
+  defaultTaskAnchor,
+  draftDayTime,
+  draftToAlarm,
+  followAllDay,
+  formatAlarmTrigger,
+  isAbsoluteTrigger,
+  isPlaceholderAlarm,
+  newAlarmDraft,
+  taskAnchorChoices,
+  taskAnchorDate,
+  visibleAlarms,
+} from '../lib/alarms';
+import type { AlarmAnchor, AlarmDraft, TaskDates, TriggerUnit } from '../lib/alarms';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -21,17 +40,6 @@ interface TaskEditFormProps {
   onCancel: () => void;
   /** All tasks visible to the user, used to populate the parent-task selector. */
   allTasks?: Task[];
-}
-
-type TriggerUnit = 'minutes' | 'hours' | 'days' | 'weeks';
-
-interface AlarmDraft {
-  action: 'DISPLAY' | 'EMAIL';
-  triggerType: 'relative' | 'absolute';
-  n: number;
-  unit: TriggerUnit;
-  before: boolean;
-  absoluteStr: string;
 }
 
 // ── Factory ───────────────────────────────────────────────────────────────────
@@ -56,51 +64,6 @@ export function emptyTaskJson(collectionUrl: string): TaskJson {
   };
 }
 
-// ── Alarm helpers (mirrors EventEditForm) ─────────────────────────────────────
-
-function alarmToAlarmDraft(alarm: AlarmJson): AlarmDraft {
-  const parsed = parseDuration(alarm.trigger);
-  if (parsed) {
-    return { action: alarm.action, triggerType: 'relative', n: parsed.n, unit: parsed.unit, before: parsed.before, absoluteStr: '' };
-  }
-  return { action: alarm.action, triggerType: 'absolute', n: 15, unit: 'minutes', before: true, absoluteStr: alarm.trigger };
-}
-
-function alarmDraftToAlarmJson(draft: AlarmDraft): AlarmJson {
-  const trigger = draft.triggerType === 'relative'
-    ? durationToIso(draft.n, draft.unit, draft.before)
-    : (draft.absoluteStr || '-PT15M');
-  return { action: draft.action, trigger, description: '' };
-}
-
-function durationToIso(n: number, unit: TriggerUnit, before: boolean): string {
-  const sign = before ? '-' : '';
-  const abs = Math.max(1, n);
-  switch (unit) {
-    case 'minutes': return `${sign}PT${abs}M`;
-    case 'hours':   return `${sign}PT${abs}H`;
-    case 'days':    return `${sign}P${abs}D`;
-    case 'weeks':   return `${sign}P${abs}W`;
-  }
-}
-
-function parseDuration(trigger: string): { n: number; unit: TriggerUnit; before: boolean } | null {
-  const before = trigger.startsWith('-');
-  const raw = trigger.replace(/^[+-]/, '');
-  if (!raw.startsWith('P')) return null;
-  const w = raw.match(/^P(\d+)W$/);
-  if (w) return { n: parseInt(w[1] ?? '1'), unit: 'weeks', before };
-  const d = raw.match(/^P(\d+)D$/);
-  if (d) return { n: parseInt(d[1] ?? '1'), unit: 'days', before };
-  const h = raw.match(/^PT(\d+)H$/);
-  if (h) return { n: parseInt(h[1] ?? '1'), unit: 'hours', before };
-  const m = raw.match(/^PT(\d+)M$/);
-  if (m) return { n: parseInt(m[1] ?? '15'), unit: 'minutes', before };
-  return null;
-}
-
-// ── Category helpers ──────────────────────────────────────────────────────────
-
 function parseCategoryInput(raw: string): string[] {
   return raw.split(',').map((s) => s.trim()).filter(Boolean);
 }
@@ -123,22 +86,44 @@ function priorityColor(p: number): string {
 
 // ── Date helpers ──────────────────────────────────────────────────────────────
 
+// RFC 5545 §3.8.2.3: DUE takes DTSTART's value type. One "All day" setting covers
+// both fields, so the form can't save a date start with a timed due or the reverse.
+// A field holds 'YYYY-MM-DD' when all-day, else wall time 'YYYY-MM-DDTHH:mm' in the
+// display zone.
+
+// Times a date gets when it becomes timed: the start comes first on a one-day task.
+const START_TIME = '09:00';
+const DUE_TIME = '12:00';
+
 function isDatetime(iso: string | null): boolean {
   return iso !== null && iso.includes('T');
 }
 
-function isoToDateInput(iso: string | null): string {
-  if (!iso) return '';
-  return dateOnly(iso);
+/**
+ * `value` as a field of the given kind. Going back to timed on the stored day
+ * restores the stored time rather than the default.
+ */
+function retypeField(value: string, allDay: boolean, stored: string | null, time: string): string {
+  if (!value) return '';
+  const day = value.slice(0, 10);
+  if (allDay) return day;
+  if (value.includes('T')) return value;
+  if (stored && isDatetime(stored) && dateOnly(stored) === day) return wallTimeInZone(stored);
+  return `${day}T${time}`;
 }
 
-// Date-time fields show and take wall time in the display zone.
-function isoToDatetimeInput(iso: string | null): string {
-  return iso ? wallTimeInZone(iso) : '';
+/** A stored date as a field. Timed if either of the task's dates is. */
+function initialField(stored: string | null, allDay: boolean, time: string): string {
+  if (!stored) return '';
+  return retypeField(isDatetime(stored) ? wallTimeInZone(stored) : stored, allDay, stored, time);
 }
 
-function datetimeInputToIso(localStr: string): string | null {
-  return localStr ? wallTimeToIso(localStr) : null;
+/** A field as the API date to save. An unchanged time keeps its stored value exactly. */
+function fieldToIso(value: string, stored: string | null): string | null {
+  if (!value) return null;
+  if (!value.includes('T')) return value;
+  if (stored && isDatetime(stored) && wallTimeInZone(stored) === value) return stored;
+  return wallTimeToIso(value) || null;
 }
 
 // ── Recurrence helpers ────────────────────────────────────────────────────────
@@ -152,14 +137,29 @@ function rruleStringToRule(raw: string | null): RecurrenceRule | null {
   if (interval) rule.interval = parseInt(interval);
   const count = raw.match(/COUNT=(\d+)/)?.[1];
   if (count) rule.count = parseInt(count);
-  const untilMatch = raw.match(/UNTIL=(\d{8})/)?.[1];
-  if (untilMatch) rule.until = `${untilMatch.slice(0, 4)}-${untilMatch.slice(4, 6)}-${untilMatch.slice(6, 8)}`;
+  const until = rruleUntilDate(raw);
+  if (until) rule.until = until;
   const byday = raw.match(/BYDAY=([^;]+)/)?.[1];
   if (byday) rule.byDay = byday.split(',');
   return rule;
 }
 
 // ── Main component ────────────────────────────────────────────────────────────
+
+const dateInputCls = 'w-full rounded-md border border-input px-3 py-2 text-sm bg-background';
+const checkboxLabelCls =
+  'flex items-center gap-1.5 text-xs text-muted-foreground cursor-pointer select-none';
+
+/** One date field on its own line, labelled only when Start and Due are both shown. */
+function DateRow({ label, children }: { label: string | null; children: React.ReactNode }) {
+  if (!label) return <>{children}</>;
+  return (
+    <div className="flex items-center gap-2">
+      <span className="w-10 shrink-0 text-xs text-muted-foreground">{label}</span>
+      <div className="flex-1 min-w-0">{children}</div>
+    </div>
+  );
+}
 
 export default function TaskEditForm({
   initial,
@@ -177,23 +177,32 @@ export default function TaskEditForm({
   const [status, setStatus] = useState<string>(initial.status ?? 'NEEDS-ACTION');
   const [hasPriority, setHasPriority] = useState(initial.priority != null);
   const [priority, setPriority] = useState<number>(initial.priority ?? 5);
-  const [dtstartStr, setDtstartStr] = useState(() => isoToDateInput(initial.dtstart));
-  const [dueAllDay, setDueAllDay] = useState(() => !isDatetime(initial.due));
-  const [dueDateStr, setDueDateStr] = useState(() => isoToDateInput(initial.due));
-  const [dueDatetimeStr, setDueDatetimeStr] = useState(() =>
-    isDatetime(initial.due) ? isoToDatetimeInput(initial.due) : '',
+  const [allDay, setAllDay] = useState(
+    () => !isDatetime(initial.dtstart) && !isDatetime(initial.due),
   );
+  // Start stays out of the way unless the task has one or the user asks for it.
+  const [hasStart, setHasStart] = useState(() => !!initial.dtstart);
+  const [startStr, setStartStr] = useState(() => initialField(initial.dtstart, allDay, START_TIME));
+  const [dueStr, setDueStr] = useState(() => initialField(initial.due, allDay, DUE_TIME));
+  const [dateError, setDateError] = useState(false);
   const [percentComplete, setPercentComplete] = useState<number>(initial.percentComplete ?? 0);
   const [categoryStr, setCategoryStr] = useState(initial.categories.join(', '));
   const [collectionUrl, setCollectionUrl] = useState(initial.collectionUrl);
-  const [alarms, setAlarms] = useState<AlarmDraft[]>(() => (initial.alarms ?? []).map(alarmToAlarmDraft));
-  const [showMore, setShowMore] = useState(!!(initial.alarms?.length || initial.dtstart || initial.percentComplete));
+  const [alarms, setAlarms] = useState<AlarmDraft[]>(() => (initial.alarms ?? []).map(alarmToDraft));
+  const [showMore, setShowMore] = useState(
+    () =>
+      !!(visibleAlarms(initial.alarms ?? []).length || initial.rrule || initial.percentComplete),
+  );
   const [parentUid, setParentUid] = useState<string>(
     () => initial.relations.find((r) => r.reltype === 'PARENT')?.relatedUid ?? '',
   );
   const [rruleState, setRruleState] = useState<RecurrenceRule | null>(
     () => rruleStringToRule(initial.rrule),
   );
+  // The start as saved: none while "Specify start" is off. The field keeps its
+  // value meanwhile, so turning it back on restores it.
+  const start = hasStart ? startStr : '';
+
   // Track previous rruleState to detect when recurrence is first enabled
   const prevRruleRef = useRef(rruleState);
 
@@ -201,22 +210,54 @@ export default function TaskEditForm({
     const wasNull = prevRruleRef.current === null;
     const isNowSet = rruleState !== null;
     prevRruleRef.current = rruleState;
-    // Auto-populate due from dtstart when recurrence is first enabled and due is empty
-    if (wasNull && isNowSet && !dueDateStr && dtstartStr) {
-      setDueDateStr(dtstartStr);
+    // When recurrence is first enabled on a task with no dates, give it today as
+    // its due to recur from, as the server does for a new one (#62). A start is
+    // enough on its own: a due equal to it would break RFC 5545 §3.8.2.3 (#65).
+    if (wasNull && isNowSet && !dueStr && !start) {
+      const today = todayInZone();
+      setDueStr(allDay ? today : `${today}T${DUE_TIME}`);
     }
-  }, [rruleState, dueDateStr, dtstartStr]);
+  }, [rruleState, dueStr, start, allDay]);
+
+  // Both fields share a format, so they compare as strings.
+  const dueBeforeStart = !!(start && dueStr && dueStr < start);
+  // A repeat with neither date has nothing to recur from (#62). A task another
+  // client stored that way can still be saved as it is.
+  const repeatNeedsDate =
+    rruleState !== null &&
+    !start &&
+    !dueStr &&
+    !!(initial.dtstart || initial.due || !initial.rrule);
+
+  // The dates a reminder can count from, as the form has them and as loaded.
+  const dates: TaskDates = { start: !!start, due: !!dueStr };
+  const loadedDates: TaskDates = { start: !!initial.dtstart, due: !!initial.due };
+  const newAlarmAnchor = defaultTaskAnchor(dates);
 
   // ── Handlers ─────────────────────────────────────────────────────────────
 
-  const addAlarm = () =>
-    setAlarms((a) => [...a, { action: 'DISPLAY', triggerType: 'relative', n: 15, unit: 'minutes', before: true, absoluteStr: '' }]);
+  const addAlarm = () => {
+    if (newAlarmAnchor) setAlarms((a) => [...a, newAlarmDraft(newAlarmAnchor, allDay)]);
+  };
 
-  const removeAlarm = (i: number) =>
-    setAlarms((a) => a.filter((_, idx) => idx !== i));
+  const removeAlarm = (i: number) => setAlarms((a) => a.filter((_, idx) => idx !== i));
 
   const updateAlarm = (i: number, patch: Partial<AlarmDraft>) =>
-    setAlarms((a) => a.map((al, idx) => idx === i ? { ...al, ...patch } : al));
+    setAlarms((a) => a.map((al, idx) => (idx === i ? { ...al, ...patch } : al)));
+
+  const changeHasStart = (next: boolean) => {
+    setHasStart(next);
+    // A start being added begins at the due date.
+    if (next && !startStr) setStartStr(dueStr);
+  };
+
+  const changeAllDay = (next: boolean) => {
+    setAllDay(next);
+    setStartStr((v) => retypeField(v, next, initial.dtstart, START_TIME));
+    setDueStr((v) => retypeField(v, next, initial.due, DUE_TIME));
+    // A reminder just added with the default timing takes the other type's default.
+    setAlarms((a) => a.map((al) => followAllDay(al, next)));
+  };
 
   const handleSubmit = () => {
     if (!summary.trim()) {
@@ -224,6 +265,17 @@ export default function TaskEditForm({
       return;
     }
     setSummaryError(false);
+
+    if (dueBeforeStart || repeatNeedsDate) {
+      setDateError(true);
+      return;
+    }
+
+    if (alarms.some((a) => anchorProblem(a, dates, loadedDates) === 'block')) {
+      // The reminders, with the error on each, are in the "More options" section.
+      setShowMore(true);
+      return;
+    }
 
     // Rebuild relations: keep all non-PARENT entries, then add PARENT if selected.
     const nonParentRelations = initial.relations.filter((r) => r.reltype !== 'PARENT');
@@ -237,14 +289,14 @@ export default function TaskEditForm({
       description: description.trim(),
       status: status || 'NEEDS-ACTION',
       priority: hasPriority ? priority : null,
-      dtstart: dtstartStr || null,
-      due: dueAllDay ? (dueDateStr || null) : datetimeInputToIso(dueDatetimeStr),
+      dtstart: fieldToIso(start, initial.dtstart),
+      due: fieldToIso(dueStr, initial.due),
       completed: initial.completed, // completion timestamp managed by backend applyCompletion
       percentComplete: percentComplete || null,
       categories: parseCategoryInput(categoryStr),
       relations,
       collectionUrl,
-      alarms: alarms.map(alarmDraftToAlarmJson),
+      alarms: alarms.map((a) => draftToAlarm(a, initial.summary)),
       rrule: rruleState?.raw ?? null,
     };
 
@@ -327,43 +379,86 @@ export default function TaskEditForm({
         </div>
       )}
 
-      {/* Due date */}
+      {/* Dates */}
       <div>
-        <div className="flex items-center justify-between mb-1">
-          <label className="text-sm font-medium">Due date</label>
-          <label className="flex items-center gap-1.5 text-xs text-muted-foreground cursor-pointer select-none">
-            <input
-              type="checkbox"
-              checked={dueAllDay}
-              onChange={(e) => {
-                setDueAllDay(e.target.checked);
-                if (e.target.checked && dueDatetimeStr) {
-                  // Switching to all-day — keep the date portion.
-                  setDueDateStr(dueDatetimeStr.substring(0, 10));
-                } else if (!e.target.checked && dueDateStr) {
-                  // Switching to timed — pre-fill with date + noon.
-                  setDueDatetimeStr(dueDateStr + 'T12:00');
-                }
-              }}
-              className="rounded"
-            />
-            All day
-          </label>
+        <div className="flex items-center justify-between gap-3 mb-1">
+          <span className="text-sm font-medium">{hasStart ? 'Dates' : 'Due date'}</span>
+          <div className="flex items-center gap-3">
+            <label className={checkboxLabelCls}>
+              <input
+                type="checkbox"
+                checked={hasStart}
+                onChange={(e) => changeHasStart(e.target.checked)}
+                className="rounded"
+              />
+              Specify start
+            </label>
+            <label className={checkboxLabelCls}>
+              <input
+                type="checkbox"
+                checked={allDay}
+                onChange={(e) => changeAllDay(e.target.checked)}
+                className="rounded"
+              />
+              All day
+            </label>
+          </div>
         </div>
-        {dueAllDay ? (
-          <DateInput
-            aria-label="Due"
-            value={dueDateStr}
-            onChange={setDueDateStr}
-            className="w-full rounded-md border border-input px-3 py-2 text-sm bg-background"
-          />
-        ) : (
-          <DateTimeInput
-            aria-label="Due"
-            value={dueDatetimeStr}
-            onChange={setDueDatetimeStr}
-            className="w-full rounded-md border border-input px-3 py-2 text-sm bg-background"
-          />
+        <div className="flex flex-col gap-2">
+          {hasStart && (
+            <DateRow label="Start">
+              {allDay ? (
+                <DateInput
+                  aria-label="Start date"
+                  value={startStr}
+                  onChange={setStartStr}
+                  className={dateInputCls}
+                />
+              ) : (
+                <DateTimeInput
+                  aria-label="Start date"
+                  value={startStr}
+                  onChange={setStartStr}
+                  className={dateInputCls}
+                />
+              )}
+            </DateRow>
+          )}
+          <DateRow label={hasStart ? 'Due' : null}>
+            {allDay ? (
+              <DateInput
+                aria-label="Due"
+                value={dueStr}
+                onChange={setDueStr}
+                min={start || undefined}
+                className={cn(
+                  dateInputCls,
+                  dateError && (dueBeforeStart || repeatNeedsDate) && 'border-red-500',
+                )}
+              />
+            ) : (
+              <DateTimeInput
+                aria-label="Due"
+                value={dueStr}
+                onChange={setDueStr}
+                min={start || undefined}
+                className={cn(
+                  dateInputCls,
+                  dateError && (dueBeforeStart || repeatNeedsDate) && 'border-red-500',
+                )}
+              />
+            )}
+          </DateRow>
+        </div>
+        {dateError && dueBeforeStart && (
+          <p role="alert" className="text-xs text-red-500 mt-1">
+            The due date can&apos;t be before the start.
+          </p>
+        )}
+        {dateError && repeatNeedsDate && (
+          <p role="alert" className="text-xs text-red-500 mt-1">
+            A repeating task needs a due date.
+          </p>
         )}
       </div>
 
@@ -433,17 +528,6 @@ export default function TaskEditForm({
 
       {showMore && (
         <div className="flex flex-col gap-4 border-l pl-4 ml-1 border-border">
-          {/* Start date */}
-          <div>
-            <label className="block text-sm font-medium mb-1">Start date</label>
-            <DateInput
-              aria-label="Start date"
-              value={dtstartStr}
-              onChange={setDtstartStr}
-              className="w-full rounded-md border border-input px-3 py-2 text-sm bg-background"
-            />
-          </div>
-
           {/* Percent complete */}
           <div>
             <label className="block text-sm font-medium mb-1">
@@ -466,7 +550,7 @@ export default function TaskEditForm({
             <RecurrenceEditor
               value={rruleState}
               onChange={setRruleState}
-              dtstart={dtstartStr || dueDateStr || todayInZone()}
+              dtstart={start.slice(0, 10) || dueStr.slice(0, 10) || todayInZone()}
             />
           </div>
 
@@ -477,21 +561,33 @@ export default function TaskEditForm({
               <button
                 type="button"
                 onClick={addAlarm}
-                className="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
+                disabled={!newAlarmAnchor}
+                className="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground disabled:opacity-50 disabled:hover:text-muted-foreground"
               >
                 <Plus size={12} /> Add reminder
               </button>
             </div>
-            {alarms.map((alarm, i) => (
-              <AlarmRow
-                // Index key: stateless controlled rows; no id, may repeat.
-                // eslint-disable-next-line @eslint-react/no-array-index-key
-                key={i}
-                alarm={alarm}
-                onChange={(patch) => updateAlarm(i, patch)}
-                onRemove={() => removeAlarm(i)}
-              />
-            ))}
+            {!newAlarmAnchor && (
+              <p className="text-xs text-muted-foreground mb-2">
+                Set a due or start date to add a reminder.
+              </p>
+            )}
+            {alarms.map((alarm, i) =>
+              // Placeholders stay in state (they're saved back) but aren't shown.
+              isPlaceholderAlarm(alarm) ? null : (
+                <AlarmRow
+                  // Index key: stateless controlled rows; no id, may repeat.
+                  // eslint-disable-next-line @eslint-react/no-array-index-key
+                  key={i}
+                  alarm={alarm}
+                  dates={dates}
+                  allDay={allDay}
+                  problem={anchorProblem(alarm, dates, loadedDates)}
+                  onChange={(patch) => updateAlarm(i, patch)}
+                  onRemove={() => removeAlarm(i)}
+                />
+              ),
+            )}
           </div>
         </div>
       )}
@@ -537,57 +633,175 @@ export default function TaskEditForm({
 
 function AlarmRow({
   alarm,
+  dates,
+  allDay,
+  problem,
   onChange,
   onRemove,
 }: {
   alarm: AlarmDraft;
+  dates: TaskDates;
+  allDay: boolean;
+  problem: 'block' | 'warn' | null;
+  onChange: (patch: Partial<AlarmDraft>) => void;
+  onRemove: () => void;
+}) {
+  return (
+    <div className="mb-2">
+      <AlarmRowFields
+        alarm={alarm}
+        dates={dates}
+        allDay={allDay}
+        onChange={onChange}
+        onRemove={onRemove}
+      />
+      {problem && <AnchorProblem alarm={alarm} dates={dates} problem={problem} />}
+    </div>
+  );
+}
+
+function AlarmRowFields({
+  alarm,
+  dates,
+  allDay,
+  onChange,
+  onRemove,
+}: {
+  alarm: AlarmDraft;
+  dates: TaskDates;
+  allDay: boolean;
   onChange: (patch: Partial<AlarmDraft>) => void;
   onRemove: () => void;
 }) {
   const fmt = useDateFormat();
-  if (alarm.triggerType === 'absolute') {
+  // Triggers the editor can't represent (absolute, compound durations) are read-only.
+  if (alarm.triggerType === 'fixed' && alarm.original) {
+    const { trigger, related } = alarm.original;
     return (
-      <div className="flex items-center gap-2 mb-2 text-sm text-muted-foreground">
-        <span className="flex-1">At {formatDateTime(new Date(alarm.absoluteStr), fmt)} (fixed time)</span>
-        <button type="button" onClick={onRemove} className="text-destructive hover:text-destructive/80">
+      <div className="flex items-center gap-2 text-sm text-muted-foreground">
+        <span className="flex-1">
+          {alarm.action === 'DISPLAY' ? '' : `${alarmActionLabel(alarm.action)}: `}
+          {isAbsoluteTrigger(trigger)
+            ? `At ${formatAlarmTrigger(trigger, fmt)} (fixed time)`
+            : formatAlarmTrigger(trigger, fmt, related, 'task', allDay)}
+        </span>
+        <button
+          type="button"
+          onClick={onRemove}
+          aria-label="Remove reminder"
+          className="text-destructive hover:text-destructive/80"
+        >
           <Trash2 size={14} />
         </button>
       </div>
     );
   }
 
+  // On an all-day date the reminder is a time on a day near it (#54); the
+  // anchor select then names just the date, as the day select says before/after.
+  const { day, time } = draftDayTime(alarm);
   return (
-    <div className="flex items-center gap-2 mb-2">
-      <input
-        type="number"
-        min={1}
-        max={999}
-        value={alarm.n}
-        onChange={(e) => onChange({ n: Math.max(1, parseInt(e.target.value) || 1) })}
-        className="w-16 rounded-md border border-input px-2 py-1 text-sm bg-background"
-      />
+    <div className="flex flex-wrap items-center gap-2">
+      {allDay ? (
+        <>
+          <TimeInput
+            aria-label="Reminder"
+            value={time}
+            onChange={(t) => onChange(dayTimeToTiming(day, t))}
+            className="w-28 rounded-md border border-input px-2 py-1 text-sm bg-background"
+          />
+          <select
+            aria-label="Reminder day"
+            value={day}
+            onChange={(e) => onChange(dayTimeToTiming(Number(e.target.value), time))}
+            className="rounded-md border border-input px-2 py-1 text-sm bg-background"
+          >
+            {allDayDayChoices(day).map((d) => (
+              <option key={d} value={d}>
+                {allDayDayLabel(d)}
+              </option>
+            ))}
+          </select>
+        </>
+      ) : (
+        <>
+          <input
+            type="number"
+            min={1}
+            max={999}
+            value={alarm.n}
+            onChange={(e) => onChange({ n: Math.max(1, parseInt(e.target.value) || 1) })}
+            className="w-16 rounded-md border border-input px-2 py-1 text-sm bg-background"
+          />
+          <select
+            value={alarm.unit}
+            onChange={(e) => onChange({ unit: e.target.value as TriggerUnit })}
+            className="rounded-md border border-input px-2 py-1 text-sm bg-background"
+          >
+            <option value="minutes">min</option>
+            <option value="hours">hours</option>
+            <option value="days">days</option>
+            <option value="weeks">weeks</option>
+          </select>
+        </>
+      )}
       <select
-        value={alarm.unit}
-        onChange={(e) => onChange({ unit: e.target.value as TriggerUnit })}
+        aria-label="Counts from"
+        value={alarm.related}
+        onChange={(e) => onChange({ related: e.target.value as AlarmAnchor })}
         className="rounded-md border border-input px-2 py-1 text-sm bg-background"
       >
-        <option value="minutes">min</option>
-        <option value="hours">hours</option>
-        <option value="days">days</option>
-        <option value="weeks">weeks</option>
+        {taskAnchorChoices(alarm.related, dates).map((a) => (
+          <option key={a} value={a}>
+            {`${allDay ? '' : alarm.before ? 'before ' : 'after '}${a === 'END' ? 'due' : 'start'}`}
+          </option>
+        ))}
       </select>
-      <span className="text-sm text-muted-foreground">before</span>
       <select
         value={alarm.action}
-        onChange={(e) => onChange({ action: e.target.value as 'DISPLAY' | 'EMAIL' })}
+        onChange={(e) => onChange({ action: e.target.value as AlarmAction })}
         className="rounded-md border border-input px-2 py-1 text-sm bg-background"
       >
         <option value="DISPLAY">Notification</option>
         <option value="EMAIL">Email</option>
+        {alarm.original?.action === 'AUDIO' && <option value="AUDIO">Sound</option>}
       </select>
-      <button type="button" onClick={onRemove} className="text-destructive hover:text-destructive/80 ml-auto">
+      <button
+        type="button"
+        onClick={onRemove}
+        aria-label="Remove reminder"
+        className="text-destructive hover:text-destructive/80 ml-auto"
+      >
         <Trash2 size={14} />
       </button>
     </div>
+  );
+}
+
+/** Why a reminder has no date to count from, and how to fix it. */
+function AnchorProblem({
+  alarm,
+  dates,
+  problem,
+}: {
+  alarm: AlarmDraft;
+  dates: TaskDates;
+  problem: 'block' | 'warn';
+}) {
+  const date = taskAnchorDate(alarm.related);
+  if (problem === 'warn') {
+    return (
+      <p className="text-xs text-amber-600 dark:text-amber-400 mt-1">
+        Counts from the {date}, which this task doesn&apos;t have, so other apps may ignore it.
+      </p>
+    );
+  }
+  const other: AlarmAnchor = alarm.related === 'END' ? 'START' : 'END';
+  const canSwitch = alarm.triggerType === 'relative' && (other === 'END' ? dates.due : dates.start);
+  const fixes = canSwitch ? `, count from the ${taskAnchorDate(other)},` : ',';
+  return (
+    <p role="alert" className="text-xs text-red-500 mt-1">
+      {`Counts from the ${date}, which is empty. Set a ${date}${fixes} or remove the reminder.`}
+    </p>
   );
 }

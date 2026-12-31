@@ -1,7 +1,8 @@
-// Day arithmetic in a user's time zone, for the date-relative task filters
-// ("today", "this week"). The server's own zone is irrelevant to what "today"
-// means for the user, so the client sends its display zone and every day
-// boundary here is computed in that zone with Intl.
+// Day and wall-time arithmetic in a user's time zone. The server's own zone is
+// irrelevant to what "today" means for the user, so every task request sends the
+// display zone (`?tz=`) and every day boundary here is computed in that zone with
+// Intl. Used for the date-relative task filters ("today", "this week"), the due
+// filled in for a recurring task, and where a completed one rolls forward.
 
 const formatterCache = new Map<string, Intl.DateTimeFormat>();
 
@@ -39,7 +40,7 @@ export function zoneOrUtc(name: string | undefined): string {
   return name && isValidTimeZone(name) ? name : 'UTC';
 }
 
-interface WallTime {
+export interface WallTime {
   year: number;
   month: number;
   day: number;
@@ -48,7 +49,8 @@ interface WallTime {
   second: number;
 }
 
-function wallTime(ms: number, timeZone: string): WallTime {
+/** The wall-clock time of an instant in `timeZone`. */
+export function wallTime(ms: number, timeZone: string): WallTime {
   const parts: Record<string, number> = {};
   for (const p of ymdFormatter(timeZone).formatToParts(new Date(ms))) {
     if (p.type !== 'literal') parts[p.type] = Number(p.value);
@@ -85,6 +87,25 @@ function offsetAt(ms: number, timeZone: string): number {
   const w = wallTime(ms, timeZone);
   const asUtc = Date.UTC(w.year, w.month - 1, w.day, w.hour, w.minute, w.second);
   return asUtc - Math.floor(ms / 1000) * 1000;
+}
+
+/**
+ * The instant a wall-clock time in `timeZone` names. A time that a DST change
+ * skips or repeats resolves to one of the instants either side of the gap.
+ */
+export function wallTimeToMs(w: WallTime, timeZone: string): number {
+  const wall = Date.UTC(w.year, w.month - 1, w.day, w.hour, w.minute, w.second);
+  // Two passes, as in startOfDayInZone: the offset at the first guess can differ
+  // from the offset at the real instant when a transition falls between them.
+  let ms = wall - offsetAt(wall, timeZone);
+  ms = wall - offsetAt(ms, timeZone);
+  return ms;
+}
+
+/** The instant `ms` moved to day `dateStr`, keeping its wall-clock time in `timeZone`. */
+export function moveToDayInZone(ms: number, dateStr: string, timeZone: string): number {
+  const [year, month, day] = ymd(dateStr);
+  return wallTimeToMs({ ...wallTime(ms, timeZone), year, month, day }, timeZone);
 }
 
 /**

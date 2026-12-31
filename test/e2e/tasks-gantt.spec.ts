@@ -67,6 +67,28 @@ async function openGantt(page: Page): Promise<void> {
   await expect(bar(page, SPAN_UID)).toBeVisible();
 }
 
+/** Tasks made by the Add task row get fresh uids, so they're found by title. */
+const QUICK_PREFIX = 'E2E Gantt Quick';
+
+interface ServerTask {
+  uid: string;
+  etag: string;
+  data: { summary: string; dtstart: string | null; due: string | null };
+}
+
+async function quickTasks(page: Page): Promise<ServerTask[]> {
+  const res = await page.request.get(`/api/tasks?q=${encodeURIComponent(QUICK_PREFIX)}`);
+  const body = (await res.json()) as { tasks: ServerTask[] };
+  return body.tasks.filter((t) => t.data.summary.startsWith(QUICK_PREFIX));
+}
+
+/** Titles of the task column's rows, top to bottom. */
+async function sidebarTitles(page: Page): Promise<string[]> {
+  return page
+    .locator('[data-testid="gantt-chart"] [data-uid]:not([data-gantt-shape])')
+    .evaluateAll((els) => els.map((el) => el.getAttribute('title') ?? ''));
+}
+
 const bar = (page: Page, uid: string) => page.locator(`[data-gantt-shape][data-uid="${uid}"]`);
 
 /** Press, move in steps, release. Steps matter: a single jump can be coalesced away. */
@@ -94,6 +116,9 @@ test.describe('Tasks — Gantt', () => {
       if (!res.ok()) continue;
       const task = await res.json();
       await page.request.delete(`/api/tasks/${uid}?etag=${encodeURIComponent(task.etag)}`);
+    }
+    for (const task of await quickTasks(page)) {
+      await page.request.delete(`/api/tasks/${task.uid}?etag=${encodeURIComponent(task.etag)}`);
     }
     await page.close();
   });
@@ -291,6 +316,75 @@ test.describe('Tasks — Gantt', () => {
     await expect(bar(page, CHILD_UID)).toBeVisible();
   });
 
+  test('Enter adds undated tasks one after another from the Add task row', async ({ page }) => {
+    await openGantt(page);
+    await page.getByTestId('gantt-add-task').click();
+    const input = page.getByTestId('gantt-add-task-input');
+    await expect(input).toBeFocused();
+
+    await input.fill(`${QUICK_PREFIX} One`);
+    await input.press('Enter');
+    // The field stays open, empty and focused for the next title.
+    await expect(input).toHaveValue('');
+    await expect(input).toBeFocused();
+    await input.fill(`${QUICK_PREFIX} Two`);
+    await input.press('Enter');
+
+    // Both land at the bottom, in the order entered, whatever the sort says.
+    await expect
+      .poll(async () => (await sidebarTitles(page)).slice(-2))
+      .toEqual([`${QUICK_PREFIX} One`, `${QUICK_PREFIX} Two`]);
+    await expect(input).toBeFocused();
+
+    const created = await quickTasks(page);
+    expect(created.map((t) => t.data.summary).sort()).toEqual([
+      `${QUICK_PREFIX} One`,
+      `${QUICK_PREFIX} Two`,
+    ]);
+    for (const task of created) {
+      expect(task.data.dtstart).toBeNull();
+      expect(task.data.due).toBeNull();
+      await expect(
+        page.locator(`[data-uid="${task.uid}"][data-gantt-unscheduled="true"]`),
+      ).toBeVisible();
+    }
+  });
+
+  test('Escape, or leaving the field empty, adds nothing', async ({ page }) => {
+    await openGantt(page);
+    const before = (await quickTasks(page)).length;
+
+    await page.getByTestId('gantt-add-task').click();
+    const input = page.getByTestId('gantt-add-task-input');
+    await input.fill(`${QUICK_PREFIX} Escaped`);
+    await input.press('Escape');
+    await expect(input).toHaveCount(0);
+    // Focus goes back to the button, not off into the page.
+    await expect(page.getByTestId('gantt-add-task')).toBeFocused();
+
+    await page.getByTestId('gantt-add-task').click();
+    await expect(input).toBeFocused();
+    await input.blur();
+    await expect(input).toHaveCount(0);
+
+    expect((await quickTasks(page)).length).toBe(before);
+  });
+
+  test('a task the current filters would hide is still added, and says so', async ({ page }) => {
+    await openGantt(page);
+    await page.getByPlaceholder('Search tasks…').fill('E2E Gantt Span');
+    await expect.poll(() => sidebarTitles(page)).toEqual(['E2E Gantt Span']);
+
+    await page.getByTestId('gantt-add-task').click();
+    await page.getByTestId('gantt-add-task-input').fill(`${QUICK_PREFIX} Filtered`);
+    await page.getByTestId('gantt-add-task-input').press('Enter');
+
+    await expect(page.getByText('Task added, but the current filters hide it.')).toBeVisible();
+    const summaries = (await quickTasks(page)).map((t) => t.data.summary);
+    expect(summaries).toContain(`${QUICK_PREFIX} Filtered`);
+    await page.getByPlaceholder('Search tasks…').clear();
+  });
+
   test.describe('on a phone', () => {
     test.use({ viewport: { width: 390, height: 844 } });
 
@@ -306,6 +400,24 @@ test.describe('Tasks — Gantt', () => {
 
       await bar(page, SPAN_UID).click();
       await expect(page.getByRole('heading', { name: 'E2E Gantt Span' })).toBeVisible();
+    });
+
+    test('adds a task from the Add task row with the task column closed', async ({ page }) => {
+      await page.goto('/tasks');
+      await page.getByRole('button', { name: /Show filters/ }).click();
+      await page.getByTitle('Gantt').click();
+      await expect(page.getByRole('button', { name: 'Show task list' })).toBeVisible();
+
+      await page.getByTestId('gantt-add-task').click();
+      const input = page.getByTestId('gantt-add-task-input');
+      await input.fill(`${QUICK_PREFIX} Phone`);
+      await input.press('Enter');
+
+      // With no task column, the undated row carries its own title.
+      await expect(
+        page.getByTestId('gantt-unscheduled-label').filter({ hasText: `${QUICK_PREFIX} Phone` }),
+      ).toBeVisible();
+      await expect(input).toBeFocused();
     });
   });
 });

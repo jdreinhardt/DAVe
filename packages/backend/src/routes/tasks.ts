@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import type { CacheDbInstance } from '../db/cache.js';
+import type { DbInstance } from '../db/index.js';
 import type { SessionData } from '../services/session.js';
 import type { Config } from '../config.js';
 import type { Task, TaskJson, TasksResponse, TaskRelation, TasksQueryParams, AlarmJson, TaskWriteResponse, CreateTaskRequest, UpdateTaskRequest, ArchivedTask, ArchivedTasksResponse, RestoreArchivedTaskRequest } from '@dave/shared';
@@ -9,12 +10,14 @@ import { resolveCollectionUrl, matchObjectUrl } from '../services/collectionReso
 import {
   applyCompletion, rollForwardTask, serializeIcalTask, parseVTodoToTaskJson,
   parseDateStringsFromIcs, parseAlarmsFromIcs, parseRruleFromIcs, parseRecurringInstanceFromIcs,
+  completedCopyBaseIcs,
 } from '../lib/ical.js';
 import { createTask as davCreateTask, updateTask as davUpdateTask, deleteTask as davDeleteTask, createTaskRaw, fetchArchivedCompletedTasks, archiveSearchWindow, restoreArchivedTask as davRestoreArchivedTask } from '../lib/dav.js';
 import { parseEntry } from '../lib/entryParser.js';
 import { upsertEntry, deleteEntryByUid } from '../db/cacheOps.js';
-import { dateInZone, dueFilterWindow, zoneOrUtc } from '../lib/timeZone.js';
-import { collectionIdFromUrl, msToIso, buildFtsQuery, isWithinArchiveWindow, type CategoryRow, type RelationRow } from '../lib/routeUtils.js';
+import { dateInZone, dueFilterWindow, moveToDayInZone, zoneOrUtc } from '../lib/timeZone.js';
+import { collectionIdFromUrl, msToIso, buildFtsQuery, isWithinArchiveWindow, recurringFallbackDue, type CategoryRow, type RelationRow } from '../lib/routeUtils.js';
+import { replyDavError } from '../lib/davErrorReply.js';
 
 interface EntryRow {
   id: number;
@@ -36,15 +39,46 @@ interface EntryRow {
 }
 
 
+/**
+ * The DUE a recurring task created without one gets, or null when it needs none.
+ * With no start, today. A start today or later is the task's visible date already,
+ * and a DUE equal to it would break RFC 5545 §3.8.2.3, which has DUE later than
+ * DTSTART (#65). A start before today gives today, so a new task isn't overdue
+ * from the outset: of the start's value type (also §3.8.2.3), at the start's time
+ * of day in `timeZone`.
+ */
+function defaultRecurringDue(dtstart: string | null, timeZone: string): string | null {
+  const today = dateInZone(Date.now(), timeZone);
+  if (!dtstart) return today;
+  const ms = Date.parse(dtstart);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(dtstart) || Number.isNaN(ms)) {
+    return dtstart.substring(0, 10) < today ? today : null;
+  }
+  if (dateInZone(ms, timeZone) >= today) return null;
+  return new Date(moveToDayInZone(ms, today, timeZone)).toISOString();
+}
+
+/**
+ * Whether a save would leave a recurring task with neither DTSTART nor DUE, which
+ * RFC 5545 gives nothing to recur from (§3.8.5.3), when the stored task had a date
+ * or didn't recur: the save would be what made it dateless. A task already stored
+ * that way, by another client or an older DAVe, is left as it is.
+ */
+function savesDatelessRecurrence(next: TaskJson, storedIcs: string | null): boolean {
+  if (!next.rrule || next.dtstart || next.due) return false;
+  const stored = parseDateStringsFromIcs(storedIcs);
+  return Boolean(stored.dtstart || stored.due) || !parseRruleFromIcs(storedIcs);
+}
+
 function rowToTask(
   row: EntryRow,
   categories: string[],
   relations: TaskRelation[],
-  alarms: AlarmJson[] = [],
+  alarms: AlarmJson[],
   timeZone = 'UTC',
 ): Task {
   const dateDates = parseDateStringsFromIcs(row.raw_ics ?? null);
-  let data: TaskJson = {
+  const data: TaskJson = {
     uid: row.uid,
     summary: row.summary,
     description: row.description,
@@ -63,28 +97,58 @@ function rowToTask(
     recurringInstance: parseRecurringInstanceFromIcs(row.raw_ics ?? null) || undefined,
   };
 
-  // For active recurring tasks with no due date: fill one in so the task
-  // always has a visible anchor. A user-supplied due (even in the past) is
-  // preserved as-is — it serves as the seed for future roll-forward math.
-  if (
-    data.rrule &&
-    data.status !== 'COMPLETED' &&
-    data.status !== 'CANCELLED' &&
-    !data.due
-  ) {
-    const todayStr = dateInZone(Date.now(), timeZone);
-    const dtstartDate = data.dtstart?.substring(0, 10) ?? null;
-    // Mirror DTSTART when present; fall back to today for completely dateless tasks.
-    data = { ...data, due: dtstartDate ?? todayStr };
-  }
-
   return {
     uid: row.uid,
     etag: row.etag,
     collectionUrl: row.collection_url,
     collectionId: collectionIdFromUrl(row.collection_url),
     data,
+    // Beside data, not in data.due: the client sends data back on every write,
+    // and a filled-in due there was saved as the task's real DUE.
+    fallbackDue: recurringFallbackDue(data, dateInZone(Date.now(), timeZone)),
   };
+}
+
+/** The due a task is shown with: its DUE, or the fill-in of a recurring task without one. */
+function shownDue(task: Task): string | null {
+  return task.data.due ?? task.fallbackDue;
+}
+
+const SQL_SORTS: readonly string[] = ['summary', 'due', 'priority', 'category', 'modified'];
+
+/**
+ * SQL orders by the cached DUE, so a recurring task shown with a filled-in due
+ * sorts among the undated ones. For the orders that use the due (by due, and the
+ * default), sort again by the due each task is shown with, keeping the rest of
+ * the SQL ordering. Array.sort is stable, so remaining ties keep the SQL order.
+ */
+function sortByShownDue(rows: EntryRow[], tasks: Task[], params: TasksQueryParams): Task[] {
+  const byDue = params.sort === 'due';
+  const byDefault = !SQL_SORTS.includes(params.sort ?? '');
+  if ((!byDue && !byDefault) || !tasks.some((t) => t.fallbackDue !== null)) return tasks;
+
+  // Ms on the cache's scale: a filled-in due is the start (cached as dtstart) or
+  // today, a DATE, which the cache keeps as UTC midnight like any other DATE.
+  const keyed = tasks.map((task, i) => {
+    const row = rows[i]!;
+    const fill = task.fallbackDue;
+    const due = row.due ?? (fill === null ? null : (row.dtstart ?? Date.parse(fill)));
+    return { task, row, due };
+  });
+  const nullsLast = (a: number | null, b: number | null, dir: number): number =>
+    a === b ? 0 : a === null ? 1 : b === null ? -1 : (a - b) * dir;
+  const done = (r: EntryRow) => (r.status === 'COMPLETED' || r.status === 'CANCELLED' ? 1 : 0);
+
+  keyed.sort((a, b) => {
+    if (byDue) return nullsLast(a.due, b.due, params.order === 'desc' ? -1 : 1);
+    return (
+      done(a.row) - done(b.row) ||
+      nullsLast(a.due, b.due, 1) ||
+      nullsLast(a.row.priority, b.row.priority, 1) ||
+      (a.row.summary < b.row.summary ? -1 : a.row.summary > b.row.summary ? 1 : 0)
+    );
+  });
+  return keyed.map((k) => k.task);
 }
 
 type SqlValue = string | number | null;
@@ -116,8 +180,9 @@ function buildTasksQuery(
   }
 
   // due date filter. The cached column only narrows the scan; dueMatch makes
-  // the call from the DUE string, since date-only and timed values need
-  // different rules (see dueFilterWindow).
+  // the call from the due the task is shown with (shownDue), since date-only and
+  // timed values need different rules (see dueFilterWindow). Rows without DUE
+  // stay in: a recurring one is shown with a filled-in due, which may match.
   let dueMatch: ((due: string | null) => boolean) | null = null;
   if (params.due === 'overdue' || params.due === 'today' || params.due === 'this_week') {
     const dueWindow = dueFilterWindow(params.due, Date.now(), zoneOrUtc(params.tz));
@@ -125,14 +190,16 @@ function buildTasksQuery(
     // A day of slack each side: floating DUE times are cached as if they were
     // UTC but parsed in the server's zone, so the two can disagree by hours.
     const slack = 86_400_000;
-    clauses.push('e.due IS NOT NULL AND e.due < ?');
+    let inWindow = 'e.due < ?';
     values.push(dueWindow.to + slack);
     if (dueWindow.from !== null) {
-      clauses.push('e.due >= ?');
+      inWindow += ' AND e.due >= ?';
       values.push(dueWindow.from - slack);
     }
+    clauses.push(`(e.due IS NULL OR (${inWindow}))`);
   } else if (params.due === 'no_due_date') {
     clauses.push('e.due IS NULL');
+    dueMatch = (due) => due === null;
   }
 
   // priority filter
@@ -271,9 +338,9 @@ function objectUrlToCollectionUrl(objectUrl: string, knownCollections: string[])
 
 export async function tasksRoutes(
   app: FastifyInstance,
-  opts: { cacheDb: CacheDbInstance; config: Config },
+  opts: { cacheDb: CacheDbInstance; config: Config; db: DbInstance },
 ) {
-  const { cacheDb, config } = opts;
+  const { cacheDb, config, db } = opts;
 
   // ── GET /api/tasks/archive-search — search the DAV server for old completed tasks ─
   // Registered before /api/tasks/:uid so Fastify's router doesn't capture
@@ -364,15 +431,12 @@ export async function tasksRoutes(
         const objectTarget = matchObjectUrl(objectUrl, archived.map((o) => o.url));
         result = await davRestoreArchivedTask(session, objectTarget, target, etag, config);
       } catch (err: unknown) {
-        const e = err as { statusCode?: number };
-        if (e.statusCode === 400) {
-          return reply.status(400).send({ error: 'Invalid request', statusCode: 400 });
-        }
-        if (e.statusCode === 412) {
-          return reply.status(409).send({ error: 'Task was modified on the server — reload and try again', statusCode: 409 });
-        }
-        app.log.error({ err }, 'restoreArchivedTask failed');
-        return reply.status(502).send({ error: 'Failed to restore task', statusCode: 502 });
+        await replyDavError(err, req, reply, app.log, db, {
+          item: 'task',
+          collection: 'list',
+          failed: 'Failed to restore task',
+        });
+        return reply;
       }
 
       const parsed = parseEntry(result.rawIcs, result.url, result.collectionUrl, session.username, result.etag);
@@ -459,14 +523,15 @@ export async function tasksRoutes(
           timeZone,
         ),
       );
-      if (dueMatch) tasks = tasks.filter((t) => dueMatch(t.data.due));
+      tasks = sortByShownDue(rows, tasks, req.query);
+      if (dueMatch) tasks = tasks.filter((t) => dueMatch(shownDue(t)));
 
       const response: TasksResponse = { tasks, total: tasks.length };
       return reply.send(response);
     },
   );
 
-  app.get<{ Params: { uid: string } }>(
+  app.get<{ Params: { uid: string }; Querystring: { tz?: string } }>(
     '/api/tasks/:uid',
     { preHandler: requireAuth },
     async (req, reply) => {
@@ -499,6 +564,7 @@ export async function tasksRoutes(
         catRows.map((c) => c.category),
         relRows.map((r) => ({ relatedUid: r.related_uid, reltype: r.reltype })),
         alarms,
+        zoneOrUtc(req.query.tz),
       );
 
       return reply.send(task);
@@ -507,7 +573,7 @@ export async function tasksRoutes(
 
   // ── POST /api/tasks — create ────────────────────────────────────────────────
 
-  app.post<{ Body: CreateTaskRequest }>(
+  app.post<{ Body: CreateTaskRequest; Querystring: { tz?: string } }>(
     '/api/tasks',
     { preHandler: requireAuth },
     async (req, reply) => {
@@ -523,14 +589,12 @@ export async function tasksRoutes(
 
       let taskData = applyCompletion(data);
 
-      // Auto-set due to today (or dtstart if it's future) when rrule is set
-      // and the user didn't provide an explicit due date.
+      // A recurring task without a due gets today's when it has no start, or a
+      // start before today; see defaultRecurringDue.
       if (taskData.rrule && !taskData.due) {
-        const todayStr = new Date().toISOString().substring(0, 10);
-        const dtstartDate = taskData.dtstart?.substring(0, 10) ?? null;
         taskData = {
           ...taskData,
-          due: dtstartDate && dtstartDate >= todayStr ? dtstartDate : todayStr,
+          due: defaultRecurringDue(taskData.dtstart, zoneOrUtc(req.query.tz)),
         };
       }
 
@@ -539,17 +603,16 @@ export async function tasksRoutes(
         const target = await resolveCollectionUrl(
           session, session.username, data.collectionUrl, cacheDb, config,
         );
-        result = await davCreateTask(session, target, taskData, config);
+        result = await davCreateTask(session, target, taskData, config, undefined, {
+          timeZone: zoneOrUtc(req.query.tz),
+        });
       } catch (err: unknown) {
-        const e = err as { statusCode?: number };
-        if (e.statusCode === 400) {
-          return reply.status(400).send({ error: 'Invalid request', statusCode: 400 });
-        }
-        if (e.statusCode === 409) {
-          return reply.status(409).send({ error: 'A task with this UID already exists', statusCode: 409 });
-        }
-        app.log.error({ err }, 'createTask DAV PUT failed');
-        return reply.status(502).send({ error: 'Failed to create task on server', statusCode: 502 });
+        await replyDavError(err, req, reply, app.log, db, {
+          item: 'task',
+          collection: 'list',
+          failed: 'Failed to create task on server',
+        });
+        return reply;
       }
 
       const parsed = parseEntry(result.rawIcs, result.url, result.collectionUrl, session.username, result.etag);
@@ -571,7 +634,7 @@ export async function tasksRoutes(
 
   // ── PUT /api/tasks/:uid — update ────────────────────────────────────────────
 
-  app.put<{ Params: { uid: string }; Body: UpdateTaskRequest }>(
+  app.put<{ Params: { uid: string }; Body: UpdateTaskRequest; Querystring: { tz?: string } }>(
     '/api/tasks/:uid',
     { preHandler: requireAuth },
     async (req, reply) => {
@@ -596,11 +659,22 @@ export async function tasksRoutes(
 
       let taskData = applyCompletion({ ...data, uid });
 
+      // A recurring task keeps a date (#62): one this save would leave without
+      // any gets the due a new one gets, today, as create does.
+      if (savesDatelessRecurrence(taskData, existing.raw_ics)) {
+        taskData = { ...taskData, due: dateInZone(Date.now(), zoneOrUtc(req.query.tz)) };
+      }
+
       // Recurring roll-forward: completing a recurring task advances it to the
       // next occurrence instead of marking it done (spec §5.5).
       if (taskData.status === 'COMPLETED' && taskData.rrule && existing.raw_ics) {
-        const today = new Date().toISOString().substring(0, 10);
-        const rolled = rollForwardTask(taskData, existing.raw_ics, today);
+        // The next occurrence is the first that hasn't started now, with the day
+        // boundaries the user's, not UTC's: west of UTC in the evening, UTC's date
+        // is already tomorrow and the roll-forward would skip an occurrence.
+        const rolled = rollForwardTask(taskData, existing.raw_ics, {
+          at: Date.now(),
+          timeZone: zoneOrUtc(req.query.tz),
+        });
         if (rolled !== null) {
           // Persist the just-completed occurrence as a history record before
           // advancing the main task. Non-fatal if the copy fails.
@@ -616,7 +690,9 @@ export async function tasksRoutes(
             const copyTarget = await resolveCollectionUrl(
               session, session.username, completedCopy.collectionUrl, cacheDb, config,
             );
-            const copyResult = await davCreateTask(session, copyTarget, completedCopy, config);
+            const copyResult = await davCreateTask(
+              session, copyTarget, completedCopy, config, completedCopyBaseIcs(existing.raw_ics),
+            );
             // Upsert into local cache immediately so the copy appears in the
             // next GET without waiting for a background sync.
             const copyParsed = parseEntry(
@@ -654,7 +730,10 @@ export async function tasksRoutes(
           moveTarget = await resolveCollectionUrl(
             session, session.username, data.collectionUrl, cacheDb, config,
           );
-          result = await davCreateTask(session, moveTarget, taskData, config);
+          result = await davCreateTask(
+            session, moveTarget, taskData, config, existing.raw_ics ?? undefined,
+            { timeZone: zoneOrUtc(req.query.tz) },
+          );
           try {
             await davDeleteTask(session, existing.object_url, etag);
           } catch (err) {
@@ -671,22 +750,16 @@ export async function tasksRoutes(
             taskData,
             etag,
             existing.raw_ics ?? serializeIcalTask(taskData),
+            { timeZone: zoneOrUtc(req.query.tz) },
           );
         }
       } catch (err: unknown) {
-        const e = err as { statusCode?: number };
-        if (e.statusCode === 400) {
-          return reply.status(400).send({ error: 'Invalid request', statusCode: 400 });
-        }
-        if (e.statusCode === 412) {
-          return reply.status(412).send({
-            error: 'conflict',
-            message: 'This task was modified elsewhere. Reload to see the latest version.',
-            statusCode: 412,
-          });
-        }
-        app.log.error({ err }, 'updateTask DAV PUT failed');
-        return reply.status(502).send({ error: 'Failed to update task on server', statusCode: 502 });
+        await replyDavError(err, req, reply, app.log, db, {
+          item: 'task',
+          collection: 'list',
+          failed: 'Failed to update task on server',
+        });
+        return reply;
       }
 
       const parsed = parseEntry(result.rawIcs, result.url, result.collectionUrl, session.username, result.etag);
@@ -785,19 +858,12 @@ export async function tasksRoutes(
       try {
         await davDeleteTask(session, existing.object_url, etag);
       } catch (err: unknown) {
-        const e = err as { statusCode?: number };
-        if (e.statusCode === 400) {
-          return reply.status(400).send({ error: 'Invalid request', statusCode: 400 });
-        }
-        if (e.statusCode === 412) {
-          return reply.status(412).send({
-            error: 'conflict',
-            message: 'This task was modified elsewhere. Reload before deleting.',
-            statusCode: 412,
-          });
-        }
-        app.log.error({ err }, 'deleteTask DAV DELETE failed');
-        return reply.status(502).send({ error: 'Failed to delete task on server', statusCode: 502 });
+        await replyDavError(err, req, reply, app.log, db, {
+          item: 'task',
+          collection: 'list',
+          failed: 'Failed to delete task on server',
+        });
+        return reply;
       }
 
       deleteEntryByUid(cacheDb, uid, session.username);

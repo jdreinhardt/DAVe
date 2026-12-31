@@ -208,10 +208,23 @@ export interface Contact {
 
 // ── Events ────────────────────────────────────────────────────────────────────
 
+// AUDIO and NONE are only ever read from other clients and written back as they
+// came; the forms create DISPLAY and EMAIL. NONE (RFC 9074) is a placeholder that
+// means "no alert": Apple Calendar writes one to suppress its default alerts.
+export type AlarmAction = 'DISPLAY' | 'EMAIL' | 'AUDIO' | 'NONE';
+
 export interface AlarmJson {
-  action: 'DISPLAY' | 'EMAIL';
-  trigger: string; // ISO 8601 duration (e.g. "-PT15M") or absolute datetime
+  action: AlarmAction;
+  trigger: string; // ISO 8601 duration (e.g. "-PT15M") or absolute UTC instant (ISO 8601)
   description: string;
+  // What a relative trigger counts from: the start (DTSTART) or the end (DTEND/DUE).
+  // Absent means START, the RFC 5545 default; ignored for absolute triggers.
+  related?: 'START' | 'END';
+  // Opaque id of the stored VALARM this alarm was read from (set by the server on
+  // read). Send it back unchanged so a save edits that VALARM in place and keeps
+  // what AlarmJson doesn't model (UID, ACKNOWLEDGED, ATTACH, X- properties, …).
+  // Absent on a new alarm.
+  key?: string;
 }
 
 export interface AttendeeJson {
@@ -386,7 +399,7 @@ export interface TaskJson {
   categories: string[];
   relations: TaskRelation[];
   collectionUrl: string;
-  alarms: AlarmJson[];          // VALARM components; empty array in list responses
+  alarms: AlarmJson[];          // VALARM components, in list responses too; [] on a write removes them all
   rrule: string | null;         // raw RRULE string; editable via the recurrence editor
   recurringInstance?: boolean;  // true when this task is a completed history copy of a recurring task
 }
@@ -397,6 +410,12 @@ export interface Task {
   collectionUrl: string;
   collectionId: string;  // last path segment of collectionUrl; matches Calendar.id
   data: TaskJson;
+  /**
+   * The due date an active recurring task without a DUE is shown with: its start,
+   * or today in the request's zone when it has none; null for any other task.
+   * Display only. data.due stays the task's real DUE, so a write never saves this.
+   */
+  fallbackDue: string | null;
 }
 
 export interface TasksResponse {

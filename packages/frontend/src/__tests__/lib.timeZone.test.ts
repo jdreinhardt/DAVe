@@ -13,6 +13,7 @@ import {
   zoneOffsetLabel,
   listTimeZones,
   zoneLabel,
+  rruleUntilDate,
 } from '../lib/timeZone';
 import { dateOnly, applyNewDate, taskToFcEvent } from '../lib/calendarLayers';
 import type { Task } from '@dave/shared';
@@ -118,5 +119,23 @@ describe('calendar layers in a chosen zone', () => {
     } as unknown as Task;
     expect(taskToFcEvent(task, '#000', 'due', 'America/New_York')?.start).toBe('2026-12-22');
     expect(taskToFcEvent(task, '#000', 'due', 'Asia/Tokyo')?.start).toBe('2026-12-23');
+  });
+});
+
+describe('rruleUntilDate', () => {
+  it('reads a UTC UNTIL as its day in the zone (#85)', () => {
+    // The end of Jan 10 in Chicago is 05:59:59 on the 11th in UTC.
+    const rule = 'FREQ=DAILY;UNTIL=20260111T055959Z';
+    expect(rruleUntilDate(rule, 'America/Chicago')).toBe('2026-01-10');
+    expect(rruleUntilDate(rule, 'UTC')).toBe('2026-01-11');
+  });
+
+  it('reads a DATE or floating UNTIL as its own day', () => {
+    expect(rruleUntilDate('FREQ=WEEKLY;UNTIL=20260126', 'Asia/Tokyo')).toBe('2026-01-26');
+    expect(rruleUntilDate('FREQ=WEEKLY;UNTIL=20260126T235959', 'Asia/Tokyo')).toBe('2026-01-26');
+  });
+
+  it('is null without an UNTIL', () => {
+    expect(rruleUntilDate('FREQ=DAILY;COUNT=3', 'UTC')).toBeNull();
   });
 });

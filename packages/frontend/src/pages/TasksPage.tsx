@@ -25,7 +25,16 @@ import {
   X,
   ArrowUpDown,
 } from 'lucide-react';
-import type { Calendar, Task, TaskJson, TasksQueryParams, TasksResponse, ArchivedTask, TaskLayout } from '@dave/shared';
+import type {
+  Calendar,
+  Task,
+  TaskJson,
+  TasksQueryParams,
+  TasksResponse,
+  TaskWriteResponse,
+  ArchivedTask,
+  TaskLayout,
+} from '@dave/shared';
 import {
   fetchTasks,
   fetchTask,
@@ -46,14 +55,15 @@ import { cn } from '../lib/utils';
 import TaskEditForm, { emptyTaskJson } from '../components/TaskEditForm';
 import TaskGantt from '../components/TaskGantt';
 import { computeUnschedule } from '../lib/gantt';
-import type { GanttZoom } from '../lib/gantt';
+import type { GanttZoom, QuickAddDraft } from '../lib/gantt';
 import { useHotkey } from '../hooks/useHotkey';
 import { useDateFormat } from '../hooks/useDateFormat';
 import { formatDate, formatDateTime, formatTime } from '../lib/dateFormat';
-import { dateOnly } from '../lib/calendarLayers';
-import { hasZoneDesignator, todayInZone, wallTimeToIso } from '../lib/timeZone';
+import { dateOnly, shownDue } from '../lib/calendarLayers';
+import { hasZoneDesignator, rruleUntilDate, todayInZone, wallTimeToIso } from '../lib/timeZone';
 import type { DateFormat } from '../lib/dateFormat';
 import BulkDeleteDialog from '../components/BulkDeleteDialog';
+import { visibleAlarms } from '../lib/alarms';
 import TaskBulkEditModal, { applyTaskBulkEdit } from '../components/TaskBulkEditModal';
 import type { TaskBulkEditConfig, TaskBulkEditFieldId } from '../components/TaskBulkEditModal';
 import {
@@ -61,6 +71,7 @@ import {
   ToolbarFilterGroup,
   ToolbarPrimaryEnd,
 } from '../components/ToolbarFilters';
+import { bulkFailureNote, isConflict, writeErrorMessage } from '../api/client';
 
 // CalDAV servers store colors as #RRGGBBAA. Strip alpha so we can append our own opacity suffix.
 function hex6(color: string): string {
@@ -157,7 +168,7 @@ function rruleToText(rrule: string | null): string | null {
   if (!freq) return null;
   const interval = parseInt(rrule.match(/INTERVAL=(\d+)/)?.[1] ?? '1', 10);
   const count = rrule.match(/COUNT=(\d+)/)?.[1];
-  const until = rrule.match(/UNTIL=(\d{8})/)?.[1];
+  const until = rruleUntilDate(rrule);
 
   let base: string;
   if (freq === 'DAILY') base = interval === 1 ? 'Daily' : `Every ${interval} days`;
@@ -168,10 +179,7 @@ function rruleToText(rrule: string | null): string | null {
 
   if (count) return `${base}, ${count} time${parseInt(count) !== 1 ? 's' : ''} remaining`;
   if (until) {
-    const y = until.slice(0, 4),
-      m = until.slice(4, 6),
-      d = until.slice(6, 8);
-    const label = new Date(`${y}-${m}-${d}T00:00:00`).toLocaleDateString(undefined, {
+    const label = new Date(`${until}T00:00:00`).toLocaleDateString(undefined, {
       month: 'short',
       day: 'numeric',
       year: 'numeric',
@@ -288,7 +296,7 @@ function TaskRow({
   const [deepExpanded, setDeepExpanded] = useState(false);
   const isSelected = selectedUid === task.uid;
   const isChecked = isSelectedFn(task.uid);
-  const due = dueDateDisplay(task.data.due, dateFmt);
+  const due = dueDateDisplay(shownDue(task), dateFmt);
 
   return (
     <>
@@ -671,9 +679,9 @@ function KanbanColumn({
           </p>
         )}
         {tasks.map((task) => {
-          const due = dueDateDisplay(task.data.due, dateFmt);
+          const due = dueDateDisplay(shownDue(task), dateFmt);
           const calColor = collectionColorMap.get(task.collectionUrl);
-          const hasAlarms = task.data.alarms.length > 0;
+          const hasAlarms = visibleAlarms(task.data.alarms).length > 0;
           const pct = task.data.percentComplete ?? 0;
           return (
             <div
@@ -996,7 +1004,7 @@ function TaskDetailPanel({
   calendarColor?: string;
 }) {
   const dateFmt = useDateFormat();
-  const due = dueDateDisplay(task.data.due, dateFmt);
+  const due = dueDateDisplay(shownDue(task), dateFmt);
   const rows: { label: string; value: React.ReactNode }[] = [];
 
   if (task.data.status)
@@ -1403,7 +1411,7 @@ function MultiTaskPanel({
       <div className="flex-1 overflow-y-auto p-4">
         <div className="grid grid-cols-2 gap-2 xl:grid-cols-3">
           {tasks.map((task) => {
-            const due = dueDateDisplay(task.data.due, dateFmt);
+            const due = dueDateDisplay(shownDue(task), dateFmt);
             return (
               <button
                 key={task.uid}
@@ -1614,9 +1622,13 @@ export default function TasksPage() {
   );
   const hasTaskCollections = taskCollections.length > 0;
 
-  const visibleCollectionUrls = useMemo(
-    () => taskCollections.filter((c) => !hiddenTaskCollections.has(c.id)).map((c) => c.url),
+  const visibleTaskCollections = useMemo(
+    () => taskCollections.filter((c) => !hiddenTaskCollections.has(c.id)),
     [taskCollections, hiddenTaskCollections],
+  );
+  const visibleCollectionUrls = useMemo(
+    () => visibleTaskCollections.map((c) => c.url),
+    [visibleTaskCollections],
   );
 
   // ── Mutations ─────────────────────────────────────────────────────────────
@@ -1650,11 +1662,10 @@ export default function TasksPage() {
       showToast('Task restored and added to your task list.');
     } catch (err: unknown) {
       setRestoring(false);
-      const e = err as { status?: number };
-      if (e.status === 409) {
+      if (isConflict(err)) {
         showToast('Task was modified on the server — please search again and retry.');
       } else {
-        showToast('Failed to restore task. Please try again.');
+        showToast(writeErrorMessage(err, 'Failed to restore task. Please try again.'));
       }
     }
   }, [selectedArchived, invalidateTasks, showToast]);
@@ -1668,7 +1679,8 @@ export default function TasksPage() {
       setSelectedUid(result.uid);
       invalidateTasks();
     },
-    onError: () => showToast('Failed to create task. Please try again.'),
+    onError: (err: unknown) =>
+      showToast(writeErrorMessage(err, 'Failed to create task. Please try again.')),
   });
 
   const updateMutation = useMutation({
@@ -1697,11 +1709,10 @@ export default function TasksPage() {
       invalidateTasks();
     },
     onError: (err: unknown) => {
-      const e = err as { status?: number; message?: string };
-      if (e.status === 412) {
+      if (isConflict(err)) {
         setConflictMessage('This task was modified elsewhere. Reload to see the latest version.');
       } else {
-        showToast('Failed to save task. Please try again.');
+        showToast(writeErrorMessage(err, 'Failed to save task. Please try again.'));
       }
     },
   });
@@ -1745,11 +1756,10 @@ export default function TasksPage() {
     },
     onError: (err: unknown, _vars, ctx) => {
       for (const [key, value] of ctx?.snapshots ?? []) queryClient.setQueryData(key, value);
-      const e = err as { status?: number };
-      if (e.status === 412) {
+      if (isConflict(err)) {
         setConflictMessage('This task was modified elsewhere. Reload to see the latest version.');
       } else {
-        showToast('Failed to reschedule task. Please try again.');
+        showToast(writeErrorMessage(err, 'Failed to reschedule task. Please try again.'));
       }
     },
     // Fires on error too, deliberately: a rolled-back task still holds a stale
@@ -1785,11 +1795,10 @@ export default function TasksPage() {
       invalidateTasks();
     },
     onError: (err: unknown) => {
-      const e = err as { status?: number };
-      if (e.status === 412) {
+      if (isConflict(err)) {
         setConflictMessage('This task was modified elsewhere. Reload before deleting.');
       } else {
-        showToast('Failed to delete task. Please try again.');
+        showToast(writeErrorMessage(err, 'Failed to delete task. Please try again.'));
       }
       setDeleteConfirmTask(null);
     },
@@ -1799,11 +1808,10 @@ export default function TasksPage() {
     mutationFn: (tasks: Task[]) => Promise.allSettled(tasks.map((t) => deleteTask(t.uid, t.etag))),
     onSuccess: (results) => {
       const ok = results.filter((r) => r.status === 'fulfilled').length;
-      const fail = results.filter((r) => r.status === 'rejected').length;
       setShowBulkDelete(false);
       setSelectedUids(new Set());
       setSelectedUid(null);
-      showToast(`Deleted ${ok} task${ok !== 1 ? 's' : ''}${fail ? ` (${fail} failed)` : ''}`);
+      showToast(`Deleted ${ok} task${ok !== 1 ? 's' : ''}${bulkFailureNote(results)}`);
       invalidateTasks();
     },
     onError: () => {
@@ -1822,9 +1830,8 @@ export default function TasksPage() {
       ),
     onSuccess: (results) => {
       const ok = results.filter((r) => r.status === 'fulfilled').length;
-      const fail = results.filter((r) => r.status === 'rejected').length;
       setShowBulkEdit(false);
-      showToast(`Updated ${ok} task${ok !== 1 ? 's' : ''}${fail ? ` (${fail} failed)` : ''}`);
+      showToast(`Updated ${ok} task${ok !== 1 ? 's' : ''}${bulkFailureNote(results)}`);
       invalidateTasks();
     },
     onError: () => {
@@ -1843,9 +1850,8 @@ export default function TasksPage() {
       ),
     onSuccess: (results) => {
       const ok = results.filter((r) => r.status === 'fulfilled').length;
-      const fail = results.filter((r) => r.status === 'rejected').length;
       setSelectedUids(new Set());
-      showToast(`Moved ${ok} task${ok !== 1 ? 's' : ''}${fail ? ` (${fail} failed)` : ''}`);
+      showToast(`Moved ${ok} task${ok !== 1 ? 's' : ''}${bulkFailureNote(results)}`);
       invalidateTasks();
     },
     onError: () => showToast('Bulk move failed.'),
@@ -1943,10 +1949,67 @@ export default function TasksPage() {
       sort: sort ?? undefined,
       order,
       collections: visibleCollectionUrls.length > 0 ? visibleCollectionUrls.join(',') : undefined,
-      // The server measures "today" and "this week" in this zone.
-      tz: filterDue ? dateFmt.timeZone : undefined,
+      // The server measures "today" in this zone: the due filters, and the due it
+      // fills in for a dateless recurring task. In the key, so a zone change refetches.
+      tz: dateFmt.timeZone,
     }),
     [filterStatus, filterDue, filterPriority, search, sort, order, visibleCollectionUrls, dateFmt.timeZone],
+  );
+  // For the Gantt's Add task row, which checks the list as it is once its write
+  // lands, not as it was when the title was entered.
+  const paramsRef = useRef(params);
+  useEffect(() => {
+    paramsRef.current = params;
+  }, [params]);
+
+  // The Gantt's Add task row. Its own mutation rather than createMutation, whose
+  // onSuccess closes the create modal and selects the new task: that opens the
+  // detail pane and takes focus from a row meant for entering several in a row.
+  const { mutateAsync: quickAddTask } = useMutation({
+    mutationFn: (data: TaskJson) => createTask(data),
+  });
+
+  const handleGanttQuickAdd = useCallback(
+    async ({ uid, summary, collectionUrl }: QuickAddDraft): Promise<boolean> => {
+      let result: TaskWriteResponse;
+      try {
+        result = await quickAddTask({ ...emptyTaskJson(collectionUrl), uid, summary });
+      } catch (err: unknown) {
+        showToast(writeErrorMessage(err, 'Failed to create task. Please try again.'));
+        return false;
+      }
+      savePref('dave:tasks:lastCollectionUrl', result.collectionUrl);
+
+      // With no filter or search active, an undated open task in a visible list
+      // is certain to be in the list, so show it now rather than after a refetch.
+      // Under a filter only the server can say, so that case waits for it.
+      const current = paramsRef.current;
+      if (!current.status && !current.due && !current.priority && !current.q) {
+        const key = ['tasks', current];
+        // Or an in-flight refetch could land after this and drop the task again.
+        await queryClient.cancelQueries({ queryKey: key, exact: true });
+        const created: Task = {
+          uid: result.uid,
+          etag: result.etag,
+          collectionUrl: result.collectionUrl,
+          collectionId: result.collectionId,
+          data: result.data,
+          fallbackDue: null,
+        };
+        queryClient.setQueryData<TasksResponse>(key, (old) =>
+          old && !old.tasks.some((t) => t.uid === created.uid)
+            ? { ...old, tasks: [...old.tasks, created], total: old.total + 1 }
+            : old,
+        );
+      }
+      await queryClient.invalidateQueries({ queryKey: ['tasks'] });
+      const shown = queryClient
+        .getQueryData<TasksResponse>(['tasks', paramsRef.current])
+        ?.tasks.some((t) => t.uid === result.uid);
+      if (!shown) showToast('Task added, but the current filters hide it.');
+      return true;
+    },
+    [quickAddTask, queryClient, showToast],
   );
 
   const tasksQuery = useQuery({
@@ -2072,7 +2135,7 @@ export default function TasksPage() {
   useHotkey('Backspace', (e) => {
     if (layout !== 'gantt' || archiveMode || !selectedTask) return;
     // Only swallow the keystroke when there is something to clear.
-    if (!selectedTask.data.dtstart && !selectedTask.data.due) return;
+    if (!computeUnschedule(selectedTask.data)) return;
     e.preventDefault();
     handleUnschedule(selectedTask);
   });
@@ -2697,6 +2760,9 @@ export default function TasksPage() {
               onCommitDates={handleGanttCommit}
               onUnschedule={handleUnschedule}
               dragEnabled={!isMobile}
+              quickAddCollections={visibleTaskCollections}
+              quickAddDefaultUrl={loadPref<string>('dave:tasks:lastCollectionUrl', '') || null}
+              onQuickAdd={handleGanttQuickAdd}
             />
           )}
         </div>

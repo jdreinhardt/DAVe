@@ -106,9 +106,9 @@ await app.register(collectionsRoutes, { config, db });
 await app.register(contactsRoutes, { config, db });
 await app.register(eventsRoutes, { config, db });
 await app.register(syncRoutes, { config, db, cacheDb, syncWorker });
-await app.register(tasksRoutes, { cacheDb, config });
-await app.register(notesRoutes, { cacheDb, config });
-await app.register(journalsRoutes, { cacheDb, config });
+await app.register(tasksRoutes, { cacheDb, config, db });
+await app.register(notesRoutes, { cacheDb, config, db });
+await app.register(journalsRoutes, { cacheDb, config, db });
 await app.register(settingsRoutes, { db });
 await app.register(searchRoutes, { cacheDb, config });
 

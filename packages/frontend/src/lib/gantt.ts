@@ -12,6 +12,7 @@ import {
   addDaysToDateStr,
   daysBetween,
   localDateStr,
+  withShownDue,
 } from './calendarLayers';
 
 // ── Zoom levels ───────────────────────────────────────────────────────────────
@@ -151,6 +152,16 @@ export type GanttShape =
   | { kind: 'span'; startStr: string; endStr: string; inverted: boolean }
   | { kind: 'milestone'; dateStr: string; anchor: 'dtstart' | 'due' }
   | { kind: 'none' };
+
+/**
+ * The dates the chart places a task by. A recurring task without DUE is charted
+ * at its filled-in due (Task.fallbackDue) only when it has no start: with one it
+ * is a milestone at the start, since a one-day span from the start to a due equal
+ * to it would make a move write that DUE, which RFC 5545 §3.8.2.3 forbids (#65).
+ */
+export function chartedData(task: Task): TaskJson {
+  return task.data.dtstart ? task.data : withShownDue(task);
+}
 
 /**
  * How a task is drawn: both dates give a span (DUE inclusive), exactly one gives
@@ -385,9 +396,12 @@ export function computeRangeSchedule(data: TaskJson, dayA: string, dayB: string)
 /**
  * The task fields after clearing its schedule, or null when there is nothing to
  * clear so the caller can skip a pointless write. Never mutates the input.
+ *
+ * A recurring task can't be unscheduled: with neither date it has nothing to
+ * recur from, and the server would give it today as its due (#62).
  */
 export function computeUnschedule(data: TaskJson): TaskJson | null {
-  if (!data.dtstart && !data.due) return null;
+  if (data.rrule || (!data.dtstart && !data.due)) return null;
   return { ...data, dtstart: null, due: null };
 }
 
@@ -428,4 +442,46 @@ export function flattenGanttRows(
 
   for (const root of roots) walk(root, 0);
   return rows;
+}
+
+// ── Inline add ────────────────────────────────────────────────────────────────
+
+/**
+ * Which list the Gantt's inline Add task row writes to: the first preference that
+ * is still visible, else the first visible list. A hidden list is never chosen —
+ * the task would be created and then never appear in the chart.
+ */
+export function pickQuickAddCollection(
+  preferred: readonly (string | null | undefined)[],
+  visibleUrls: readonly string[],
+): string | null {
+  for (const url of preferred) {
+    if (url && visibleUrls.includes(url)) return url;
+  }
+  return visibleUrls[0] ?? null;
+}
+
+/**
+ * Move tasks added inline to the end of the root list, in the order they were
+ * entered, so they stay beside the input rather than jumping to wherever the
+ * server's sort would put them. Pinned uids that aren't in `roots` (filtered out,
+ * or not yet refetched) are skipped.
+ */
+export function pinRootsLast(roots: Task[], pinnedUids: readonly string[]): Task[] {
+  if (pinnedUids.length === 0) return roots;
+  const pinned = new Set(pinnedUids);
+  const byUid = new Map(roots.filter((t) => pinned.has(t.uid)).map((t) => [t.uid, t]));
+  if (byUid.size === 0) return roots;
+  const tail = pinnedUids.flatMap((uid) => {
+    const task = byUid.get(uid);
+    return task ? [task] : [];
+  });
+  return [...roots.filter((t) => !pinned.has(t.uid)), ...tail];
+}
+
+/** What the Add task row hands the page to create: an undated task with only a title. */
+export interface QuickAddDraft {
+  uid: string;
+  summary: string;
+  collectionUrl: string;
 }

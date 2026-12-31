@@ -77,6 +77,25 @@ export function journalQueryRange(
 }
 
 /**
+ * The due date a task is shown with: its DUE, or for an active recurring task
+ * without one, the date the server fills in (Task.fallbackDue).
+ */
+export function shownDue(task: Task): string | null {
+  return task.data.due ?? task.fallbackDue;
+}
+
+/**
+ * The task's data with its shown due in place of a missing DUE, for the views
+ * that place a task on a date and let it be dragged to another. Dragging picks a
+ * date, so saving it as the DUE is right there. Every other write must send
+ * task.data, or the filled-in date would be saved as the task's DUE.
+ */
+export function withShownDue(task: Task): TaskJson {
+  const due = shownDue(task);
+  return due === task.data.due ? task.data : { ...task.data, due };
+}
+
+/**
  * Map a task to a FullCalendar all-day input per the configured date basis, or
  * null when the task lacks the anchor date(s). CANCELLED tasks are dropped.
  */
@@ -87,7 +106,7 @@ export function taskToFcEvent(
   zone: string = displayZone(),
 ): EventInput | null {
   if (task.data.status === 'CANCELLED') return null;
-  const { dtstart, due } = task.data;
+  const { dtstart, due } = withShownDue(task);
 
   let start: string;
   let end: string | undefined;
@@ -170,6 +189,18 @@ export function computeTaskDrop(
     if (data.due) next.due = applyNewDate(data.due, addDaysToDateStr(dateOnly(data.due), delta));
   }
   return next;
+}
+
+/**
+ * The data a calendar drop on `basis` starts from. A recurring task without DUE
+ * is placed at its filled-in due, but a drop only carries that due into the write
+ * when the task has no start, or when the drop sets the due itself (where it
+ * gives the new due the start's value type). Otherwise a drop by the start would
+ * write the old filled-in due, and one by the span a due equal to the new start,
+ * which RFC 5545 §3.8.2.3 forbids (#65).
+ */
+export function taskDropData(task: Task, basis: CalendarTaskDate): TaskJson {
+  return basis === 'due' || !task.data.dtstart ? withShownDue(task) : task.data;
 }
 
 /** Compute the new journal fields after dragging its tile to `newStart`. */

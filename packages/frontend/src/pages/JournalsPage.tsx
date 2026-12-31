@@ -52,8 +52,9 @@ import {
 } from '../components/ToolbarFilters';
 import { useSettings } from '../contexts/Settings';
 import { useDateFormat } from '../hooks/useDateFormat';
-import { formatShortDate } from '../lib/dateFormat';
+import { formatDateMaybeTime } from '../lib/dateFormat';
 import type { DateFormat } from '../lib/dateFormat';
+import { bulkFailureNote, writeErrorMessage } from '../api/client';
 
 // ── localStorage helpers ──────────────────────────────────────────────────────
 
@@ -90,8 +91,9 @@ function bodyPreview(text: string, maxLen = 80): string {
   return stripped.substring(0, maxLen).trimEnd() + '…';
 }
 
+/** The journal's day, plus its time of day when DTSTART is a DATE-TIME. */
 function formatJournalDate(iso: string | null | undefined, fmt: DateFormat): string {
-  return iso ? formatShortDate(dateOnly(iso, fmt.timeZone), fmt) : '';
+  return iso ? formatDateMaybeTime(iso, fmt) : '';
 }
 
 // ── Timeline grouping ─────────────────────────────────────────────────────────
@@ -1253,6 +1255,8 @@ export default function JournalsPage() {
       setNewJournalDefaultDate(null);
       setSelectedUid(result.uid);
     },
+    onError: (err: unknown) =>
+      showToast(writeErrorMessage(err, 'Failed to create journal. Please try again.')),
   });
 
   const updateMutation = useMutation({
@@ -1261,6 +1265,8 @@ export default function JournalsPage() {
     onSuccess: () => {
       invalidateJournals();
     },
+    onError: (err: unknown) =>
+      showToast(writeErrorMessage(err, 'Failed to save journal. Please try again.')),
   });
 
   const deleteMutation = useMutation({
@@ -1269,6 +1275,8 @@ export default function JournalsPage() {
       invalidateJournals();
       setSelectedUid(null);
     },
+    onError: (err: unknown) =>
+      showToast(writeErrorMessage(err, 'Failed to delete journal. Please try again.')),
   });
 
   const bulkDeleteMutation = useMutation({
@@ -1276,11 +1284,10 @@ export default function JournalsPage() {
       Promise.allSettled(toDelete.map((j) => deleteJournal(j.uid, j.etag))),
     onSuccess: (results) => {
       const ok = results.filter((r) => r.status === 'fulfilled').length;
-      const fail = results.filter((r) => r.status === 'rejected').length;
       setShowBulkDelete(false);
       setSelectedUids(new Set());
       setSelectedUid(null);
-      showToast(`Deleted ${ok} journal${ok !== 1 ? 's' : ''}${fail ? ` (${fail} failed)` : ''}`);
+      showToast(`Deleted ${ok} journal${ok !== 1 ? 's' : ''}${bulkFailureNote(results)}`);
       invalidateJournals();
     },
     onError: () => {
@@ -1305,9 +1312,8 @@ export default function JournalsPage() {
       ),
     onSuccess: (results) => {
       const ok = results.filter((r) => r.status === 'fulfilled').length;
-      const fail = results.filter((r) => r.status === 'rejected').length;
       setShowBulkEdit(false);
-      showToast(`Updated ${ok} journal${ok !== 1 ? 's' : ''}${fail ? ` (${fail} failed)` : ''}`);
+      showToast(`Updated ${ok} journal${ok !== 1 ? 's' : ''}${bulkFailureNote(results)}`);
       invalidateJournals();
     },
     onError: () => {
@@ -1332,9 +1338,8 @@ export default function JournalsPage() {
       ),
     onSuccess: (results) => {
       const ok = results.filter((r) => r.status === 'fulfilled').length;
-      const fail = results.filter((r) => r.status === 'rejected').length;
       setSelectedUids(new Set());
-      showToast(`Moved ${ok} journal${ok !== 1 ? 's' : ''}${fail ? ` (${fail} failed)` : ''}`);
+      showToast(`Moved ${ok} journal${ok !== 1 ? 's' : ''}${bulkFailureNote(results)}`);
       invalidateJournals();
     },
     onError: () => showToast('Bulk move failed.'),
@@ -1347,7 +1352,7 @@ export default function JournalsPage() {
       invalidateJournals();
       setJournalForTagEdit(null);
     },
-    onError: () => showToast('Failed to update tags.'),
+    onError: (err: unknown) => showToast(writeErrorMessage(err, 'Failed to update tags.')),
   });
 
   const singleDeleteMutation = useMutation({
@@ -1357,7 +1362,7 @@ export default function JournalsPage() {
       setJournalForDelete(null);
       if (selectedUid === uid) setSelectedUid(null);
     },
-    onError: () => showToast('Delete failed.'),
+    onError: (err: unknown) => showToast(writeErrorMessage(err, 'Delete failed.')),
   });
 
   // ── Multi-select helpers ──────────────────────────────────────────────────
@@ -1841,7 +1846,7 @@ export default function JournalsPage() {
                   mode="journal"
                   calendars={vjournalCalendars}
                   saving={updateMutation.isPending}
-                  onSave={(uid, data, etag) => updateMutation.mutate({ uid, data, etag })}
+                  onSave={(uid, data, etag) => updateMutation.mutateAsync({ uid, data, etag })}
                   onDelete={(uid, etag) => deleteMutation.mutate({ uid, etag })}
                   onClose={() => setSelectedUid(null)}
                   onConvertToNote={(uid, data, etag) =>
@@ -1891,7 +1896,7 @@ export default function JournalsPage() {
                 mode="journal"
                 calendars={vjournalCalendars}
                 saving={updateMutation.isPending}
-                onSave={(uid, data, etag) => updateMutation.mutate({ uid, data, etag })}
+                onSave={(uid, data, etag) => updateMutation.mutateAsync({ uid, data, etag })}
                 onDelete={(uid, etag) => deleteMutation.mutate({ uid, etag })}
                 onClose={() => setSelectedUid(null)}
                 onConvertToNote={(uid, data, etag) =>

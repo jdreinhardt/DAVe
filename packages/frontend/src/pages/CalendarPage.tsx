@@ -28,11 +28,19 @@ import { cn, buildMapUrl, lightenHex, darkenHex } from '../lib/utils';
 import DateJumpButton, { useDateJumper } from '../components/DateJumper';
 import EventEditForm, { emptyEventJson } from '../components/EventEditForm';
 import TaskEditForm from '../components/TaskEditForm';
-import { taskToFcEvent, journalToFcEvent, computeTaskDrop, computeJournalDrop } from '../lib/calendarLayers';
+import {
+  taskToFcEvent,
+  journalToFcEvent,
+  computeTaskDrop,
+  computeJournalDrop,
+  shownDue,
+  taskDropData,
+} from '../lib/calendarLayers';
 import { dateInZone } from '../lib/timeZone';
 import { AGENDA_VIEW, CUSTOM_VIEWS, restoredCalendarDate } from '../lib/calendarViews';
+import { formatAlarmTrigger, visibleAlarms } from '../lib/alarms';
 import { useHotkey } from '../hooks/useHotkey';
-import { fcTimeFormats, formatDateTime, formatEventTime, formatShortDate, formatTime } from '../lib/dateFormat';
+import { fcTimeFormats, formatEventTime, formatShortDate, formatTime } from '../lib/dateFormat';
 import type { DateFormat } from '../lib/dateFormat';
 import { useDateFormat } from '../hooks/useDateFormat';
 
@@ -52,44 +60,6 @@ const CALENDAR_VIEWS = [
   { type: 'timeGridDay', label: 'Day', Icon: CalendarClock },
   { type: AGENDA_VIEW, label: 'Agenda', Icon: List },
 ] as const;
-
-function formatAlarmTrigger(trigger: string, fmt: DateFormat): string {
-  const negative = trigger.startsWith('-');
-  const raw = negative ? trigger.slice(1) : trigger.startsWith('+') ? trigger.slice(1) : trigger;
-
-  if (!raw.startsWith('P')) {
-    const at = new Date(trigger);
-    return Number.isNaN(at.getTime()) ? trigger : formatDateTime(at, fmt);
-  }
-
-  const match = raw.match(/^P(?:(\d+)W)?(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$/);
-  if (!match) return trigger;
-
-  const totalMinutes =
-    (parseInt(match[1] ?? '0')) * 7 * 24 * 60 +
-    (parseInt(match[2] ?? '0')) * 24 * 60 +
-    (parseInt(match[3] ?? '0')) * 60 +
-    (parseInt(match[4] ?? '0')) +
-    Math.round(parseInt(match[5] ?? '0') / 60);
-
-  if (totalMinutes === 0) return 'At time of event';
-
-  let label: string;
-  if (totalMinutes % (7 * 24 * 60) === 0) {
-    const n = totalMinutes / (7 * 24 * 60);
-    label = `${n} ${n === 1 ? 'week' : 'weeks'}`;
-  } else if (totalMinutes % (24 * 60) === 0) {
-    const n = totalMinutes / (24 * 60);
-    label = `${n} ${n === 1 ? 'day' : 'days'}`;
-  } else if (totalMinutes % 60 === 0) {
-    const n = totalMinutes / 60;
-    label = `${n} ${n === 1 ? 'hour' : 'hours'}`;
-  } else {
-    label = `${totalMinutes} ${totalMinutes === 1 ? 'minute' : 'minutes'}`;
-  }
-
-  return negative ? `${label} before` : `${label} after`;
-}
 
 // ── Timezone helpers ──────────────────────────────────────────────────────────
 
@@ -319,8 +289,14 @@ export default function CalendarPage() {
 
   const taskParams = useMemo<TasksQueryParams>(() => {
     const urls = taskVisibleCalendars.map((c) => c.url);
-    return { collections: urls.length > 0 ? urls.join(',') : undefined, order: 'asc' };
-  }, [taskVisibleCalendars]);
+    // The zone is in the key so a zone change refetches: the server fills in a
+    // dateless recurring task's due from "today" in this zone.
+    return {
+      collections: urls.length > 0 ? urls.join(',') : undefined,
+      order: 'asc',
+      tz: fmt.timeZone,
+    };
+  }, [taskVisibleCalendars, fmt.timeZone]);
 
   const tasksQuery = useQuery({
     // Shares the ['tasks', …] key prefix with the Tasks tab, so task mutations
@@ -693,7 +669,8 @@ export default function CalendarPage() {
     if (arg.event.extendedProps.componentType === 'task') {
       const task = arg.event.extendedProps.task as Task;
       const newStart = (arg.event.startStr as string).substring(0, 10);
-      const data = computeTaskDrop(task.data, calendarTaskDate, newStart);
+      const dropped = taskDropData(task, calendarTaskDate);
+      const data = computeTaskDrop(dropped, calendarTaskDate, newStart);
       if (!data) { arg.revert(); return; } // span task with no anchor date
       updateTaskMutation.mutate({ task, data }, { onError: () => arg.revert() });
       return;
@@ -720,6 +697,9 @@ export default function CalendarPage() {
       start: arg.event.startStr,
       end: arg.event.endStr || arg.event.startStr,
       allDay: arg.event.allDay,
+      // An all-day event dropped into a time slot has no zone of its own yet: give
+      // it the view's, as a new event gets, rather than UTC.
+      tzid: eventData.allDay && !arg.event.allDay ? (eventData.tzid ?? fmt.timeZone) : eventData.tzid,
     };
 
     const isRecurring = !!eventData.recurrenceRule || !!eventData.recurrenceId;
@@ -1336,15 +1316,15 @@ function EventPopup({
           )}
 
           {/* Alarms */}
-          {event.alarms.length > 0 && (
+          {visibleAlarms(event.alarms).length > 0 && (
             <div className="flex items-start gap-2 text-sm">
               <Bell className="h-3.5 w-3.5 shrink-0 mt-0.5 text-muted-foreground" />
               <div className="space-y-0.5">
-                {event.alarms.map((alarm, i) => (
+                {visibleAlarms(event.alarms).map((alarm, i) => (
                   // Index key: read-only popover list, never reordered.
                   // eslint-disable-next-line @eslint-react/no-array-index-key
                   <div key={i} className="text-muted-foreground">
-                    {formatAlarmTrigger(alarm.trigger, fmt)}
+                    {formatAlarmTrigger(alarm.trigger, fmt, alarm.related, 'event', event.allDay)}
                   </div>
                 ))}
               </div>
@@ -1435,6 +1415,7 @@ function TaskPopup({
 }) {
   const fmt = useDateFormat();
   const t = task.data;
+  const due = shownDue(task);
   const accent = calendar ? lightenHex(calendar.color) : '#6C757D';
   const status = taskStatusStyle(t.status);
   const done = t.status === 'COMPLETED';
@@ -1489,10 +1470,10 @@ function TaskPopup({
           </div>
 
           {/* Due */}
-          {t.due && (
+          {due && (
             <div className="flex items-center gap-2 text-sm">
               <Clock className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-              <span>Due {formatTaskDate(t.due, fmt)}</span>
+              <span>Due {formatTaskDate(due, fmt)}</span>
             </div>
           )}
 

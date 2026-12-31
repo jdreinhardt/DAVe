@@ -11,6 +11,9 @@ import {
   journalToFcEvent,
   computeTaskDrop,
   computeJournalDrop,
+  shownDue,
+  withShownDue,
+  taskDropData,
 } from '../lib/calendarLayers';
 
 // ── Fixtures ──────────────────────────────────────────────────────────────────
@@ -36,13 +39,14 @@ function makeTaskData(partial: Partial<TaskJson> = {}): TaskJson {
   };
 }
 
-function makeTask(partial: Partial<TaskJson> = {}): Task {
+function makeTask(partial: Partial<TaskJson> = {}, fallbackDue: string | null = null): Task {
   return {
     uid: 'task-1',
     etag: '"etag"',
     collectionUrl: 'https://dav.test/cal/work/',
     collectionId: 'work',
     data: makeTaskData(partial),
+    fallbackDue,
   };
 }
 
@@ -212,6 +216,40 @@ describe('taskToFcEvent', () => {
     const ev = taskToFcEvent(makeTask({ summary: '', due: '2024-01-15' }), '#abc', 'due');
     expect(ev?.title).toBe('(No title)');
   });
+
+  it('places a recurring task without a DUE on its filled-in due', () => {
+    const task = makeTask({ rrule: 'FREQ=DAILY', due: null }, '2024-01-15');
+    expect(taskToFcEvent(task, '#abc', 'due')?.start).toBe('2024-01-15');
+    expect(taskToFcEvent(task, '#abc', 'span')?.start).toBe('2024-01-15');
+  });
+});
+
+// ── shownDue / withShownDue ──────────────────────────────────────────────────
+
+describe('shownDue', () => {
+  it('is the DUE when there is one, else the filled-in due', () => {
+    expect(shownDue(makeTask({ due: '2024-01-15' }, null))).toBe('2024-01-15');
+    expect(shownDue(makeTask({ due: null }, '2024-01-20'))).toBe('2024-01-20');
+    expect(shownDue(makeTask({ due: null }, null))).toBeNull();
+  });
+
+  // An optimistic write replaces data but keeps the old fallbackDue; the new DUE wins.
+  it('prefers a DUE over a stale filled-in due', () => {
+    expect(shownDue(makeTask({ due: '2024-02-01' }, '2024-01-20'))).toBe('2024-02-01');
+  });
+});
+
+describe('withShownDue', () => {
+  it('fills a missing DUE with the filled-in due, leaving task.data alone', () => {
+    const task = makeTask({ due: null }, '2024-01-20');
+    expect(withShownDue(task).due).toBe('2024-01-20');
+    expect(task.data.due).toBeNull();
+  });
+
+  it('is task.data itself when nothing is filled in', () => {
+    const task = makeTask({ due: '2024-01-15' }, null);
+    expect(withShownDue(task)).toBe(task.data);
+  });
 });
 
 // ── journalToFcEvent ─────────────────────────────────────────────────────────
@@ -237,6 +275,14 @@ describe('journalToFcEvent', () => {
 // ── computeTaskDrop ──────────────────────────────────────────────────────────
 
 describe('computeTaskDrop', () => {
+  // The filled-in due of a timed start is that start: a drag keeps its time.
+  it('dragging a task shown by its filled-in due writes that due on the new day', () => {
+    const task = makeTask(
+      { rrule: 'FREQ=DAILY', dtstart: '2024-01-10T14:00:00', due: null },
+      '2024-01-10T14:00:00',
+    );
+    expect(computeTaskDrop(withShownDue(task), 'due', '2024-02-20')!.due).toBe('2024-02-20T14:00:00');
+  });
   it("basis 'due' sets the due date, preserving time-of-day", () => {
     expect(computeTaskDrop(makeTaskData({ due: '2024-01-15' }), 'due', '2024-02-20')!.due).toBe('2024-02-20');
     expect(computeTaskDrop(makeTaskData({ due: '2024-01-15T14:00:00' }), 'due', '2024-02-20')!.due)
@@ -278,6 +324,33 @@ describe('computeTaskDrop', () => {
     const input = makeTaskData({ due: '2024-01-15' });
     computeTaskDrop(input, 'due', '2024-02-20');
     expect(input.due).toBe('2024-01-15');
+  });
+});
+
+describe('taskDropData', () => {
+  // A recurring task with a start and no due, placed at its start (#65).
+  const START = '2024-01-10T14:00:00';
+  const startOnly = () => makeTask({ rrule: 'FREQ=WEEKLY', dtstart: START, due: null }, START);
+
+  it('a drop by start or span moves the start and adds no due', () => {
+    for (const basis of ['dtstart', 'span'] as const) {
+      const next = computeTaskDrop(taskDropData(startOnly(), basis), basis, '2024-01-12')!;
+      expect(next.dtstart).toBe('2024-01-12T14:00:00');
+      expect(next.due).toBeNull();
+    }
+  });
+
+  it('a drop by due sets a due of the start\'s value type', () => {
+    const next = computeTaskDrop(taskDropData(startOnly(), 'due'), 'due', '2024-01-12')!;
+    expect(next.dtstart).toBe('2024-01-10T14:00:00');
+    expect(next.due).toBe('2024-01-12T14:00:00');
+  });
+
+  it('a task with no dates moves by its filled-in due on any basis', () => {
+    const undated = makeTask({ rrule: 'FREQ=WEEKLY' }, '2024-01-10');
+    expect(computeTaskDrop(taskDropData(undated, 'span'), 'span', '2024-01-12')!.due).toBe(
+      '2024-01-12',
+    );
   });
 });
 

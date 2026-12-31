@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { makeCacheDb } from './helpers.js';
-import type { CacheDbInstance } from '../db/cache.js';
+import { applySchema, CACHE_VERSION, type CacheDbInstance } from '../db/cache.js';
+import { markCollectionSeeded, upsertCollectionSync } from '../db/cacheOps.js';
 
 let db: CacheDbInstance;
 
@@ -119,5 +120,46 @@ describe('cache schema', () => {
 
     insert();
     expect(insert).toThrow();
+  });
+});
+
+describe('cache version', () => {
+  const fill = () => {
+    db.prepare(
+      `
+      INSERT INTO entries
+        (user_id, collection_url, object_url, component_type, uid, etag,
+         summary, description, dtstart_present, raw_ics, last_synced_at)
+      VALUES ('u1', 'http://x/cal/', 'http://x/cal/a.ics', 'VTODO', 'uid-a', '"e"',
+              'old row', '', 0, 'BEGIN:VCALENDAR', 0)
+    `,
+    ).run();
+    upsertCollectionSync(db, 'u1', 'http://x/cal/', 'token-1');
+    markCollectionSeeded(db, 'u1', 'http://x/cal/', 'VTODO');
+  };
+  const count = (table: string) =>
+    (db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n: number }).n;
+  const version = () =>
+    (db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version;
+
+  // Sync re-parses an object only when its ETag changes, so rows parsed by an
+  // older build would otherwise keep their old dates until the task is edited.
+  it('a cache from an older build is emptied, sync state included, so it re-seeds', () => {
+    fill();
+    db.exec('PRAGMA user_version = 0');
+    applySchema(db);
+    expect(count('entries')).toBe(0);
+    expect(count('collection_sync')).toBe(0);
+    expect(count('collection_seeded')).toBe(0);
+    expect(db.prepare("SELECT rowid FROM entries_fts WHERE summary MATCH 'old'").all()).toEqual([]);
+    expect(version()).toBe(CACHE_VERSION);
+  });
+
+  it('a cache at the current version is kept on restart', () => {
+    fill();
+    applySchema(db);
+    expect(count('entries')).toBe(1);
+    expect(count('collection_sync')).toBe(1);
+    expect(count('collection_seeded')).toBe(1);
   });
 });

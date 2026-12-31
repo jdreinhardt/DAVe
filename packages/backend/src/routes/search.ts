@@ -4,8 +4,13 @@ import type { Config } from '../config.js';
 import type { GlobalSearchResult, GlobalSearchResponse } from '@dave/shared';
 import { requireAuth } from '../plugins/session.js';
 import { listCalendars, fetchEventsForSearch } from '../lib/dav.js';
-import { parseIcalEvents } from '../lib/ical.js';
-import { collectionIdFromUrl, msToIso, buildFtsQuery } from '../lib/routeUtils.js';
+import {
+  parseDateStringsFromIcs,
+  parseDtstartFromVJournalIcs,
+  parseIcalEvents,
+  parseRruleFromIcs,
+} from '../lib/ical.js';
+import { collectionIdFromUrl, msToIso, buildFtsQuery, recurringFallbackDue } from '../lib/routeUtils.js';
 
 type SqlValue = string | number | null;
 
@@ -20,8 +25,10 @@ interface CacheRow {
   collection_url: string;
   summary: string;
   description: string;
+  status: string | null;
   dtstart: number | null;
   due: number | null;
+  raw_ics: string | null;
 }
 
 interface CategoryRow {
@@ -55,7 +62,8 @@ function queryCacheEntries(
   values.push(ftsQ, ...words);
 
   const sql = `
-    SELECT e.id, e.uid, e.collection_url, e.summary, e.description, e.dtstart, e.due
+    SELECT e.id, e.uid, e.collection_url, e.summary, e.description, e.status, e.dtstart, e.due,
+           e.raw_ics
     FROM entries e
     WHERE ${clauses.join(' AND ')}
     ORDER BY e.last_modified DESC NULLS LAST
@@ -92,10 +100,40 @@ function rowToResult(
     summary: row.summary,
     snippet: snippet(row.description),
     categories: categories.get(row.id) ?? [],
-    date: type === 'task' ? msToIso(row.due) : msToIso(row.dtstart),
+    date: resultDate(row, type),
     collectionId,
     collectionUrl: row.collection_url,
   };
+}
+
+/**
+ * The result's date as the task and journal routes give it: "YYYY-MM-DD" for a
+ * DATE, an ISO instant for a DATE-TIME. The cache keeps both as UTC ms, so a DATE
+ * sent as msToIso was an instant at UTC midnight, the previous day west of UTC.
+ */
+function resultDate(row: CacheRow, type: GlobalSearchResult['type']): string | null {
+  // A note is a VJOURNAL without DTSTART, so there is nothing to parse.
+  if (type === 'note') return null;
+  if (type === 'task') return taskResultDate(row);
+  return parseDtstartFromVJournalIcs(row.raw_ics) ?? msToIso(row.dtstart);
+}
+
+/**
+ * A task's DUE, or for an active recurring task without one, its start: the due
+ * the task list shows it with. A task with neither date gets none, where the list
+ * shows today: in search results that would read as a real due date (#46).
+ */
+function taskResultDate(row: CacheRow): string | null {
+  const dates = parseDateStringsFromIcs(row.raw_ics);
+  const due = dates.due ?? msToIso(row.due);
+  if (due) return due;
+  const data = {
+    rrule: parseRruleFromIcs(row.raw_ics),
+    status: row.status,
+    dtstart: dates.dtstart ?? msToIso(row.dtstart),
+    due,
+  };
+  return recurringFallbackDue(data, null);
 }
 
 function matchesQuery(text: string, q: string): boolean {

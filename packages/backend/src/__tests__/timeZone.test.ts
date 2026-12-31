@@ -5,6 +5,7 @@ import {
   dateInZone,
   addDays,
   startOfDayInZone,
+  wallTimeToMs,
   dueFilterWindow,
 } from '../lib/timeZone.js';
 
@@ -51,6 +52,20 @@ describe('day arithmetic', () => {
     expect(startOfDayInZone('2027-11-07', 'America/New_York')).toBe(
       Date.parse('2027-11-07T04:00:00Z'),
     );
+  });
+
+  it('turns a wall-clock time into an instant, either side of DST', () => {
+    const at = (month: number, hour: number) => ({
+      year: 2026,
+      month,
+      day: 15,
+      hour,
+      minute: 30,
+      second: 0,
+    });
+    expect(wallTimeToMs(at(7, 13), 'Europe/Berlin')).toBe(Date.parse('2026-07-15T11:30:00Z'));
+    expect(wallTimeToMs(at(1, 13), 'Europe/Berlin')).toBe(Date.parse('2026-01-15T12:30:00Z'));
+    expect(wallTimeToMs(at(7, 13), 'UTC')).toBe(Date.parse('2026-07-15T13:30:00Z'));
   });
 
   it('starts the day at the transition when DST skips midnight', () => {

@@ -21,7 +21,10 @@ import {
   computeScheduleDrop,
   computeRangeSchedule,
   computeUnschedule,
+  chartedData,
   flattenGanttRows,
+  pickQuickAddCollection,
+  pinRootsLast,
 } from '../lib/gantt';
 
 // ── Fixtures ──────────────────────────────────────────────────────────────────
@@ -54,6 +57,7 @@ function makeTask(uid: string, partial: Partial<TaskJson> = {}): Task {
     collectionUrl: 'https://dav.test/cal/work/',
     collectionId: 'work',
     data: makeTaskData({ uid, ...partial }),
+    fallbackDue: null,
   };
 }
 
@@ -510,6 +514,29 @@ describe('computeScheduleDrop', () => {
 
 // ── flattenGanttRows ──────────────────────────────────────────────────────────
 
+describe('chartedData', () => {
+  const recurring = (partial: Partial<TaskJson>, fallbackDue: string | null): Task => ({
+    ...makeTask('r1', { rrule: 'FREQ=WEEKLY', ...partial }),
+    fallbackDue,
+  });
+
+  // A span from the start to a due equal to it would write DUE = DTSTART on a
+  // move, which RFC 5545 §3.8.2.3 forbids (#65).
+  it('charts a recurring task with a start and no due as a milestone at the start', () => {
+    const task = recurring({ dtstart: '2026-06-15' }, '2026-06-15');
+    const data = chartedData(task);
+    expect(taskGanttShape(data)).toMatchObject({ kind: 'milestone', anchor: 'dtstart' });
+    const moved = computeBarDrag(data, 'milestone', 2)!;
+    expect(moved.dtstart).toBe('2026-06-17');
+    expect(moved.due).toBeNull();
+  });
+
+  it('charts a recurring task with no dates at its filled-in due', () => {
+    const data = chartedData(recurring({}, '2026-06-15'));
+    expect(taskGanttShape(data)).toMatchObject({ kind: 'milestone', anchor: 'due' });
+  });
+});
+
 describe('computeUnschedule', () => {
   it('clears both dates of a span', () => {
     const next = computeUnschedule(makeTaskData({ dtstart: '2026-06-15', due: '2026-06-18' }))!;
@@ -527,13 +554,19 @@ describe('computeUnschedule', () => {
     expect(computeUnschedule(makeTaskData())).toBeNull();
   });
 
+  // Undated, it would have nothing to recur from (#62).
+  it('returns null for a recurring task', () => {
+    const data = makeTaskData({ dtstart: '2026-06-15', due: '2026-06-18', rrule: 'FREQ=WEEKLY' });
+    expect(computeUnschedule(data)).toBeNull();
+  });
+
   it('leaves every other field alone', () => {
     const data = makeTaskData({
       dtstart: '2026-06-15', due: '2026-06-18', summary: 'Keep me',
-      categories: ['work'], rrule: 'FREQ=WEEKLY', percentComplete: 40,
+      categories: ['work'], priority: 3, percentComplete: 40,
     });
     expect(computeUnschedule(data)).toMatchObject({
-      summary: 'Keep me', categories: ['work'], rrule: 'FREQ=WEEKLY', percentComplete: 40,
+      summary: 'Keep me', categories: ['work'], priority: 3, percentComplete: 40,
     });
   });
 
@@ -592,5 +625,50 @@ describe('flattenGanttRows', () => {
   it('puts a task whose parent was filtered out at depth 0', () => {
     const rows = flattenGanttRows([a, c], childrenOf, new Set(['a']));
     expect(rows.map((r) => [r.task.uid, r.depth])).toEqual([['a', 0], ['c', 0]]);
+  });
+});
+
+describe('pickQuickAddCollection', () => {
+  const work = 'https://dav.test/cal/work/';
+  const home = 'https://dav.test/cal/home/';
+  const hidden = 'https://dav.test/cal/hidden/';
+
+  it('uses the first preference that is visible', () => {
+    expect(pickQuickAddCollection([home, work], [work, home])).toBe(home);
+  });
+
+  it('skips a preferred list that is hidden', () => {
+    expect(pickQuickAddCollection([hidden, home], [work, home])).toBe(home);
+  });
+
+  it('falls back to the first visible list', () => {
+    expect(pickQuickAddCollection([hidden, null, undefined, ''], [work, home])).toBe(work);
+  });
+
+  it('returns null when no list is visible', () => {
+    expect(pickQuickAddCollection([work], [])).toBeNull();
+  });
+});
+
+describe('pinRootsLast', () => {
+  const a = makeTask('a');
+  const b = makeTask('b');
+  const c = makeTask('c');
+  const d = makeTask('d');
+
+  it('returns the roots unchanged when nothing is pinned', () => {
+    const roots = [a, b, c];
+    expect(pinRootsLast(roots, [])).toBe(roots);
+  });
+
+  it('moves pinned tasks to the end in the order they were added', () => {
+    // The server sorted c before a; entry order was a, then c.
+    expect(pinRootsLast([c, b, a, d], ['a', 'c']).map((t) => t.uid)).toEqual(['b', 'd', 'a', 'c']);
+  });
+
+  it('skips pinned uids that are not in the list', () => {
+    expect(pinRootsLast([a, b], ['gone', 'a']).map((t) => t.uid)).toEqual(['b', 'a']);
+    const roots = [a, b];
+    expect(pinRootsLast(roots, ['gone'])).toBe(roots);
   });
 });

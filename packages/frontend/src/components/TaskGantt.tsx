@@ -6,9 +6,10 @@ import {
   ChevronRight,
   PanelLeftClose,
   PanelLeftOpen,
+  Plus,
   Repeat,
 } from 'lucide-react';
-import type { Task, TaskJson } from '@dave/shared';
+import type { Calendar, Task, TaskJson } from '@dave/shared';
 import { cn } from '../lib/utils';
 import { useIsMobile } from '../hooks/useIsMobile';
 import { useDateFormat } from '../hooks/useDateFormat';
@@ -34,8 +35,20 @@ import {
   computeBarDrag,
   computeScheduleDrop,
   computeRangeSchedule,
+  computeUnschedule,
+  chartedData,
+  pickQuickAddCollection,
+  pinRootsLast,
 } from '../lib/gantt';
-import type { GanttZoom, GanttWindow, GanttRow, BarLayout, GanttShape, DragMode } from '../lib/gantt';
+import type {
+  GanttZoom,
+  GanttWindow,
+  GanttRow,
+  BarLayout,
+  GanttShape,
+  DragMode,
+  QuickAddDraft,
+} from '../lib/gantt';
 import { addDaysToDateStr } from '../lib/calendarLayers';
 
 /** Same wire format the kanban board uses, so a task can be dragged from either. */
@@ -87,7 +100,34 @@ interface TaskGanttProps {
       hotkey take the same path, toast included. */
   onUnschedule: (task: Task) => void;
   dragEnabled: boolean;
+  /** Visible task lists the Add task row can write to. Empty hides the row. */
+  quickAddCollections: Calendar[];
+  /** The list the Add task row starts on while it's visible: the last one written to. */
+  quickAddDefaultUrl: string | null;
+  /** Create an undated task. Resolves false if the write failed; the page reports it. */
+  onQuickAdd: (draft: QuickAddDraft) => Promise<boolean>;
 }
+
+/**
+ * The Add task row's state. Held by TaskGantt rather than the row because the row
+ * remounts when the empty state gives way to the chart, which happens on exactly
+ * the first add — losing the field there would end the run of entries.
+ */
+interface AddRowState {
+  editing: boolean;
+  title: string;
+  /** The list picked in the row, if any; it outlives the field opening and closing. */
+  chosenUrl: string | null;
+  /** Set by Escape so keyboard focus lands back on the button rather than the page. */
+  focusButton: boolean;
+}
+
+const CLOSED_ADD_ROW: AddRowState = {
+  editing: false,
+  title: '',
+  chosenUrl: null,
+  focusButton: false,
+};
 
 // ── Sub-components ────────────────────────────────────────────────────────────
 
@@ -152,6 +192,144 @@ function GanttHeaderBands({
           {cell.label}
         </div>
       ))}
+    </div>
+  );
+}
+
+/** Mounting with focus nowhere means the field was just opened, or it moved and took focus with it. */
+function focusIfOrphaned(el: HTMLInputElement | null) {
+  if (el && (document.activeElement === null || document.activeElement === document.body))
+    el.focus();
+}
+
+function GanttAddTaskRow({
+  state,
+  setState,
+  collections,
+  defaultUrl,
+  colorOf,
+  onAdd,
+  compact,
+}: {
+  state: AddRowState;
+  setState: React.Dispatch<React.SetStateAction<AddRowState>>;
+  collections: Calendar[];
+  defaultUrl: string | null;
+  colorOf: (collectionUrl: string) => string;
+  onAdd: (summary: string, collectionUrl: string) => Promise<boolean>;
+  /** Without the task column the row sits among the timeline's smaller labels; match them. */
+  compact: boolean;
+}) {
+  const textSize = compact ? 'text-xs' : 'text-sm';
+  const rowRef = useRef<HTMLDivElement>(null);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const urls = useMemo(() => collections.map((c) => c.url), [collections]);
+  const collectionUrl = pickQuickAddCollection([state.chosenUrl, defaultUrl], urls);
+
+  useEffect(() => {
+    if (!state.editing && state.focusButton) buttonRef.current?.focus();
+  }, [state.editing, state.focusButton]);
+
+  if (!collectionUrl) return null;
+
+  const submit = () => {
+    const summary = state.title.trim();
+    if (!summary) return;
+    setState((s) => ({ ...s, title: '' }));
+    void onAdd(summary, collectionUrl).then((ok) => {
+      // Hand the title back so a failed write doesn't lose it, unless the next
+      // one is already being typed.
+      if (!ok) setState((s) => ({ ...s, editing: true, title: s.title || summary }));
+    });
+  };
+
+  if (!state.editing) {
+    return (
+      <button
+        ref={buttonRef}
+        type="button"
+        onClick={() => setState((s) => ({ ...s, editing: true, focusButton: false }))}
+        data-testid="gantt-add-task"
+        // An inset ring, not the browser's outline: around a full-width row the
+        // default outline reads as a large box after Escape returns focus here.
+        className={cn(
+          'flex h-full w-full items-center gap-1.5 px-2 text-muted-foreground hover:bg-muted/50 hover:text-foreground',
+          'focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring',
+          textSize,
+        )}
+      >
+        <Plus className="h-3.5 w-3.5 shrink-0" />
+        Add task
+      </button>
+    );
+  }
+
+  const collection = collections.find((c) => c.url === collectionUrl);
+  return (
+    <div
+      ref={rowRef}
+      className="flex h-full items-center gap-1.5 px-2"
+      onBlur={(e) => {
+        // Moving between the field and the list picker isn't leaving the row.
+        if (rowRef.current?.contains(e.relatedTarget as Node | null)) return;
+        // A typed title is kept rather than saved or thrown away.
+        if (!state.title.trim()) setState((s) => ({ ...s, editing: false, title: '' }));
+      }}
+    >
+      {collections.length > 1 ? (
+        // A colour dot over an invisible native select: the row is too narrow for
+        // list names, and the native control keeps it keyboard- and touch-friendly.
+        <span
+          className="relative flex h-5 w-5 shrink-0 items-center justify-center rounded hover:bg-muted focus-within:ring-1 focus-within:ring-primary"
+          title={`List: ${collection?.displayName ?? ''}`}
+        >
+          <span
+            className="h-2.5 w-2.5 rounded-full"
+            style={{ backgroundColor: colorOf(collectionUrl) }}
+          />
+          <select
+            aria-label="List"
+            data-testid="gantt-add-task-list"
+            value={collectionUrl}
+            onChange={(e) => setState((s) => ({ ...s, chosenUrl: e.target.value }))}
+            className="absolute inset-0 cursor-pointer opacity-0"
+          >
+            {collections.map((c) => (
+              <option key={c.url} value={c.url}>
+                {c.displayName}
+              </option>
+            ))}
+          </select>
+        </span>
+      ) : (
+        <Plus className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+      )}
+      <input
+        ref={focusIfOrphaned}
+        type="text"
+        aria-label="New task title"
+        placeholder="Task title"
+        data-testid="gantt-add-task-input"
+        value={state.title}
+        onChange={(e) => setState((s) => ({ ...s, title: e.target.value }))}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') {
+            // Enter also confirms an IME composition; that one isn't a submit.
+            if (e.nativeEvent.isComposing) return;
+            e.preventDefault();
+            submit();
+          } else if (e.key === 'Escape') {
+            // Stopped here so no page-level Escape handler also acts on it.
+            e.preventDefault();
+            e.stopPropagation();
+            setState((s) => ({ ...s, editing: false, title: '', focusButton: true }));
+          }
+        }}
+        className={cn(
+          'min-w-0 flex-1 bg-transparent outline-none placeholder:text-muted-foreground',
+          textSize,
+        )}
+      />
     </div>
   );
 }
@@ -222,10 +400,11 @@ function GanttSidebarRow({
       {isOrphan && <span className="shrink-0 text-xs text-muted-foreground">↑</span>}
       {/* The two states share this slot and are mutually exclusive: an undated row
           says so, a dated one offers to become undated. A slashed *calendar* rather
-          than an ✕ so it reads as "clear the dates", not "delete the task". */}
+          than an ✕ so it reads as "clear the dates", not "delete the task". A
+          recurring task is never unscheduled (computeUnschedule), so it gets neither. */}
       {isUnscheduled ? (
         <span className="ml-auto shrink-0 text-[10px] text-muted-foreground">Unscheduled</span>
-      ) : (
+      ) : computeUnschedule(task.data) ? (
         <button
           type="button"
           onClick={(e) => {
@@ -244,7 +423,7 @@ function GanttSidebarRow({
         >
           <CalendarOff className="h-3.5 w-3.5" />
         </button>
-      )}
+      ) : null}
     </div>
   );
 }
@@ -456,6 +635,9 @@ export default function TaskGantt({
   onCommitDates,
   onUnschedule,
   dragEnabled,
+  quickAddCollections,
+  quickAddDefaultUrl,
+  onQuickAdd,
 }: TaskGanttProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
@@ -474,7 +656,28 @@ export default function TaskGantt({
   const { firstDay, timeZone } = useDateFormat();
   const todayStr = useMemo(() => localTodayStr(new Date(), timeZone), [timeZone]);
   const win = useMemo(() => computeWindow(todayStr, zoom, page, firstDay), [todayStr, zoom, page, firstDay]);
-  const rows = useMemo(() => flattenGanttRows(roots, childrenOf, collapsed), [roots, childrenOf, collapsed]);
+  // Tasks added from the Add task row, in entry order. Kept at the bottom beside
+  // the row until the Gantt unmounts, rather than jumping to their sorted place.
+  const [pinnedUids, setPinnedUids] = useState<string[]>([]);
+  const [addRow, setAddRow] = useState<AddRowState>(CLOSED_ADD_ROW);
+  const rows = useMemo(
+    () => flattenGanttRows(pinRootsLast(roots, pinnedUids), childrenOf, collapsed),
+    [roots, pinnedUids, childrenOf, collapsed],
+  );
+
+  // When the task column is closed (the default on phones), the Add task row
+  // spans the visible width instead, so it needs to know what that is.
+  const [viewportW, setViewportW] = useState(0);
+  const isEmpty = rows.length === 0;
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const measure = () => setViewportW(el.clientWidth);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [isEmpty]);
 
   const sidebarW = sidebarOpen ? SIDEBAR_W : 0;
   const todayOffset = todayX(win, todayStr);
@@ -581,7 +784,7 @@ export default function TaskGantt({
       // nothing to undo here beyond clearing our own state.
       if (!drag || !drag.moved || drag.deltaDays === 0) return;
       suppressClickRef.current = true;
-      const next = computeBarDrag(task.data, drag.mode, drag.deltaDays);
+      const next = computeBarDrag(chartedData(task), drag.mode, drag.deltaDays);
       if (next) onCommitDates(task, next);
     },
     [endDrag, onCommitDates],
@@ -734,15 +937,49 @@ export default function TaskGantt({
     [onZoomChange],
   );
 
+  const handleQuickAdd = useCallback(
+    async (summary: string, collectionUrl: string) => {
+      // The uid is minted here, not by the server, so the row is pinned in the
+      // order it was entered even when several writes are in flight at once.
+      const uid = crypto.randomUUID();
+      setPinnedUids((prev) => [...prev, uid]);
+      const ok = await onQuickAdd({ uid, summary, collectionUrl });
+      if (!ok) setPinnedUids((prev) => prev.filter((u) => u !== uid));
+      return ok;
+    },
+    [onQuickAdd],
+  );
+
   const offWindowCount = useMemo(
-    () => rows.filter((r) => layoutBar(win, taskGanttShape(r.task.data))?.offWindow).length,
+    () => rows.filter((r) => layoutBar(win, taskGanttShape(chartedData(r.task)))?.offWindow).length,
     [rows, win],
   );
 
-  if (rows.length === 0) {
+  const addTaskRow = (
+    <GanttAddTaskRow
+      state={addRow}
+      setState={setAddRow}
+      collections={quickAddCollections}
+      defaultUrl={quickAddDefaultUrl}
+      colorOf={(url) => hex6(collectionColorMap.get(url) ?? DEFAULT_COLOR)}
+      onAdd={handleQuickAdd}
+      compact={!isEmpty && !sidebarOpen}
+    />
+  );
+  const canAdd = quickAddCollections.length > 0;
+
+  if (isEmpty) {
     return (
-      <div className="flex h-full items-center justify-center p-4 text-sm text-muted-foreground">
-        No tasks to chart.
+      <div className="flex h-full flex-col items-center justify-center gap-3 p-4">
+        <p className="text-sm text-muted-foreground">No tasks to chart.</p>
+        {canAdd && (
+          <div
+            className="w-full max-w-xs rounded-md border border-border"
+            style={{ height: ROW_H }}
+          >
+            {addTaskRow}
+          </div>
+        )}
       </div>
     );
   }
@@ -821,7 +1058,7 @@ export default function TaskGantt({
                 style={{ width: SIDEBAR_W }}
               >
                 {rows.map((row) => {
-                  const unscheduled = taskGanttShape(row.task.data).kind === 'none';
+                  const unscheduled = taskGanttShape(chartedData(row.task)).kind === 'none';
                   return (
                     <div key={row.task.uid} style={{ height: ROW_H }}>
                       <GanttSidebarRow
@@ -886,7 +1123,7 @@ export default function TaskGantt({
               )}
 
               {rows.map((row) => {
-                const shape = taskGanttShape(row.task.data);
+                const shape = taskGanttShape(chartedData(row.task));
                 const bar = layoutBar(win, shape);
                 const drag = activeDrag?.uid === row.task.uid ? activeDrag : null;
                 const sweep = rangeDrag?.uid === row.task.uid ? rangeDrag : null;
@@ -919,6 +1156,20 @@ export default function TaskGantt({
                         }}
                       />
                     )}
+                    {!sidebarOpen && shape.kind === 'none' && (
+                      // With the task column hidden (the default on phones) an
+                      // undated row would otherwise be blank, including one just
+                      // added from the Add task row.
+                      <div className="pointer-events-none flex h-full items-center">
+                        <span
+                          data-testid="gantt-unscheduled-label"
+                          className="sticky left-0 truncate px-2 text-xs italic text-muted-foreground"
+                          style={{ maxWidth: viewportW || undefined }}
+                        >
+                          {row.task.data.summary || '(No title)'}
+                        </span>
+                      </div>
+                    )}
                     {bar && (
                       <GanttBar
                         task={row.task}
@@ -940,6 +1191,22 @@ export default function TaskGantt({
               })}
             </div>
           </div>
+
+          {/* Add task row. Sticky so it stays in view however far the timeline
+              is scrolled; as wide as the task column, or the viewport without one. */}
+          {canAdd && (
+            <div className="border-b border-border/50" style={{ height: ROW_H }}>
+              <div
+                className={cn(
+                  'sticky left-0 z-10 h-full bg-background',
+                  sidebarOpen && 'border-r border-border',
+                )}
+                style={{ width: sidebarOpen ? SIDEBAR_W : viewportW || '100%' }}
+              >
+                {addTaskRow}
+              </div>
+            </div>
+          )}
         </div>
       </div>
     </div>
