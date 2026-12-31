@@ -4,7 +4,7 @@ import type { DateFormat } from './dateFormat';
 
 // Alarm editing shared by the event and task forms. The forms can create and edit
 // "N units before the start" alarms, and on a task "N units before the due date"
-// (on an all-day task, "a time on a day near the due date").
+// (on an all-day task or event, a time on a day near the date it counts from).
 // Anything else the server returned (an absolute trigger, a compound duration like
 // -PT1H30M) is kept as it came and shown read-only, so saving the form writes its
 // trigger, action and description back unchanged. A NONE alarm (another client's
@@ -113,12 +113,31 @@ export function dayTimeToTiming(day: number, time: string): Timing {
   return { n: abs, unit: 'minutes', before };
 }
 
-/** A day relative to an all-day date: "day of", "day before", "2 days before", "day after". */
-export function allDayDayLabel(day: number): string {
-  if (day === 0) return 'day of';
+/**
+ * A day relative to an all-day date: "day of", "day before", "2 days before",
+ * "day after". An event's reminder names no date after it, so its own day is
+ * "on the day".
+ */
+export function allDayDayLabel(day: number, item: 'event' | 'task' = 'task'): string {
+  if (day === 0) return item === 'event' ? 'on the day' : 'day of';
   const n = Math.abs(day);
   const side = day < 0 ? 'before' : 'after';
   return n === 1 ? `day ${side}` : `${n} days ${side}`;
+}
+
+/**
+ * Is a reminder counting from `related` shown and edited as a time on a day? On
+ * an all-day task both dates are days. On an all-day event only the start is:
+ * DTEND is the midnight after the last day, so "09:00 day of end" would name the
+ * wrong day, and an end-relative reminder (which DAVe never creates) keeps its
+ * duration label.
+ */
+export function showsAsDayTime(
+  allDay: boolean,
+  related: AlarmAnchor | undefined,
+  item: 'event' | 'task',
+): boolean {
+  return allDay && (item === 'task' || related !== 'END');
 }
 
 /** The days the all-day editor offers: the day of through a week before, plus the current one. */
@@ -311,8 +330,9 @@ export function isAbsoluteTrigger(trigger: string): boolean {
  * A human label for any trigger: "15 minutes before", "1 hour before end", or the
  * date and time of an absolute one. A task's label always names the date it
  * counts from ("before due", "before start"), since a task may have either.
- * Counting from an all-day date (`allDay`), a relative trigger reads as the time
- * it fires: "9:00 AM day of due", "21:00 day before due".
+ * Counting from an all-day date (`allDay`; see `showsAsDayTime`), a relative
+ * trigger reads as the time it fires: "9:00 AM day of due", "21:00 day before
+ * due", or on an event "9:00 AM on the day".
  * Falls back to the raw text for a value it can't read rather than throwing
  * (formatting an Invalid Date throws a RangeError).
  */
@@ -341,10 +361,10 @@ export function formatAlarmTrigger(
     Math.round(parseInt(match[5] ?? '0') / 60);
 
   const end = related === 'END';
-  if (allDay) {
+  if (showsAsDayTime(allDay, related, item)) {
     const { day, time } = minutesToDayTime(negative ? -totalMinutes : totalMinutes);
     const anchor = item === 'task' ? (end ? ' due' : ' start') : '';
-    return `${formatTimeText(time, fmt)} ${allDayDayLabel(day)}${anchor}`;
+    return `${formatTimeText(time, fmt)} ${allDayDayLabel(day, item)}${anchor}`;
   }
   if (totalMinutes === 0) {
     if (item === 'task') return end ? 'At due time' : 'At start time';

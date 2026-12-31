@@ -4,17 +4,23 @@ import type { AlarmAction, Calendar, EventJson, RecurrenceRule } from '@dave/sha
 import { RecurrenceEditor } from './RecurrenceEditor.js';
 import { cn } from '../lib/utils';
 import { useDateFormat } from '../hooks/useDateFormat';
-import { DateInput, DateTimeInput } from './DatePicker';
+import { DateInput, DateTimeInput, TimeInput } from './DatePicker';
 import { TimeZonePicker } from './TimeZonePicker';
 import { displayZone, wallTimeInZone, wallTimeToIso } from '../lib/timeZone';
 import {
   alarmActionLabel,
   alarmToDraft,
+  allDayDayChoices,
+  allDayDayLabel,
+  dayTimeToTiming,
+  draftDayTime,
   draftToAlarm,
+  followAllDay,
   formatAlarmTrigger,
   isAbsoluteTrigger,
   isPlaceholderAlarm,
   newAlarmDraft,
+  showsAsDayTime,
   visibleAlarms,
 } from '../lib/alarms';
 import type { AlarmDraft, TriggerUnit } from '../lib/alarms';
@@ -133,10 +139,11 @@ export default function EventEditForm({
       setStartStr(startStr.substring(0, 10) + 'T09:00');
       setEndStr(endStr.substring(0, 10) + 'T10:00');
     }
+    // A reminder just added with the default timing takes the other type's default.
+    setAlarms((a) => a.map((al) => followAllDay(al, checked)));
   };
 
-  const addAlarm = () =>
-    setAlarms((a) => [...a, newAlarmDraft()]);
+  const addAlarm = () => setAlarms((a) => [...a, newAlarmDraft('START', allDay)]);
 
   const updateAlarm = (i: number, patch: Partial<AlarmDraft>) =>
     setAlarms((a) => a.map((al, idx) => (idx === i ? { ...al, ...patch } : al)));
@@ -356,6 +363,7 @@ export default function EventEditForm({
                         // eslint-disable-next-line @eslint-react/no-array-index-key
                         key={i}
                         alarm={alarm}
+                        allDay={allDay}
                         onChange={(patch) => updateAlarm(i, patch)}
                         onRemove={() => removeAlarm(i)}
                       />
@@ -407,10 +415,12 @@ export default function EventEditForm({
 
 function AlarmRow({
   alarm,
+  allDay,
   onChange,
   onRemove,
 }: {
   alarm: AlarmDraft;
+  allDay: boolean;
   onChange: (patch: Partial<AlarmDraft>) => void;
   onRemove: () => void;
 }) {
@@ -423,7 +433,7 @@ function AlarmRow({
         <span className="text-xs text-muted-foreground">
           {alarmActionLabel(alarm.action)}{' '}
           {isAbsoluteTrigger(trigger) ? 'at ' : ''}
-          {formatAlarmTrigger(trigger, fmt, related)}
+          {formatAlarmTrigger(trigger, fmt, related, 'event', allDay)}
         </span>
         <button
           type="button"
@@ -439,6 +449,9 @@ function AlarmRow({
   // Relative trigger (the only type users can create).
   const relatedTo = alarm.related === 'END' ? 'end' : 'start';
   const beforeLabel = `${alarm.before ? 'before' : 'after'} ${relatedTo}`;
+  // On an all-day event a start-relative reminder is a time on a day near it (#70).
+  const dayTime = showsAsDayTime(allDay, alarm.related, 'event');
+  const { day, time } = draftDayTime(alarm);
 
   return (
     <div className="flex items-center gap-2 flex-wrap rounded-md border border-border px-3 py-2">
@@ -452,26 +465,51 @@ function AlarmRow({
         {alarm.original?.action === 'AUDIO' && <option value="AUDIO">Sound</option>}
       </select>
 
-      <input
-        type="number"
-        min={1}
-        value={alarm.n}
-        onChange={(e) => onChange({ n: Math.max(1, parseInt(e.target.value) || 1) })}
-        className={cn(smallSelectCls, 'w-16')}
-      />
+      {dayTime ? (
+        <>
+          <TimeInput
+            aria-label="Reminder"
+            value={time}
+            onChange={(t) => onChange(dayTimeToTiming(day, t))}
+            className={cn(smallSelectCls, 'w-24')}
+          />
+          <select
+            aria-label="Reminder day"
+            value={day}
+            onChange={(e) => onChange(dayTimeToTiming(Number(e.target.value), time))}
+            className={smallSelectCls}
+          >
+            {allDayDayChoices(day).map((d) => (
+              <option key={d} value={d}>
+                {allDayDayLabel(d, 'event')}
+              </option>
+            ))}
+          </select>
+        </>
+      ) : (
+        <>
+          <input
+            type="number"
+            min={1}
+            value={alarm.n}
+            onChange={(e) => onChange({ n: Math.max(1, parseInt(e.target.value) || 1) })}
+            className={cn(smallSelectCls, 'w-16')}
+          />
 
-      <select
-        value={alarm.unit}
-        onChange={(e) => onChange({ unit: e.target.value as TriggerUnit })}
-        className={smallSelectCls}
-      >
-        <option value="minutes">min</option>
-        <option value="hours">hr</option>
-        <option value="days">day(s)</option>
-        <option value="weeks">week(s)</option>
-      </select>
+          <select
+            value={alarm.unit}
+            onChange={(e) => onChange({ unit: e.target.value as TriggerUnit })}
+            className={smallSelectCls}
+          >
+            <option value="minutes">min</option>
+            <option value="hours">hr</option>
+            <option value="days">day(s)</option>
+            <option value="weeks">week(s)</option>
+          </select>
 
-      <span className="text-xs text-muted-foreground">{beforeLabel}</span>
+          <span className="text-xs text-muted-foreground">{beforeLabel}</span>
+        </>
+      )}
 
       <button
         type="button"
