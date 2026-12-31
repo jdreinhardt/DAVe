@@ -37,6 +37,7 @@ import {
 import { useSettings } from '../contexts/Settings';
 import { DateInput } from '../components/DatePicker';
 import { displayZone, todayInZone } from '../lib/timeZone';
+import { bulkFailureNote, writeErrorMessage } from '../api/client';
 
 // ── localStorage helpers ──────────────────────────────────────────────────────
 
@@ -579,6 +580,8 @@ export default function NotesPage() {
       setCreatingNew(false);
       setSelectedUid(result.uid);
     },
+    onError: (err: unknown) =>
+      showToast(writeErrorMessage(err, 'Failed to create note. Please try again.')),
   });
 
   const updateMutation = useMutation({
@@ -587,6 +590,8 @@ export default function NotesPage() {
     onSuccess: () => {
       invalidateNotes();
     },
+    onError: (err: unknown) =>
+      showToast(writeErrorMessage(err, 'Failed to save note. Please try again.')),
   });
 
   const deleteMutation = useMutation({
@@ -595,6 +600,8 @@ export default function NotesPage() {
       invalidateNotes();
       setSelectedUid(null);
     },
+    onError: (err: unknown) =>
+      showToast(writeErrorMessage(err, 'Failed to delete note. Please try again.')),
   });
 
   const bulkDeleteMutation = useMutation({
@@ -602,11 +609,10 @@ export default function NotesPage() {
       Promise.allSettled(toDelete.map((n) => deleteNote(n.uid, n.etag))),
     onSuccess: (results) => {
       const ok = results.filter((r) => r.status === 'fulfilled').length;
-      const fail = results.filter((r) => r.status === 'rejected').length;
       setShowBulkDelete(false);
       setSelectedUids(new Set());
       setSelectedUid(null);
-      showToast(`Deleted ${ok} note${ok !== 1 ? 's' : ''}${fail ? ` (${fail} failed)` : ''}`);
+      showToast(`Deleted ${ok} note${ok !== 1 ? 's' : ''}${bulkFailureNote(results)}`);
       invalidateNotes();
     },
     onError: () => {
@@ -625,9 +631,8 @@ export default function NotesPage() {
       ),
     onSuccess: (results) => {
       const ok = results.filter((r) => r.status === 'fulfilled').length;
-      const fail = results.filter((r) => r.status === 'rejected').length;
       setShowBulkEdit(false);
-      showToast(`Updated ${ok} note${ok !== 1 ? 's' : ''}${fail ? ` (${fail} failed)` : ''}`);
+      showToast(`Updated ${ok} note${ok !== 1 ? 's' : ''}${bulkFailureNote(results)}`);
       invalidateNotes();
     },
     onError: () => {
@@ -646,9 +651,8 @@ export default function NotesPage() {
       ),
     onSuccess: (results) => {
       const ok = results.filter((r) => r.status === 'fulfilled').length;
-      const fail = results.filter((r) => r.status === 'rejected').length;
       setSelectedUids(new Set());
-      showToast(`Moved ${ok} note${ok !== 1 ? 's' : ''}${fail ? ` (${fail} failed)` : ''}`);
+      showToast(`Moved ${ok} note${ok !== 1 ? 's' : ''}${bulkFailureNote(results)}`);
       invalidateNotes();
     },
     onError: () => showToast('Bulk move failed.'),
@@ -661,7 +665,7 @@ export default function NotesPage() {
       invalidateNotes();
       setNoteForTagEdit(null);
     },
-    onError: () => showToast('Failed to update tags.'),
+    onError: (err: unknown) => showToast(writeErrorMessage(err, 'Failed to update tags.')),
   });
 
   const singleDeleteMutation = useMutation({
@@ -671,7 +675,7 @@ export default function NotesPage() {
       setNoteForDelete(null);
       if (selectedUid === uid) setSelectedUid(null);
     },
-    onError: () => showToast('Delete failed.'),
+    onError: (err: unknown) => showToast(writeErrorMessage(err, 'Delete failed.')),
   });
 
   // ── Multi-select helpers ──────────────────────────────────────────────────
@@ -1075,7 +1079,7 @@ export default function NotesPage() {
                   mode="note"
                   calendars={vjournalCalendars}
                   saving={updateMutation.isPending}
-                  onSave={(uid, data, etag) => updateMutation.mutate({ uid, data, etag })}
+                  onSave={(uid, data, etag) => updateMutation.mutateAsync({ uid, data, etag })}
                   onDelete={(uid, etag) => deleteMutation.mutate({ uid, etag })}
                   onClose={() => setSelectedUid(null)}
                   onConvertToJournal={handleConvertToJournal}
@@ -1114,7 +1118,7 @@ export default function NotesPage() {
                 mode="note"
                 calendars={vjournalCalendars}
                 saving={updateMutation.isPending}
-                onSave={(uid, data, etag) => updateMutation.mutate({ uid, data, etag })}
+                onSave={(uid, data, etag) => updateMutation.mutateAsync({ uid, data, etag })}
                 onDelete={(uid, etag) => deleteMutation.mutate({ uid, etag })}
                 onClose={() => setSelectedUid(null)}
                 onConvertToJournal={handleConvertToJournal}

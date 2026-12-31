@@ -62,7 +62,7 @@ import {
   ToolbarFilterGroup,
   ToolbarPrimaryEnd,
 } from '../components/ToolbarFilters';
-import { isConflict } from '../api/client';
+import { bulkFailureNote, isConflict, writeErrorMessage } from '../api/client';
 
 // CalDAV servers store colors as #RRGGBBAA. Strip alpha so we can append our own opacity suffix.
 function hex6(color: string): string {
@@ -1655,7 +1655,7 @@ export default function TasksPage() {
       if (isConflict(err)) {
         showToast('Task was modified on the server — please search again and retry.');
       } else {
-        showToast('Failed to restore task. Please try again.');
+        showToast(writeErrorMessage(err, 'Failed to restore task. Please try again.'));
       }
     }
   }, [selectedArchived, invalidateTasks, showToast]);
@@ -1669,7 +1669,8 @@ export default function TasksPage() {
       setSelectedUid(result.uid);
       invalidateTasks();
     },
-    onError: () => showToast('Failed to create task. Please try again.'),
+    onError: (err: unknown) =>
+      showToast(writeErrorMessage(err, 'Failed to create task. Please try again.')),
   });
 
   const updateMutation = useMutation({
@@ -1701,7 +1702,7 @@ export default function TasksPage() {
       if (isConflict(err)) {
         setConflictMessage('This task was modified elsewhere. Reload to see the latest version.');
       } else {
-        showToast('Failed to save task. Please try again.');
+        showToast(writeErrorMessage(err, 'Failed to save task. Please try again.'));
       }
     },
   });
@@ -1748,7 +1749,7 @@ export default function TasksPage() {
       if (isConflict(err)) {
         setConflictMessage('This task was modified elsewhere. Reload to see the latest version.');
       } else {
-        showToast('Failed to reschedule task. Please try again.');
+        showToast(writeErrorMessage(err, 'Failed to reschedule task. Please try again.'));
       }
     },
     // Fires on error too, deliberately: a rolled-back task still holds a stale
@@ -1787,7 +1788,7 @@ export default function TasksPage() {
       if (isConflict(err)) {
         setConflictMessage('This task was modified elsewhere. Reload before deleting.');
       } else {
-        showToast('Failed to delete task. Please try again.');
+        showToast(writeErrorMessage(err, 'Failed to delete task. Please try again.'));
       }
       setDeleteConfirmTask(null);
     },
@@ -1797,11 +1798,10 @@ export default function TasksPage() {
     mutationFn: (tasks: Task[]) => Promise.allSettled(tasks.map((t) => deleteTask(t.uid, t.etag))),
     onSuccess: (results) => {
       const ok = results.filter((r) => r.status === 'fulfilled').length;
-      const fail = results.filter((r) => r.status === 'rejected').length;
       setShowBulkDelete(false);
       setSelectedUids(new Set());
       setSelectedUid(null);
-      showToast(`Deleted ${ok} task${ok !== 1 ? 's' : ''}${fail ? ` (${fail} failed)` : ''}`);
+      showToast(`Deleted ${ok} task${ok !== 1 ? 's' : ''}${bulkFailureNote(results)}`);
       invalidateTasks();
     },
     onError: () => {
@@ -1820,9 +1820,8 @@ export default function TasksPage() {
       ),
     onSuccess: (results) => {
       const ok = results.filter((r) => r.status === 'fulfilled').length;
-      const fail = results.filter((r) => r.status === 'rejected').length;
       setShowBulkEdit(false);
-      showToast(`Updated ${ok} task${ok !== 1 ? 's' : ''}${fail ? ` (${fail} failed)` : ''}`);
+      showToast(`Updated ${ok} task${ok !== 1 ? 's' : ''}${bulkFailureNote(results)}`);
       invalidateTasks();
     },
     onError: () => {
@@ -1841,9 +1840,8 @@ export default function TasksPage() {
       ),
     onSuccess: (results) => {
       const ok = results.filter((r) => r.status === 'fulfilled').length;
-      const fail = results.filter((r) => r.status === 'rejected').length;
       setSelectedUids(new Set());
-      showToast(`Moved ${ok} task${ok !== 1 ? 's' : ''}${fail ? ` (${fail} failed)` : ''}`);
+      showToast(`Moved ${ok} task${ok !== 1 ? 's' : ''}${bulkFailureNote(results)}`);
       invalidateTasks();
     },
     onError: () => showToast('Bulk move failed.'),

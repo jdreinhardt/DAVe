@@ -54,6 +54,24 @@ test.describe('Notes', () => {
     await expect(listRow(page, EDITED_TITLE)).toBeVisible();
   });
 
+  // #73: a refused save used to close the editor without a word, losing the edit.
+  test('a save the server refuses says why and keeps the edit', async ({ page }) => {
+    const reason = "You don't have permission to change this collection.";
+    await page.route('**/api/notes/*', (route) =>
+      route.request().method() === 'PUT'
+        ? route.fulfill({ status: 403, json: { error: reason, statusCode: 403 } })
+        : route.fallback(),
+    );
+    await listRow(page, EDITED_TITLE).click();
+    await page.getByTitle('Edit').first().click();
+    await page.getByPlaceholder('Title').fill('Refused title');
+    await page.getByRole('button', { name: 'Save' }).click();
+
+    await expect(page.getByText(reason)).toBeVisible();
+    await expect(page.getByPlaceholder('Title')).toHaveValue('Refused title');
+    await expect(listRow(page, EDITED_TITLE)).toBeVisible();
+  });
+
   test('delete a note', async ({ page }) => {
     await listRow(page, EDITED_TITLE).click();
 

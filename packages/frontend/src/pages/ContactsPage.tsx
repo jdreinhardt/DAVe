@@ -13,7 +13,7 @@ import {
   exportContactsUrl,
   writeResponseToContact,
 } from '../api/contacts';
-import { ApiError } from '../api/client';
+import { ApiError, bulkFailureNote } from '../api/client';
 import { useCollectionVisibility } from '../contexts/CollectionVisibility';
 import { useContactDrag } from '../contexts/ContactDrag';
 import { useSettings } from '../contexts/Settings';
@@ -385,9 +385,8 @@ export default function ContactsPage() {
         }
       }
       const ok = results.filter((r) => r.status === 'fulfilled').length;
-      const fail = results.filter((r) => r.status === 'rejected').length;
       clearSelection();
-      showToast(`Moved ${ok} contact${ok !== 1 ? 's' : ''}${fail ? ` (${fail} failed)` : ''}`);
+      showToast(`Moved ${ok} contact${ok !== 1 ? 's' : ''}${bulkFailureNote(results)}`);
     },
     onError: (e) => showToast(errorMessage(e), 'err'),
   });
@@ -449,12 +448,11 @@ export default function ContactsPage() {
         }
       });
       const ok = results.filter((r) => r.status === 'fulfilled').length;
-      const fail = results.filter((r) => r.status === 'rejected').length;
       setShowBulkDelete(false);
       clearSelection();
       setSelectedId(null);
       setPanel({ mode: 'empty' });
-      showToast(`Deleted ${ok} contact${ok !== 1 ? 's' : ''}${fail ? ` (${fail} failed)` : ''}`);
+      showToast(`Deleted ${ok} contact${ok !== 1 ? 's' : ''}${bulkFailureNote(results)}`);
     },
     onError: (e) => { setShowBulkDelete(false); showToast(errorMessage(e), 'err'); },
   });
@@ -479,9 +477,8 @@ export default function ContactsPage() {
         }
       }
       const ok = results.filter((r) => r.status === 'fulfilled').length;
-      const fail = results.filter((r) => r.status === 'rejected').length;
       setShowBulkEdit(false);
-      showToast(`Updated ${ok} contact${ok !== 1 ? 's' : ''}${fail ? ` (${fail} failed)` : ''}`);
+      showToast(`Updated ${ok} contact${ok !== 1 ? 's' : ''}${bulkFailureNote(results)}`);
     },
     onError: (e) => { setShowBulkEdit(false); showToast(errorMessage(e), 'err'); },
   });
