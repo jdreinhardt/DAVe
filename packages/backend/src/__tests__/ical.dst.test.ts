@@ -1,13 +1,20 @@
-// An instant written as wall time in its zone must be right near a DST change too
-// (#75). ical.js 2.2.1's convertToZone looks the target zone's offset up with a UTC
-// time read as local time, which is an hour off for a few hours around each change:
-// in New York from 21:00 to 01:59 on the Saturday night before it. These cases fail
-// with convertToZone, so they also check an ical.js upgrade that fixes it
-// (kewisch/ical.js@6c3534089) before instantInZone goes back to it.
+// Times near a DST change, written and read.
+//
+// Writing (#75): an instant written as wall time in its zone must be right near a
+// change too. ical.js 2.2.1's convertToZone looks the target zone's offset up with
+// a UTC time read as local time, which is an hour off for a few hours around each
+// change: in New York from 21:00 to 01:59 on the Saturday night before it. These
+// cases fail with convertToZone, so they also check an ical.js upgrade that fixes
+// it (kewisch/ical.js@6c3534089) before instantInZone goes back to it.
+//
+// Reading (#77): a wall time in a repeated hour is its first occurrence, and one
+// in a skipped hour takes the offset from before the gap (RFC 5545 §3.3.5).
+// ical.js reads both the other way; lib/icaljs.ts replaces its lookup.
 //
 // The process zone is pinned to UTC, as in the Docker image.
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, it, expect, vi } from 'vitest';
-import { createRequire } from 'node:module';
 import type { EventJson, NoteJson, TaskJson } from '@dave/shared';
 
 vi.hoisted(() => {
@@ -26,9 +33,8 @@ import {
   serializeIcalTask,
 } from '../lib/ical.js';
 import { vtimezoneFromIntl } from '../lib/vtimezone.js';
-
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-const ICAL = createRequire(import.meta.url)('ical.js') as any;
+import { ICAL } from '../lib/icaljs.js';
+import { parseEntry } from '../lib/entryParser.js';
 
 const cal = (...body: string[]) =>
   ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//test//EN', ...body, 'END:VCALENDAR'].join('\r\n');
@@ -274,5 +280,192 @@ describe('tasks and journals near a DST change', () => {
     expect(prop(serializeIcalJournal(entry, ics), 'DTSTART', 'VJOURNAL')).toEqual([
       'DTSTART;TZID=America/New_York:20260307T230000',
     ]);
+  });
+});
+
+describe('reading a wall time near a DST change', () => {
+  /** The instant a TZID wall time in New York is read as, through parseIcalEvents. */
+  const readNy = (wall: string, vtimezone = NY_VTZ) =>
+    parseIcalEvents(
+      cal(
+        vtimezone,
+        'BEGIN:VEVENT',
+        'UID:r',
+        'DTSTAMP:20260101T000000Z',
+        `DTSTART;TZID=America/New_York:${wall}`,
+        'SUMMARY:r',
+        'END:VEVENT',
+      ),
+      'cal',
+    )[0]!.start;
+
+  it("reads RFC 5545 §3.3.5's own examples as it says", () => {
+    const vtz = vtimezoneFromIntl('America/New_York', 2006)!;
+    // The first of the two 01:30s: 01:30 EDT.
+    expect(readNy('20071104T013000', vtz)).toBe('2007-11-04T05:30:00.000Z');
+    // In the gap: the offset from before it, so 03:30 EDT.
+    expect(readNy('20070311T023000', vtz)).toBe('2007-03-11T07:30:00.000Z');
+  });
+
+  it('reads the hours either side of each change as before', () => {
+    expect(readNy('20261101T003000')).toBe('2026-11-01T04:30:00.000Z');
+    expect(readNy('20261101T020000')).toBe('2026-11-01T07:00:00.000Z');
+    expect(readNy('20260308T013000')).toBe('2026-03-08T06:30:00.000Z');
+    expect(readNy('20260308T030000')).toBe('2026-03-08T07:00:00.000Z');
+  });
+
+  it('puts the spring occurrence of a daily 02:30 series at 03:30, after the gap', () => {
+    const ics = cal(
+      NY_VTZ,
+      'BEGIN:VEVENT',
+      'UID:d',
+      'DTSTAMP:20260101T000000Z',
+      'DTSTART;TZID=America/New_York:20260307T023000',
+      'RRULE:FREQ=DAILY;COUNT=3',
+      'SUMMARY:early',
+      'END:VEVENT',
+    );
+    const starts = parseIcalEvents(ics, 'cal', '2026-03-01T00:00:00Z', '2026-03-15T00:00:00Z').map(
+      (e) => e.start,
+    );
+    expect(starts).toEqual([
+      '2026-03-07T07:30:00.000Z', // 02:30 EST
+      '2026-03-08T07:30:00.000Z', // 02:30 doesn't exist: 03:30 EDT
+      '2026-03-09T06:30:00.000Z', // 02:30 EDT
+    ]);
+  });
+
+  it('handles a 30-minute change (Lord Howe), and the southern hemisphere', () => {
+    const tz = zoneFrom(vtimezoneFromIntl('Australia/Lord_Howe', 2025)!);
+    const read = (wall: string) => {
+      const t = ICAL.Time.fromDateTimeString(
+        wall.replace(/(\d{4})(\d\d)(\d\d)T(\d\d)(\d\d)(\d\d)/, '$1-$2-$3T$4:$5:$6'),
+      );
+      t.zone = tz;
+      return (t.toJSDate() as Date).toISOString();
+    };
+    // 5 April 2026, 02:00 (+11) back to 01:30 (+10:30): the first 01:45 is +11.
+    expect(read('20260405T014500')).toBe('2026-04-04T14:45:00.000Z');
+    // 4 October 2026, 02:00 (+10:30) on to 02:30 (+11): 02:15 is read at +10:30.
+    expect(read('20261004T021500')).toBe('2026-10-03T15:45:00.000Z');
+  });
+
+  // RFC 5545 wants an absolute TRIGGER in UTC, but some clients write a TZID; it
+  // must land where the event's own times in that zone do, or the alarm fires an
+  // hour early or late.
+  for (const [label, wall, at] of [
+    ['skipped', '20260308T023000', '2026-03-08T07:30:00.000Z'],
+    ['repeated', '20261101T013000', '2026-11-01T05:30:00.000Z'],
+  ] as const) {
+    for (const vtimezone of [NY_VTZ, null]) {
+      const where = vtimezone ? 'from the file' : 'a TZID with no VTIMEZONE';
+      it(`reads a TZID alarm trigger in the ${label} hour as DTSTART is read (${where})`, () => {
+        const ics = cal(
+          ...(vtimezone ? [vtimezone] : []),
+          'BEGIN:VEVENT',
+          'UID:a',
+          'DTSTAMP:20260101T000000Z',
+          `DTSTART;TZID=America/New_York:${wall}`,
+          'SUMMARY:a',
+          'BEGIN:VALARM',
+          'ACTION:DISPLAY',
+          'DESCRIPTION:a',
+          `TRIGGER;VALUE=DATE-TIME;TZID=America/New_York:${wall}`,
+          'END:VALARM',
+          'END:VEVENT',
+        );
+        const [ev] = parseIcalEvents(ics, 'cal');
+        expect(ev!.start).toBe(at);
+        expect(ev!.alarms[0]!.trigger).toBe(at);
+      });
+    }
+  }
+
+  it('leaves UTC and floating times alone', () => {
+    const ics = cal(
+      'BEGIN:VEVENT',
+      'UID:u',
+      'DTSTAMP:20260101T000000Z',
+      'DTSTART:20261101T013000Z',
+      'DTEND:20261101T023000',
+      'SUMMARY:u',
+      'END:VEVENT',
+    );
+    const [ev] = parseIcalEvents(ics, 'cal');
+    expect(ev!.start).toBe('2026-11-01T01:30:00.000Z');
+    // Floating is read in the process zone, pinned to UTC here.
+    expect(ev!.end).toBe('2026-11-01T02:30:00.000Z');
+  });
+
+  it('caches the same reading for tasks: parseEntry and the API dates agree', () => {
+    const ics = cal(
+      NY_VTZ,
+      'BEGIN:VTODO',
+      'UID:t',
+      'DTSTAMP:20260101T000000Z',
+      'SUMMARY:t',
+      'DTSTART;TZID=America/New_York:20260308T023000',
+      'DUE;TZID=America/New_York:20261101T013000',
+      'END:VTODO',
+    );
+    const entry = parseEntry(ics, '/c/t.ics', '/c/', 'u', '"e"')!;
+    expect(new Date(entry.dtstart!).toISOString()).toBe('2026-03-08T07:30:00.000Z');
+    expect(new Date(entry.due!).toISOString()).toBe('2026-11-01T05:30:00.000Z');
+    expect(parseDateStringsFromIcs(ics)).toEqual({
+      dtstart: '2026-03-08T07:30:00.000Z',
+      due: '2026-11-01T05:30:00.000Z',
+    });
+  });
+
+  // What DAVe writes, it reads back as the same instant, except an instant in the
+  // second of two repeated hours: its wall time is the first's (RFC 5545 §3.3.5).
+  for (const zone of [
+    'America/New_York',
+    'Europe/Berlin',
+    'Australia/Sydney',
+    'Australia/Lord_Howe',
+  ]) {
+    it(`reads back what it writes around each 2026 change in ${zone}`, () => {
+      const tz = zoneFrom(vtimezoneFromIntl(zone, 2025)!);
+      const wrong: string[] = [];
+      for (let ms = Date.UTC(2026, 0, 1); ms < Date.UTC(2027, 0, 1); ms += 15 * 60e3) {
+        const back = (instantInZone(new Date(ms), tz).toJSDate() as Date).getTime();
+        if (back === ms) continue;
+        const firstOfTwo = back < ms && intlWall(back, zone) === intlWall(ms, zone);
+        if (!firstOfTwo)
+          wrong.push(`${new Date(ms).toISOString()} → ${new Date(back).toISOString()}`);
+      }
+      expect(wrong).toEqual([]);
+    });
+  }
+});
+
+describe('loading ical.js', () => {
+  it('goes through lib/icaljs.ts everywhere, so no module reads with the unfixed lookup', () => {
+    const src = join(import.meta.dirname, '..');
+    const direct: string[] = [];
+    const walk = (dir: string) => {
+      for (const ent of readdirSync(dir, { withFileTypes: true })) {
+        const path = join(dir, ent.name);
+        if (ent.isDirectory()) {
+          if (ent.name !== '__tests__') walk(path);
+        } else if (/\.ts$/.test(ent.name) && !path.endsWith(join('lib', 'icaljs.ts'))) {
+          if (/['"]ical\.js['"]/.test(readFileSync(path, 'utf8'))) direct.push(path);
+        }
+      }
+    };
+    walk(src);
+    expect(direct).toEqual([]);
+  });
+
+  it('installs the RFC 5545 lookup on the ical.js module every require gets', async () => {
+    const { createRequire } = await import('node:module');
+    const required = createRequire(import.meta.url)('ical.js');
+    expect(required).toBe(ICAL);
+    expect(required.Timezone.prototype.utcOffset.name).toBe('utcOffset');
+    const tz = zoneFrom(NY_VTZ);
+    const t = required.Time.fromDateTimeString('2026-11-01T01:30:00');
+    t.zone = tz;
+    expect((t.toJSDate() as Date).toISOString()).toBe('2026-11-01T05:30:00.000Z');
   });
 });

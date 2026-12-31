@@ -1,9 +1,5 @@
-import { createRequire } from 'node:module';
 import { addMissingTimezones } from './ical.js';
-
-const _req = createRequire(import.meta.url);
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-const ICAL = _req('ical.js') as any;
+import { ICAL } from './icaljs.js';
 
 export interface ParsedRelation {
   relatedUid: string;
