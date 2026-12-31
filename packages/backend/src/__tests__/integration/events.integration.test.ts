@@ -217,6 +217,67 @@ describe('events are edited in place on the server', () => {
     await fetch(objectUrl(uid), { method: 'DELETE', headers: davAuth });
   });
 
+  it('"edit all" changing the zone keeps deleted and edited occurrences matched (#81)', async () => {
+    const uid = `inplace-zone-${Date.now()}`;
+    // Plus an edited occurrence: 26 January moved from 09:00 to 11:00 CST.
+    const ics = seed(uid).replace(
+      'END:VEVENT\r\nEND:VCALENDAR',
+      [
+        'END:VEVENT',
+        'BEGIN:VEVENT',
+        `UID:${uid}`,
+        'DTSTAMP:20260101T000000Z',
+        'SUMMARY:Weekly standup (moved)',
+        'RECURRENCE-ID;TZID=America/Chicago:20260126T090000',
+        'DTSTART;TZID=America/Chicago:20260126T110000',
+        'DTEND;TZID=America/Chicago:20260126T113000',
+        'END:VEVENT',
+        'END:VCALENDAR',
+      ].join('\r\n'),
+    );
+    const put = await fetch(objectUrl(uid), {
+      method: 'PUT',
+      headers: { ...davAuth, 'content-type': 'text/calendar; charset=utf-8' },
+      body: ics,
+    });
+    expect(put.ok).toBe(true);
+
+    // The form keeps the wall time when the zone changes: 09:00 London is 09:00Z in January.
+    const [jan19] = (await occurrences('2026-01-19')).filter((e) => e.data.uid === uid);
+    const res = await app.inject({
+      method: 'PUT',
+      url: `/api/events/${jan19!.id}`,
+      headers: { cookie },
+      payload: {
+        data: {
+          ...jan19!.data,
+          tzid: 'Europe/London',
+          start: '2026-01-19T09:00:00.000Z',
+          end: '2026-01-19T09:30:00.000Z',
+        },
+        etag: jan19!.etag,
+        scope: 'all',
+      },
+    });
+    expect(res.statusCode).toBe(200);
+
+    const raw = await readRaw(uid);
+    expect(raw).toContain('DTSTART;TZID=Europe/London:20260105T090000');
+    expect(raw).toContain('EXDATE;TZID=Europe/London:20260112T090000');
+    expect(raw).toContain('RECURRENCE-ID;TZID=Europe/London:20260126T090000');
+    expect(raw).toContain('DTSTART;TZID=America/Chicago:20260126T110000');
+
+    expect((await occurrences('2026-01-12')).filter((e) => e.data.uid === uid)).toEqual([]);
+    const jan26 = (await occurrences('2026-01-26')).filter((e) => e.data.uid === uid);
+    expect(jan26.map((e) => [e.data.start, e.data.recurrenceId])).toEqual([
+      ['2026-01-26T17:00:00.000Z', '2026-01-26T09:00:00.000Z'],
+    ]);
+    const feb2 = (await occurrences('2026-02-02')).filter((e) => e.data.uid === uid);
+    expect(feb2.map((e) => e.data.start)).toEqual(['2026-02-02T09:00:00.000Z']);
+
+    await fetch(objectUrl(uid), { method: 'DELETE', headers: davAuth });
+  });
+
   it('a new zoned weekly event keeps its wall time across DST', async () => {
     const uid = `inplace-new-${Date.now()}`;
     const res = await app.inject({
@@ -238,6 +299,89 @@ describe('events are edited in place on the server', () => {
     const july = (await occurrences('2026-07-06')).filter((e) => e.data.uid === uid);
     expect(july.map((e) => e.data.start)).toEqual(['2026-07-06T14:00:00.000Z']); // 09:00 CDT
     await fetch(objectUrl(uid), { method: 'DELETE', headers: davAuth });
+  });
+
+  it("a zoned event before the zone's first change in range keeps its offset (#82)", async () => {
+    // Buenos Aires had no change between 2004 and December 2007.
+    const uid = `vtz-gap-${Date.now()}`;
+    const res = await app.inject({
+      method: 'POST',
+      url: `/api/calendars/${calendarId}/events`,
+      headers: { cookie },
+      payload: {
+        data: {
+          ...simpleEvent(uid, 'Before the first change'),
+          start: '2005-06-15T15:00:00.000Z', // 12:00 in Buenos Aires
+          end: '2005-06-15T16:00:00.000Z',
+          tzid: 'America/Argentina/Buenos_Aires',
+        },
+      },
+    });
+    expect(res.statusCode).toBe(201);
+    try {
+      expect(await readRaw(uid)).toContain(
+        'DTSTART;TZID=America/Argentina/Buenos_Aires:20050615T120000',
+      );
+      // The server places it by the VTIMEZONE too: a range around 15:00Z finds it.
+      const found = await app.inject({
+        method: 'GET',
+        url: `/api/calendars/${calendarId}/events?start=2005-06-15T14:30:00Z&end=2005-06-15T15:30:00Z`,
+        headers: { cookie },
+      });
+      const mine = (found.json() as CalendarEvent[]).filter((e) => e.data.uid === uid);
+      expect(mine.map((e) => e.data.start)).toEqual(['2005-06-15T15:00:00.000Z']);
+    } finally {
+      await fetch(objectUrl(uid), { method: 'DELETE', headers: davAuth });
+    }
+  });
+
+  it("an event moved to before its file's VTIMEZONE starts keeps its offset (#89)", async () => {
+    // Created for 2025, its VTIMEZONE starts in 2024 and is kept on every save.
+    const uid = `vtz-before-${Date.now()}`;
+    const data = {
+      ...simpleEvent(uid, 'Moved before the VTIMEZONE'),
+      start: '2025-06-15T15:00:00.000Z',
+      end: '2025-06-15T16:00:00.000Z',
+      tzid: 'America/Argentina/Buenos_Aires',
+    };
+    const res = await app.inject({
+      method: 'POST',
+      url: `/api/calendars/${calendarId}/events`,
+      headers: { cookie },
+      payload: { data },
+    });
+    expect(res.statusCode).toBe(201);
+    try {
+      const created = res.json() as CalendarEvent;
+      const put = await app.inject({
+        method: 'PUT',
+        url: `/api/events/${created.id}`,
+        headers: { cookie },
+        payload: {
+          data: {
+            ...data,
+            start: '2005-06-15T15:00:00.000Z', // 12:00 in Buenos Aires
+            end: '2005-06-15T16:00:00.000Z',
+            calendarId,
+          },
+          etag: created.etag,
+        },
+      });
+      expect(put.statusCode).toBe(200);
+      const raw = await readRaw(uid);
+      expect(raw).toContain('DTSTART;TZID=America/Argentina/Buenos_Aires:20050615T120000');
+      expect(raw.match(/BEGIN:VTIMEZONE/g)).toHaveLength(1);
+      // The server places it by the VTIMEZONE's first TZOFFSETFROM too.
+      const found = await app.inject({
+        method: 'GET',
+        url: `/api/calendars/${calendarId}/events?start=2005-06-15T14:30:00Z&end=2005-06-15T15:30:00Z`,
+        headers: { cookie },
+      });
+      const mine = (found.json() as CalendarEvent[]).filter((e) => e.data.uid === uid);
+      expect(mine.map((e) => e.data.start)).toEqual(['2005-06-15T15:00:00.000Z']);
+    } finally {
+      await fetch(objectUrl(uid), { method: 'DELETE', headers: davAuth });
+    }
   });
 
   it('editing a single event keeps its unknown properties', async () => {
@@ -922,6 +1066,227 @@ describe('a "this and following" split whose second write fails', () => {
     for (const day of ['2026-01-19', '2026-01-26']) {
       expect(await list(src.id, day)).toEqual([]);
       expect((await list(dst.id, day)).map((e) => e.data.summary)).toEqual(['Moved']);
+    }
+  });
+});
+
+describe('an end date on a timed series (#85)', () => {
+  const davAuth = {
+    authorization: `Basic ${Buffer.from(`${TEST_USER}:${TEST_PASS}`).toString('base64')}`,
+  };
+  const objectUrl = (uid: string) => `${calendarUrl.replace(/\/?$/, '/')}${uid}.ics`;
+  const starts = async (uid: string) => {
+    const res = await app.inject({
+      method: 'GET',
+      url: `/api/calendars/${calendarId}/events?start=2026-01-01T00:00:00Z&end=2026-03-01T00:00:00Z`,
+      headers: { cookie },
+    });
+    return (res.json() as CalendarEvent[]).filter((e) => e.data.uid === uid);
+  };
+
+  it('keeps the occurrence on the last day, and moves with an "edit all"', async () => {
+    const uid = `until-${Date.now()}`;
+    const res = await app.inject({
+      method: 'POST',
+      url: `/api/calendars/${calendarId}/events`,
+      headers: { cookie },
+      payload: {
+        data: {
+          ...simpleEvent(uid, 'Weekly until'),
+          start: '2026-01-05T15:00:00.000Z', // Mondays 09:00 CST
+          end: '2026-01-05T16:00:00.000Z',
+          tzid: 'America/Chicago',
+          // What the recurrence editor sends for "ends on Jan 26".
+          recurrenceRule: { freq: 'WEEKLY', raw: 'FREQ=WEEKLY;UNTIL=20260126' },
+        },
+      },
+    });
+    expect(res.statusCode).toBe(201);
+    try {
+      const raw = (await (await fetch(objectUrl(uid), { headers: davAuth })).text()).replace(
+        /\r\n[ \t]/g,
+        '',
+      );
+      expect(raw).toContain('RRULE:FREQ=WEEKLY;UNTIL=20260127T055959Z');
+      const before = await starts(uid);
+      expect(before.map((e) => e.data.start).at(-1)).toBe('2026-01-26T15:00:00.000Z');
+      expect(before[0]!.data.recurrenceRule?.until).toBe('2026-01-26');
+
+      // "Edit all" from Jan 12: 09:00 → 16:00. The series still runs through Jan 26.
+      const occ = before.find((e) => e.data.start.startsWith('2026-01-12'))!;
+      const put = await app.inject({
+        method: 'PUT',
+        url: `/api/events/${occ.id}`,
+        headers: { cookie },
+        payload: {
+          data: { ...occ.data, start: '2026-01-12T22:00:00.000Z', end: '2026-01-12T23:00:00.000Z' },
+          etag: occ.etag,
+          scope: 'all',
+        },
+      });
+      expect(put.statusCode).toBe(200);
+      expect((await starts(uid)).map((e) => e.data.start).at(-1)).toBe('2026-01-26T22:00:00.000Z');
+    } finally {
+      await fetch(objectUrl(uid), { method: 'DELETE', headers: davAuth });
+    }
+  });
+});
+
+describe('a series switched between all-day and timed (#84)', () => {
+  // Written straight to the server, with a deleted and an edited occurrence. "Edit
+  // all" switches the type; both must still match their occurrences, and the last
+  // day must stay. (No RDATE: Baikal's time-range query skips a series that has
+  // both RRULE and RDATE; the unit tests cover it.)
+  const davAuth = {
+    authorization: `Basic ${Buffer.from(`${TEST_USER}:${TEST_PASS}`).toString('base64')}`,
+  };
+  const objectUrl = (uid: string) => `${calendarUrl.replace(/\/?$/, '/')}${uid}.ics`;
+  const VTZ = [
+    'BEGIN:VTIMEZONE',
+    'TZID:America/New_York',
+    'BEGIN:DAYLIGHT',
+    'TZOFFSETFROM:-0500',
+    'TZOFFSETTO:-0400',
+    'TZNAME:EDT',
+    'DTSTART:19700308T020000',
+    'RRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=2SU',
+    'END:DAYLIGHT',
+    'BEGIN:STANDARD',
+    'TZOFFSETFROM:-0400',
+    'TZOFFSETTO:-0500',
+    'TZNAME:EST',
+    'DTSTART:19701101T020000',
+    'RRULE:FREQ=YEARLY;BYMONTH=11;BYDAY=1SU',
+    'END:STANDARD',
+    'END:VTIMEZONE',
+  ];
+  const seed = async (uid: string, master: string[], exception: string[], vtz: string[] = []) => {
+    const body = [
+      'BEGIN:VCALENDAR',
+      'VERSION:2.0',
+      'PRODID:-//integration//EN',
+      ...vtz,
+      'BEGIN:VEVENT',
+      `UID:${uid}`,
+      'DTSTAMP:20260101T000000Z',
+      'SUMMARY:Series',
+      ...master,
+      'END:VEVENT',
+      'BEGIN:VEVENT',
+      `UID:${uid}`,
+      'DTSTAMP:20260101T000000Z',
+      'SUMMARY:moved',
+      ...exception,
+      'END:VEVENT',
+      'END:VCALENDAR',
+      '',
+    ].join('\r\n');
+    const res = await fetch(objectUrl(uid), {
+      method: 'PUT',
+      headers: { ...davAuth, 'content-type': 'text/calendar; charset=utf-8' },
+      body,
+    });
+    expect(res.ok).toBe(true);
+  };
+  const readRaw = async (uid: string) =>
+    (await (await fetch(objectUrl(uid), { headers: davAuth })).text()).replace(/\r\n[ \t]/g, '');
+  const list = async (uid: string) => {
+    const res = await app.inject({
+      method: 'GET',
+      url: `/api/calendars/${calendarId}/events?start=2026-01-01T00:00:00Z&end=2026-02-01T00:00:00Z`,
+      headers: { cookie },
+    });
+    return (res.json() as CalendarEvent[])
+      .filter((e) => e.data.uid === uid)
+      .sort((a, b) => a.data.start.localeCompare(b.data.start));
+  };
+  const editAll = async (occ: CalendarEvent, data: Partial<EventJson>) => {
+    const res = await app.inject({
+      method: 'PUT',
+      url: `/api/events/${occ.id}`,
+      headers: { cookie },
+      payload: { data: { ...occ.data, ...data }, etag: occ.etag, scope: 'all' },
+    });
+    expect(res.statusCode).toBe(200);
+  };
+  const summary = (events: CalendarEvent[]) =>
+    events.map((e) => `${e.data.start}${e.data.summary === 'moved' ? ' (edited)' : ''}`);
+
+  it('all-day made timed keeps deleted and edited occurrences, and the last day', async () => {
+    const uid = `switch-timed-${Date.now()}`;
+    await seed(
+      uid,
+      [
+        'DTSTART;VALUE=DATE:20260105',
+        'DTEND;VALUE=DATE:20260106',
+        'RRULE:FREQ=DAILY;UNTIL=20260110',
+        'EXDATE;VALUE=DATE:20260107',
+      ],
+      [
+        'RECURRENCE-ID;VALUE=DATE:20260108',
+        'DTSTART;VALUE=DATE:20260109',
+        'DTEND;VALUE=DATE:20260110',
+      ],
+    );
+    try {
+      const jan6 = (await list(uid)).find((e) => e.data.start === '2026-01-06')!;
+      await editAll(jan6, {
+        allDay: false,
+        tzid: 'America/New_York',
+        start: '2026-01-06T14:00:00.000Z', // 09:00 EST
+        end: '2026-01-06T15:00:00.000Z',
+      });
+      const raw = await readRaw(uid);
+      expect(raw).toContain('DTSTART;TZID=America/New_York:20260105T090000');
+      expect(raw).toContain('RRULE:FREQ=DAILY;UNTIL=20260111T045959Z');
+      expect(raw).toContain('EXDATE;TZID=America/New_York:20260107T090000');
+      expect(raw).toContain('RECURRENCE-ID;TZID=America/New_York:20260108T090000');
+      expect(summary(await list(uid))).toEqual([
+        '2026-01-05T14:00:00.000Z',
+        '2026-01-06T14:00:00.000Z',
+        '2026-01-09 (edited)',
+        '2026-01-09T14:00:00.000Z',
+        '2026-01-10T14:00:00.000Z',
+      ]);
+    } finally {
+      await fetch(objectUrl(uid), { method: 'DELETE', headers: davAuth });
+    }
+  });
+
+  it('timed made all-day keeps deleted and edited occurrences, and the last day', async () => {
+    const uid = `switch-allday-${Date.now()}`;
+    await seed(
+      uid,
+      [
+        'DTSTART;TZID=America/New_York:20260105T090000',
+        'DTEND;TZID=America/New_York:20260105T100000',
+        'RRULE:FREQ=DAILY;UNTIL=20260111T045959Z',
+        'EXDATE;TZID=America/New_York:20260107T090000',
+      ],
+      [
+        'RECURRENCE-ID;TZID=America/New_York:20260108T090000',
+        'DTSTART;TZID=America/New_York:20260109T130000',
+        'DTEND;TZID=America/New_York:20260109T140000',
+      ],
+      VTZ,
+    );
+    try {
+      const jan6 = (await list(uid)).find((e) => e.data.start === '2026-01-06T14:00:00.000Z')!;
+      await editAll(jan6, { allDay: true, tzid: null, start: '2026-01-06', end: '2026-01-07' });
+      const raw = await readRaw(uid);
+      expect(raw).toContain('DTSTART;VALUE=DATE:20260105');
+      expect(raw).toContain('RRULE:FREQ=DAILY;UNTIL=20260110');
+      expect(raw).toContain('EXDATE;VALUE=DATE:20260107');
+      expect(raw).toContain('RECURRENCE-ID;VALUE=DATE:20260108');
+      expect(summary(await list(uid))).toEqual([
+        '2026-01-05',
+        '2026-01-06',
+        '2026-01-09',
+        '2026-01-09T18:00:00.000Z (edited)',
+        '2026-01-10',
+      ]);
+    } finally {
+      await fetch(objectUrl(uid), { method: 'DELETE', headers: davAuth });
     }
   });
 });

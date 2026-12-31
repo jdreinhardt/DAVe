@@ -603,7 +603,9 @@ export async function tasksRoutes(
         const target = await resolveCollectionUrl(
           session, session.username, data.collectionUrl, cacheDb, config,
         );
-        result = await davCreateTask(session, target, taskData, config);
+        result = await davCreateTask(session, target, taskData, config, undefined, {
+          timeZone: zoneOrUtc(req.query.tz),
+        });
       } catch (err: unknown) {
         await replyDavError(err, req, reply, app.log, db, {
           item: 'task',
@@ -730,6 +732,7 @@ export async function tasksRoutes(
           );
           result = await davCreateTask(
             session, moveTarget, taskData, config, existing.raw_ics ?? undefined,
+            { timeZone: zoneOrUtc(req.query.tz) },
           );
           try {
             await davDeleteTask(session, existing.object_url, etag);
@@ -747,6 +750,7 @@ export async function tasksRoutes(
             taskData,
             etag,
             existing.raw_ics ?? serializeIcalTask(taskData),
+            { timeZone: zoneOrUtc(req.query.tz) },
           );
         }
       } catch (err: unknown) {

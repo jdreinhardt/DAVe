@@ -23,6 +23,8 @@ import {
   computeUnschedule,
   chartedData,
   flattenGanttRows,
+  pickQuickAddCollection,
+  pinRootsLast,
 } from '../lib/gantt';
 
 // ── Fixtures ──────────────────────────────────────────────────────────────────
@@ -623,5 +625,50 @@ describe('flattenGanttRows', () => {
   it('puts a task whose parent was filtered out at depth 0', () => {
     const rows = flattenGanttRows([a, c], childrenOf, new Set(['a']));
     expect(rows.map((r) => [r.task.uid, r.depth])).toEqual([['a', 0], ['c', 0]]);
+  });
+});
+
+describe('pickQuickAddCollection', () => {
+  const work = 'https://dav.test/cal/work/';
+  const home = 'https://dav.test/cal/home/';
+  const hidden = 'https://dav.test/cal/hidden/';
+
+  it('uses the first preference that is visible', () => {
+    expect(pickQuickAddCollection([home, work], [work, home])).toBe(home);
+  });
+
+  it('skips a preferred list that is hidden', () => {
+    expect(pickQuickAddCollection([hidden, home], [work, home])).toBe(home);
+  });
+
+  it('falls back to the first visible list', () => {
+    expect(pickQuickAddCollection([hidden, null, undefined, ''], [work, home])).toBe(work);
+  });
+
+  it('returns null when no list is visible', () => {
+    expect(pickQuickAddCollection([work], [])).toBeNull();
+  });
+});
+
+describe('pinRootsLast', () => {
+  const a = makeTask('a');
+  const b = makeTask('b');
+  const c = makeTask('c');
+  const d = makeTask('d');
+
+  it('returns the roots unchanged when nothing is pinned', () => {
+    const roots = [a, b, c];
+    expect(pinRootsLast(roots, [])).toBe(roots);
+  });
+
+  it('moves pinned tasks to the end in the order they were added', () => {
+    // The server sorted c before a; entry order was a, then c.
+    expect(pinRootsLast([c, b, a, d], ['a', 'c']).map((t) => t.uid)).toEqual(['b', 'd', 'a', 'c']);
+  });
+
+  it('skips pinned uids that are not in the list', () => {
+    expect(pinRootsLast([a, b], ['gone', 'a']).map((t) => t.uid)).toEqual(['b', 'a']);
+    const roots = [a, b];
+    expect(pinRootsLast(roots, ['gone'])).toBe(roots);
   });
 });

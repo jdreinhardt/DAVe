@@ -440,6 +440,139 @@ describe('reading a wall time near a DST change', () => {
   }
 });
 
+// A time before a VTIMEZONE's first change has no offset of its own in the file
+// (#89). Other clients take that change's TZOFFSETFROM; ical.js takes 0, so DAVe
+// wrote and read it at UTC+0. An event's existing VTIMEZONE is kept on every save,
+// so moving one to a year before it starts landed there.
+describe("a time before the file's VTIMEZONE starts", () => {
+  const event = (start: string, tzid: string): EventJson => ({
+    uid: 'early',
+    summary: 'early',
+    description: '',
+    location: '',
+    start,
+    end: start,
+    allDay: false,
+    tzid,
+    recurrenceRule: null,
+    recurrenceId: null,
+    alarms: [],
+    attendees: [],
+    calendarId: 'cal',
+    color: null,
+  });
+
+  /** Create an event for June 2025 in `tzid`, then move it to `start`. */
+  const moved = (start: string, tzid: string) => {
+    const created = serializeIcalEvent(event('2025-06-15T15:00:00.000Z', tzid));
+    const out = serializeIcalEvent(event(start, tzid), created);
+    return {
+      dtstart: prop(out, 'DTSTART', 'VEVENT')[0],
+      read: parseIcalEvents(out, 'cal')[0]!.start,
+    };
+  };
+
+  it.each([
+    // The VTIMEZONEs generated for 2025 start on 1 January 2024.
+    ['America/Argentina/Buenos_Aires', '2005-06-15T15:00:00.000Z', '20050615T120000'],
+    ['America/New_York', '2010-01-15T15:00:00.000Z', '20100115T100000'],
+  ])(
+    '%s: an event moved to before it is written at the offset it starts with',
+    (tzid, start, local) => {
+      expect(moved(start, tzid)).toEqual({ dtstart: `DTSTART;TZID=${tzid}:${local}`, read: start });
+    },
+  );
+
+  // Apple's VTIMEZONE for New York starts with the 2007 rules.
+  const APPLE_NY = [
+    'BEGIN:VTIMEZONE',
+    'TZID:America/New_York',
+    'BEGIN:DAYLIGHT',
+    'TZOFFSETFROM:-0500',
+    'TZOFFSETTO:-0400',
+    'DTSTART:20070311T020000',
+    'RRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=2SU',
+    'END:DAYLIGHT',
+    'BEGIN:STANDARD',
+    'TZOFFSETFROM:-0400',
+    'TZOFFSETTO:-0500',
+    'DTSTART:20071104T020000',
+    'RRULE:FREQ=YEARLY;BYMONTH=11;BYDAY=1SU',
+    'END:STANDARD',
+    'END:VTIMEZONE',
+  ].join('\r\n');
+
+  const readApple = (wall: string) =>
+    parseIcalEvents(
+      cal(
+        APPLE_NY,
+        'BEGIN:VEVENT',
+        'UID:a',
+        'DTSTAMP:20260101T000000Z',
+        `DTSTART;TZID=America/New_York:${wall}`,
+        'SUMMARY:a',
+        'END:VEVENT',
+      ),
+      'cal',
+    )[0]!.start;
+
+  it("reads another client's file at its first change's TZOFFSETFROM", () => {
+    expect(readApple('20050115T100000')).toBe('2005-01-15T15:00:00.000Z');
+    // The file says nothing about 2005's summer time, so July is read at -0500 too,
+    // as other clients read it: an hour from the real EDT.
+    expect(readApple('20050715T100000')).toBe('2005-07-15T15:00:00.000Z');
+    // From its first change on, the file's own rules.
+    expect(readApple('20070715T100000')).toBe('2007-07-15T14:00:00.000Z');
+  });
+
+  it("writes a time before another client's VTIMEZONE at that offset too", () => {
+    const stored = cal(
+      APPLE_NY,
+      'BEGIN:VEVENT',
+      'UID:early',
+      'DTSTAMP:20260101T000000Z',
+      'DTSTART;TZID=America/New_York:20250615T100000',
+      'SUMMARY:early',
+      'END:VEVENT',
+    );
+    const out = serializeIcalEvent(event('2005-01-15T15:00:00.000Z', 'America/New_York'), stored);
+    expect(prop(out, 'DTSTART', 'VEVENT')).toEqual([
+      'DTSTART;TZID=America/New_York:20050115T100000',
+    ]);
+    expect(out).not.toContain('DTSTART:20240101');
+  });
+
+  /** The UTC offset Intl gives `zone` at `ms`, in minutes. */
+  const intlOffset = (ms: number, zone: string) => {
+    const w = intlWall(ms, zone);
+    const local = Date.UTC(
+      +w.slice(0, 4),
+      +w.slice(4, 6) - 1,
+      +w.slice(6, 8),
+      +w.slice(9, 11),
+      +w.slice(11, 13),
+    );
+    return Math.round((local - Math.floor(ms / 60e3) * 60e3) / 60e3);
+  };
+
+  // Every zone: an event created for 2025 and moved to 2010 reads back as the same
+  // instant, and is at its real wall time wherever the offset then matches the one
+  // the VTIMEZONE starts with (1 January 2024). Elsewhere (a summer date, or a zone
+  // that changed its offset since) the file can't say, so only the read-back holds.
+  it.each(Intl.supportedValuesOf('timeZone'))('%s: moved to 2010', (tzid) => {
+    const startOffset = intlOffset(Date.UTC(2024, 0, 1, 12), tzid);
+    for (const month of [1, 7]) {
+      const ms = Date.UTC(2010, month - 1, 15, 15, 30);
+      const start = new Date(ms).toISOString();
+      const { dtstart, read } = moved(start, tzid);
+      expect(read).toBe(start);
+      if (intlOffset(ms, tzid) === startOffset) {
+        expect(dtstart).toBe(`DTSTART;TZID=${tzid}:${intlWall(ms, tzid)}`);
+      }
+    }
+  });
+});
+
 describe('loading ical.js', () => {
   it('goes through lib/icaljs.ts everywhere, so no module reads with the unfixed lookup', () => {
     const src = join(import.meta.dirname, '..');

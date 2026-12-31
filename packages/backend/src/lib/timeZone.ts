@@ -49,7 +49,8 @@ export interface WallTime {
   second: number;
 }
 
-function wallTime(ms: number, timeZone: string): WallTime {
+/** The wall-clock time of an instant in `timeZone`. */
+export function wallTime(ms: number, timeZone: string): WallTime {
   const parts: Record<string, number> = {};
   for (const p of ymdFormatter(timeZone).formatToParts(new Date(ms))) {
     if (p.type !== 'literal') parts[p.type] = Number(p.value);

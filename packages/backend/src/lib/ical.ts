@@ -10,7 +10,7 @@ import type {
 // crypto is available as a global in Node 19+; the import keeps older Node happy.
 import { createHash, randomUUID } from 'node:crypto';
 import { vtimezoneFromIntl } from './vtimezone.js';
-import { dateInZone, isValidTimeZone, wallTimeToMs } from './timeZone.js';
+import { addDays, dateInZone, isValidTimeZone, wallTime, wallTimeToMs } from './timeZone.js';
 import { ICAL, utcOffsetOfUtcTime } from './icaljs.js';
 
 /**
@@ -72,7 +72,12 @@ export function parseIcalEvents(
     try { return [parseVEvent(master, calendarId)]; } catch { return []; }
   }
 
-  return expandRecurring(masterEvent, master, calendarId, rangeStart, rangeEnd);
+  // The rule as stored is what the client edits and sends back: a different raw
+  // string would read as a changed rule and drop the series' exceptions. Only the
+  // expansion reads a DATE UNTIL on a timed series as through that day (#85).
+  const rule = parseRRule(master);
+  readUntilAsEndOfDay(master, null);
+  return expandRecurring(masterEvent, master, calendarId, rangeStart, rangeEnd, rule);
 }
 
 // ── Recurrence expansion ─────────────────────────────────────────────────────
@@ -85,6 +90,7 @@ function expandRecurring(
   calendarId: string,
   rangeStartStr: string,
   rangeEndStr: string,
+  rule: RecurrenceRule | null,
 ): EventJson[] {
   const rangeStart = ICAL.Time.fromJSDate(new Date(rangeStartStr), true);
   const rangeEnd = ICAL.Time.fromJSDate(new Date(rangeEndStr), true);
@@ -116,7 +122,7 @@ function expandRecurring(
     if (occEnd.compare(rangeStart) <= 0) continue;
 
     try {
-      results.push(occurrenceToEventJson(occDetails, masterVevent, calendarId));
+      results.push(occurrenceToEventJson(occDetails, masterVevent, calendarId, rule));
     } catch {
       // skip individual bad occurrences
     }
@@ -125,8 +131,14 @@ function expandRecurring(
   return results;
 }
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-function occurrenceToEventJson(occDetails: any, masterVevent: any, calendarId: string): EventJson {
+function occurrenceToEventJson(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  occDetails: any,
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  masterVevent: any,
+  calendarId: string,
+  rule: RecurrenceRule | null,
+): EventJson {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const item: any = occDetails.item; // ICAL.Event — exception instance or master
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -162,7 +174,7 @@ function occurrenceToEventJson(occDetails: any, masterVevent: any, calendarId: s
     end,
     allDay,
     tzid,
-    recurrenceRule: parseRRule(masterVevent),
+    recurrenceRule: rule,
     recurrenceId,
     alarms: parseAlarms(vevent),
     attendees: parseAttendees(vevent),
@@ -477,6 +489,78 @@ export function instantInZone(instant: Date, zone: any): any {
   return t;
 }
 
+interface Wall {
+  year: number;
+  month: number;
+  day: number;
+  hour: number;
+  minute: number;
+  second: number;
+}
+
+/**
+ * An RRULE UNTIL at wall time `wall` for a series whose DTSTART is `startProp`
+ * (DUE for a task without one), in the form RFC 5545 §3.3.10 requires: floating
+ * when DTSTART is floating, otherwise UTC. A wall time is read in DTSTART's zone; a
+ * UTC DTSTART, or a TZID nothing can resolve, has none, so `dayZone` (the user's
+ * zone, where the caller has it) or else UTC.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function untilAtWall(wall: Wall, startProp: any, dayZone: string | null): any {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const start: any = startProp.getFirstValue();
+  const tzid = startProp.getParameter('tzid');
+  const local = ICAL.Timezone.localTimezone;
+  if (start.zone === local && !tzid) return new ICAL.Time({ ...wall, isDate: false }, local);
+  if (start.zone !== local && start.zone !== ICAL.Timezone.utcTimezone) {
+    const at = new ICAL.Time({ ...wall, isDate: false }, start.zone).toJSDate() as Date;
+    return ICAL.Time.fromJSDate(at, true);
+  }
+  const ms =
+    dayZone && dayZone !== 'UTC'
+      ? wallTimeToMs(wall, dayZone)
+      : Date.UTC(wall.year, wall.month - 1, wall.day, wall.hour, wall.minute, wall.second);
+  return ICAL.Time.fromJSDate(new Date(ms), true);
+}
+
+/** The last second of a day: what an end date means for a timed series (#85). */
+function endOfDay(year: number, month: number, day: number): Wall {
+  return { year, month, day, hour: 23, minute: 59, second: 59 };
+}
+
+/**
+ * `recur` with a DATE UNTIL turned into the DATE-TIME a timed series needs (RFC
+ * 5545 §3.3.10): the end of that day in the series' zone, so the occurrences on
+ * the chosen last day are kept (#85). ical.js reads a DATE UNTIL on a timed
+ * series as that day's midnight, which drops them. Any other `recur` is returned
+ * as it is. `startProp` is DTSTART, or DUE for a task without one.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function untilForStart(recur: any, startProp: any, dayZone: string | null): any {
+  const until = recur?.until;
+  const start = startProp?.getFirstValue();
+  if (!until?.isDate || !(start instanceof ICAL.Time) || start.isDate) return recur;
+  const fixed = recur.clone();
+  fixed.until = untilAtWall(endOfDay(until.year, until.month, until.day), startProp, dayZone);
+  return fixed;
+}
+
+/**
+ * Read a component's DATE UNTIL as the end of that day where its series is timed
+ * (untilForStart). For reading only: DAVe's recurrence editor wrote such rules
+ * before #85, and they lost their last day. The stored copy keeps what it has.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function readUntilAsEndOfDay(comp: any, dayZone: string | null): void {
+  const startProp = comp.getFirstProperty('dtstart') ?? comp.getFirstProperty('due');
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  for (const prop of comp.getAllProperties('rrule') as any[]) {
+    const recur = prop.getFirstValue();
+    const fixed = untilForStart(recur, startProp, dayZone);
+    if (fixed !== recur) prop.setValue(fixed);
+  }
+}
+
 /**
  * A DATE-TIME property for `instant`: wall time in `tzid` when given (with a
  * VTIMEZONE), floating when `floating`, otherwise UTC.
@@ -755,7 +839,10 @@ function applyEventToVevent(vcal: any, vevent: any, event: EventJson, isMaster: 
       vevent.removeAllProperties('rrule');
       if (newRule) {
         const rruleProp = new ICAL.Property('rrule');
-        rruleProp.setValue(ICAL.Recur.fromString(newRule));
+        // DTSTART is already written: an end date the form sent as a day becomes
+        // the end of that day in the event's zone (#85).
+        const recur = ICAL.Recur.fromString(newRule);
+        rruleProp.setValue(untilForStart(recur, vevent.getFirstProperty('dtstart'), null));
         vevent.addProperty(rruleProp);
       }
     }
@@ -1002,12 +1089,10 @@ export function updateMasterVevent(rawIcs: string, event: EventJson): string {
         (new Date(event.end + 'T00:00:00Z').getTime() -
           new Date(event.start + 'T00:00:00Z').getTime()) / 86_400_000,
       );
-      // Shift the original date by the user's edit (occurrence date → new date).
+      // Shift the original date by the user's edit (occurrence date → new date). A
+      // timed series' occurrence is on its day in the series' zone (#84).
       const deltaDays = event.recurrenceId
-        ? Math.round(
-            (new Date(event.start.substring(0, 10) + 'T00:00:00Z').getTime() -
-              new Date(event.recurrenceId.substring(0, 10) + 'T00:00:00Z').getTime()) / 86_400_000,
-          )
+        ? daysBetween(occurrenceDay(event.recurrenceId, origStart), event.start.substring(0, 10))
         : 0;
       const startD = new Date(origDateStr + 'T00:00:00Z');
       startD.setUTCDate(startD.getUTCDate() + deltaDays);
@@ -1017,6 +1102,27 @@ export function updateMasterVevent(rawIcs: string, event: EventJson): string {
         ...anchoredEvent,
         start: startD.toISOString().substring(0, 10),
         end: endD.toISOString().substring(0, 10),
+      };
+    } else if (origStart.isDate) {
+      // All-day made timed (#84): the original first day, moved by the days the
+      // user moved the occurrence, at the time they chose, in the zone they chose.
+      // Not through origStart.toJSDate(), which reads a DATE in the process zone.
+      const zone = event.tzid ?? 'UTC';
+      const startMs = Date.parse(event.start);
+      const at = wallTime(startMs, zone);
+      const newDay = dayString(at);
+      const deltaDays = event.recurrenceId
+        ? daysBetween(event.recurrenceId.substring(0, 10), newDay)
+        : 0;
+      const [year, month, day] = addDays(icaltimeToDateString(origStart), deltaDays)
+        .split('-')
+        .map(Number) as [number, number, number];
+      const newStartMs = wallTimeToMs({ ...at, year, month, day }, zone);
+      const durationMs = Date.parse(event.end) - startMs;
+      anchoredEvent = {
+        ...anchoredEvent,
+        start: new Date(newStartMs).toISOString(),
+        end: new Date(newStartMs + durationMs).toISOString(),
       };
     } else {
       // Shift the original instant by the user's edit; carry over duration (in ms).
@@ -1044,36 +1150,316 @@ export function updateMasterVevent(rawIcs: string, event: EventJson): string {
   applyEventToVevent(vcal, master, anchoredEvent, true);
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const newStart: any = master.getFirstPropertyValue('dtstart');
-  if (!rruleChanged && origStart && newStart && origStart.isDate === newStart.isDate) {
-    // Wall-clock shift in the series' own zone (subtractDate compares local times).
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const shift: any = newStart.subtractDate(origStart);
-    if (shift.toSeconds() !== 0) shiftOccurrenceRefs(vcal, master, shift);
+  const newStartProp: any = master.getFirstProperty('dtstart');
+  const newStart = newStartProp?.getFirstValue();
+  if (!rruleChanged && origStart instanceof ICAL.Time && newStart instanceof ICAL.Time) {
+    if (origStart.isDate === newStart.isDate) {
+      rebaseOccurrenceRefs(vcal, master, origStart, newStartProp);
+    } else {
+      convertOccurrenceRefs(vcal, master, origStart, newStartProp);
+    }
   }
 
   return vcal.toString();
 }
 
-/** Move EXDATEs and exception RECURRENCE-IDs by `shift`, each in its own zone. */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-function shiftOccurrenceRefs(vcal: any, master: any, shift: any): void {
+/**
+ * Keep EXDATEs and exception RECURRENCE-IDs pointing at their occurrences, and move
+ * RDATEs with the series, after an "edit all" moved it from `origStart` to the
+ * DTSTART `newStartProp`.
+ *
+ * An RRULE is expanded in wall time, in DTSTART's zone, so an occurrence's place
+ * in the series is its wall time there. Each reference is read as wall time in the
+ * original DTSTART's zone, moved by the change in DTSTART's wall time, and written
+ * in the new DTSTART's form: its TZID, UTC or floating (#81). A time change within
+ * one zone just shifts the wall time; a zone change that keeps 10:00 moves nothing
+ * on the clock but rewrites every reference in the new zone, where it would
+ * otherwise still name 10:00 in the old one.
+ */
+function rebaseOccurrenceRefs(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const moved = (t: any) => {
-    const copy = t.clone();
-    copy.addDuration(shift);
-    return copy;
+  vcal: any,
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  master: any,
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  origStart: any,
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  newStartProp: any,
+): void {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const newStart: any = newStartProp.getFirstValue();
+  const shift = wallSeconds(newStart) - wallSeconds(origStart);
+  const sameForm = newStart.isDate || zoneKey(newStart) === zoneKey(origStart);
+  if (shift === 0 && sameForm) return;
+  const newTzid: string | null = newStart.isDate
+    ? null
+    : (newStartProp.getParameter('tzid') ?? null);
+
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const rebase = (t: any): any => {
+    // A reference of the other value type can't name an occurrence (RFC 5545
+    // §3.8.4.4): leave it as it is.
+    if (!(t instanceof ICAL.Time) || t.isDate !== origStart.isDate) return t;
+    const wall = t.isDate || zoneKey(t) === zoneKey(origStart) ? t : wallIn(t, origStart.zone);
+    const moved = new ICAL.Time(
+      {
+        year: wall.year,
+        month: wall.month,
+        day: wall.day,
+        hour: wall.hour,
+        minute: wall.minute,
+        second: wall.second,
+        isDate: wall.isDate,
+      },
+      newStart.isDate ? undefined : newStart.zone,
+    );
+    if (moved.isDate) moved.adjust(Math.round(shift / 86_400), 0, 0, 0);
+    else moved.adjust(0, 0, 0, shift);
+    return moved;
   };
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  for (const prop of master.getAllProperties('exdate') as any[]) {
+  const rewrite = (prop: any, values: any[]) => {
+    if (!newStart.isDate && (prop.getParameter('tzid') ?? null) !== newTzid) {
+      if (newTzid) prop.setParameter('tzid', newTzid);
+      else prop.removeParameter('tzid');
+    }
+    // RECURRENCE-ID takes one value, and ical.js refuses setValues on it.
+    if (prop.isMultiValue) prop.setValues(values);
+    else prop.setValue(values[0]);
+  };
+
+  // An RDATE is an extra occurrence of the series, so it moves with it like the
+  // rest; a PERIOD moves its start, and its end if it has one.
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const movable = (v: any): boolean =>
+    v instanceof ICAL.Period
+      ? !origStart.isDate
+      : v instanceof ICAL.Time && v.isDate === origStart.isDate;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const move = (v: any): any =>
+    v instanceof ICAL.Period
+      ? new ICAL.Period({
+          start: rebase(v.start),
+          ...(v.end ? { end: rebase(v.end) } : { duration: v.duration }),
+        })
+      : rebase(v);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const dateLists: any[] = [
+    ...master.getAllProperties('exdate'),
+    ...master.getAllProperties('rdate'),
+  ];
+  for (const prop of dateLists) {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    prop.setValues(prop.getValues().map((t: any) => moved(t)));
+    const values: any[] = prop.getValues();
+    // A property holds values of one form; if any can't be moved, none is.
+    if (!values.every(movable)) continue;
+    rewrite(prop, values.map(move));
   }
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   for (const v of vcal.getAllSubcomponents('vevent') as any[]) {
     const prop = v.getFirstProperty('recurrence-id');
-    if (prop) prop.setValue(moved(prop.getFirstValue()));
+    const rid = prop?.getFirstValue();
+    if (!(rid instanceof ICAL.Time) || rid.isDate !== origStart.isDate) continue;
+    rewrite(prop, [rebase(rid)]);
   }
+
+  // UNTIL moves too, or a series moved later loses its last occurrence (#85). An
+  // end date at the end of a day (what DAVe writes) stays the end of its day,
+  // moved by the days DTSTART moved; any other moves by the whole change.
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  for (const prop of master.getAllProperties('rrule') as any[]) {
+    const recur = prop.getFirstValue();
+    const until = recur?.until;
+    if (!(until instanceof ICAL.Time)) continue;
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    let moved: any;
+    if (origStart.isDate) {
+      if (!until.isDate) continue; // not of DTSTART's type (RFC 5545 §3.3.10): leave it
+      moved = rebase(until);
+    } else {
+      // A DATE UNTIL here predates #85; it meant through the end of that day.
+      const wall = until.isDate
+        ? new ICAL.Time({ ...endOfDay(until.year, until.month, until.day), isDate: false })
+        : zoneKey(until) === zoneKey(origStart)
+          ? until.clone()
+          : wallIn(until, origStart.zone);
+      const atEndOfDay = wall.hour === 23 && wall.minute === 59 && wall.second === 59;
+      const step = new ICAL.Time({ ...fields(wall), isDate: false });
+      if (atEndOfDay) {
+        const days = (wallSeconds(dayOf(newStart)) - wallSeconds(dayOf(origStart))) / 86_400;
+        step.adjust(Math.round(days), 0, 0, 0);
+      } else {
+        step.adjust(0, 0, 0, shift);
+      }
+      moved = untilAtWall(fields(step), newStartProp, null);
+    }
+    const next = recur.clone();
+    next.until = moved;
+    prop.setValue(next);
+  }
+}
+
+/**
+ * Keep a series' references to its occurrences after an "edit all" switched it
+ * between all-day and timed (#84). EXDATE, RDATE, RECURRENCE-ID and UNTIL must
+ * have DTSTART's value type (RFC 5545 §3.3.10, §3.8.4.4), or they no longer name
+ * an occurrence: deleted ones come back, edited ones are lost and the last day is
+ * cut. Each is taken to its day (a timed one in the original DTSTART's zone),
+ * moved by the days DTSTART moved, and written in the new type: a DATE, or that
+ * day at the series' new time of day in its zone. A timed UNTIL is the end of its
+ * day (#85). The edited occurrences keep their own times: the user's edits.
+ */
+function convertOccurrenceRefs(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  vcal: any,
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  master: any,
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  origStart: any,
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  newStartProp: any,
+): void {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const newStart: any = newStartProp.getFirstValue();
+  const newTzid: string | null = newStart.isDate
+    ? null
+    : (newStartProp.getParameter('tzid') ?? null);
+  const days = Math.round(
+    (wallSeconds(dayOf(newStart)) - wallSeconds(dayOf(origStart))) / 86_400,
+  );
+
+  /** The day `t` names in the series as it was, moved with the series, as a DATE. */
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const movedDay = (t: any): any => {
+    const wall = t.isDate || zoneKey(t) === zoneKey(origStart) ? t : wallIn(t, origStart.zone);
+    const day = dayOf(wall);
+    day.adjust(days, 0, 0, 0);
+    return day;
+  };
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const convert = (t: any): any => {
+    const day = movedDay(t);
+    if (newStart.isDate) return day;
+    const { hour, minute, second } = newStart;
+    return new ICAL.Time({ ...fields(day), hour, minute, second, isDate: false }, newStart.zone);
+  };
+  // A reference already of the new type was never one of the old series'
+  // occurrences (RFC 5545 §3.8.4.4): it is left as it is. A PERIOD RDATE of a timed
+  // series becomes its start's day.
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const convertible = (v: any): boolean =>
+    v instanceof ICAL.Period
+      ? !origStart.isDate
+      : v instanceof ICAL.Time && v.isDate === origStart.isDate;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const rewrite = (prop: any, values: any[]) => {
+    prop.resetType(newStart.isDate ? 'date' : 'date-time');
+    if (newTzid) prop.setParameter('tzid', newTzid);
+    else prop.removeParameter('tzid');
+    // RECURRENCE-ID takes one value, and ical.js refuses setValues on it.
+    if (prop.isMultiValue) prop.setValues(values);
+    else prop.setValue(values[0]);
+  };
+
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const dateLists: any[] = [
+    ...master.getAllProperties('exdate'),
+    ...master.getAllProperties('rdate'),
+  ];
+  for (const prop of dateLists) {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const values: any[] = prop.getValues();
+    if (!values.every(convertible)) continue;
+    rewrite(
+      prop,
+      values.map((v) => convert(v instanceof ICAL.Period ? v.start : v)),
+    );
+  }
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  for (const v of vcal.getAllSubcomponents('vevent') as any[]) {
+    const prop = v.getFirstProperty('recurrence-id');
+    const rid = prop?.getFirstValue();
+    if (!(rid instanceof ICAL.Time) || rid.isDate !== origStart.isDate) continue;
+    rewrite(prop, [convert(rid)]);
+  }
+
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  for (const prop of master.getAllProperties('rrule') as any[]) {
+    const recur = prop.getFirstValue();
+    const until = recur?.until;
+    if (!(until instanceof ICAL.Time)) continue;
+    const day = movedDay(until);
+    const next = recur.clone();
+    next.until = newStart.isDate
+      ? day
+      : untilAtWall(endOfDay(day.year, day.month, day.day), newStartProp, null);
+    prop.setValue(next);
+  }
+}
+
+/** The day ('YYYY-MM-DD') of a wall time. */
+function dayString(w: { year: number; month: number; day: number }): string {
+  const pad = (n: number, len = 2) => String(n).padStart(len, '0');
+  return `${pad(w.year, 4)}-${pad(w.month)}-${pad(w.day)}`;
+}
+
+/** Whole days from one 'YYYY-MM-DD' to another. */
+function daysBetween(from: string, to: string): number {
+  return Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000);
+}
+
+/**
+ * The day ('YYYY-MM-DD') an occurrence reference from the client names in a series
+ * starting `seriesStart`: a date as it is, an instant on its day in the series'
+ * zone (its wall date in UTC is a different day for an evening in the Americas).
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function occurrenceDay(ref: string, seriesStart: any): string {
+  if (DATE_ONLY.test(ref) || seriesStart.isDate) return ref.substring(0, 10);
+  const at = ICAL.Time.fromJSDate(new Date(ref), true);
+  const wall = zoneKey(seriesStart) === 'Z' ? at : wallIn(at, seriesStart.zone);
+  return icaltimeToDateString(wall);
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function fields(t: any): Wall {
+  const { year, month, day, hour, minute, second } = t;
+  return { year, month, day, hour, minute, second };
+}
+
+/** The day a time falls on, by its wall clock, as a DATE. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function dayOf(t: any): any {
+  return new ICAL.Time({ year: t.year, month: t.month, day: t.day, isDate: true });
+}
+
+/** A time's wall-clock fields as seconds, zone ignored, so two compare as clocks. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function wallSeconds(t: any): number {
+  const h = t.isDate ? 0 : t.hour;
+  const m = t.isDate ? 0 : t.minute;
+  const sec = t.isDate ? 0 : t.second;
+  return Date.UTC(t.year, t.month - 1, t.day, h, m, sec) / 1000;
+}
+
+/** Which zone a DATE-TIME is in, as a comparable key: UTC, floating or a TZID. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function zoneKey(t: any): string {
+  if (t.zone === ICAL.Timezone.utcTimezone) return 'Z';
+  if (!t.zone || t.zone === ICAL.Timezone.localTimezone) return 'floating';
+  return `tz:${t.zone.tzid}`;
+}
+
+/**
+ * The instant `t` names, as wall time in `zone`: a VTIMEZONE's zone, UTC, or
+ * floating (ical.js reads floating in the process zone, so it compares there).
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function wallIn(t: any, zone: any): any {
+  const instant = t.toJSDate() as Date;
+  if (zone === ICAL.Timezone.utcTimezone) return ICAL.Time.fromJSDate(instant, true);
+  if (!zone || zone === ICAL.Timezone.localTimezone) return ICAL.Time.fromJSDate(instant, false);
+  return instantInZone(instant, zone);
 }
 
 /**
@@ -1237,6 +1623,25 @@ function alarmDescription(alarm: AlarmJson, summary: string): string | null {
   return alarm.description || null;
 }
 
+/**
+ * The last day an RRULE UNTIL allows, as YYYY-MM-DD: its date, read in the zone of
+ * the series' DTSTART (`startProp`). A UTC UNTIL at the end of a day in that zone
+ * (#85) is the next day in UTC; in the zone it is the day the user chose. Floating
+ * is its own wall time; a series in UTC, or a TZID nothing resolves, reads in UTC.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function untilDay(until: any, startProp: any): string {
+  if (until.isDate || until.zone !== ICAL.Timezone.utcTimezone) return icaltimeToDateString(until);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const zone: any = startProp?.getFirstValue()?.zone;
+  const resolved =
+    zone instanceof ICAL.Timezone &&
+    zone !== ICAL.Timezone.utcTimezone &&
+    zone !== ICAL.Timezone.localTimezone;
+  const at = until.toJSDate() as Date;
+  return resolved ? icaltimeToDateString(instantInZone(at, zone)) : at.toISOString().slice(0, 10);
+}
+
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function parseRRule(vevent: any): RecurrenceRule | null {
   const rruleProp = vevent.getFirstProperty('rrule');
@@ -1252,9 +1657,8 @@ function parseRRule(vevent: any): RecurrenceRule | null {
     }
 
     const until = rruleVal?.until;
-    const untilStr: string | undefined = until != null
-      ? (until.toJSDate?.() ?? new Date(String(until))).toISOString().substring(0, 10)
-      : undefined;
+    const untilStr: string | undefined =
+      until instanceof ICAL.Time ? untilDay(until, vevent.getFirstProperty('dtstart')) : undefined;
 
     const parts = rruleVal?.parts ?? {};
     const byDay: string[] | undefined = Array.isArray(parts['BYDAY']) ? parts['BYDAY'] : undefined;
@@ -1489,6 +1893,9 @@ export function computeNextOccurrence(
     expansionComp.addProperty(newRruleProp);
   }
 
+  // A DATE UNTIL on a timed task means through that day, in the user's zone for a
+  // task in UTC (#85). expansionComp is this function's own parsed copy.
+  readUntilAsEndOfDay(expansionComp, completion?.timeZone ?? null);
   const expansion = new ICAL.RecurExpansion({
     component: expansionComp,
     dtstart: anchorTime,
@@ -1773,8 +2180,15 @@ export function completedCopyBaseIcs(rawIcs: string | null): string | undefined 
  * fields we don't render are preserved verbatim (round-trip fidelity).
  *
  * When rawIcs is absent (create path), a fresh VCALENDAR is built.
+ *
+ * `opts.timeZone` is the user's zone: where a task in UTC has its days, for the
+ * end of a recurrence's last day.
  */
-export function serializeIcalTask(task: TaskJson, rawIcs?: string): string {
+export function serializeIcalTask(
+  task: TaskJson,
+  rawIcs?: string,
+  opts: { timeZone?: string } = {},
+): string {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let vcal: any;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -1864,17 +2278,21 @@ export function serializeIcalTask(task: TaskJson, rawIcs?: string): string {
     vtodo.addProperty(relProp);
   }
 
-  // RRULE — preserve existing if task.rrule is null (we don't edit it in M3),
-  // or update if a value is explicitly provided.
-  if (task.rrule !== null && task.rrule !== undefined) {
+  // RRULE: left alone when the client didn't send one (null/undefined) or sent the
+  // stored one back, so another client's exact UNTIL survives a save. A changed
+  // rule's end date, sent as a day, becomes the end of that day (#85): in the
+  // task's zone, or the user's for a task in UTC. DTSTART and DUE are written above.
+  const oldRrule = String(vtodo.getFirstPropertyValue('rrule')?.toString() ?? '');
+  if (task.rrule !== null && task.rrule !== undefined && task.rrule !== oldRrule) {
     vtodo.removeAllProperties('rrule');
     if (task.rrule) {
       const rruleProp = new ICAL.Property('rrule');
-      rruleProp.setValue(ICAL.Recur.fromString(task.rrule));
+      const startProp = vtodo.getFirstProperty('dtstart') ?? vtodo.getFirstProperty('due');
+      const recur = ICAL.Recur.fromString(task.rrule);
+      rruleProp.setValue(untilForStart(recur, startProp, opts.timeZone ?? null));
       vtodo.addProperty(rruleProp);
     }
   }
-  // If task.rrule is null/undefined (not sent by client), leave any existing RRULE alone.
 
   // VALARMs: the list sent is the task's whole alarm list, so an empty one
   // removes them all. List and single-task responses both carry the parsed
