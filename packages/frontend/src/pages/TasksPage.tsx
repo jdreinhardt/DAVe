@@ -25,7 +25,16 @@ import {
   X,
   ArrowUpDown,
 } from 'lucide-react';
-import type { Calendar, Task, TaskJson, TasksQueryParams, TasksResponse, ArchivedTask, TaskLayout } from '@dave/shared';
+import type {
+  Calendar,
+  Task,
+  TaskJson,
+  TasksQueryParams,
+  TasksResponse,
+  TaskWriteResponse,
+  ArchivedTask,
+  TaskLayout,
+} from '@dave/shared';
 import {
   fetchTasks,
   fetchTask,
@@ -46,7 +55,7 @@ import { cn } from '../lib/utils';
 import TaskEditForm, { emptyTaskJson } from '../components/TaskEditForm';
 import TaskGantt from '../components/TaskGantt';
 import { computeUnschedule } from '../lib/gantt';
-import type { GanttZoom } from '../lib/gantt';
+import type { GanttZoom, QuickAddDraft } from '../lib/gantt';
 import { useHotkey } from '../hooks/useHotkey';
 import { useDateFormat } from '../hooks/useDateFormat';
 import { formatDate, formatDateTime, formatTime } from '../lib/dateFormat';
@@ -1613,9 +1622,13 @@ export default function TasksPage() {
   );
   const hasTaskCollections = taskCollections.length > 0;
 
-  const visibleCollectionUrls = useMemo(
-    () => taskCollections.filter((c) => !hiddenTaskCollections.has(c.id)).map((c) => c.url),
+  const visibleTaskCollections = useMemo(
+    () => taskCollections.filter((c) => !hiddenTaskCollections.has(c.id)),
     [taskCollections, hiddenTaskCollections],
+  );
+  const visibleCollectionUrls = useMemo(
+    () => visibleTaskCollections.map((c) => c.url),
+    [visibleTaskCollections],
   );
 
   // ── Mutations ─────────────────────────────────────────────────────────────
@@ -1941,6 +1954,62 @@ export default function TasksPage() {
       tz: dateFmt.timeZone,
     }),
     [filterStatus, filterDue, filterPriority, search, sort, order, visibleCollectionUrls, dateFmt.timeZone],
+  );
+  // For the Gantt's Add task row, which checks the list as it is once its write
+  // lands, not as it was when the title was entered.
+  const paramsRef = useRef(params);
+  useEffect(() => {
+    paramsRef.current = params;
+  }, [params]);
+
+  // The Gantt's Add task row. Its own mutation rather than createMutation, whose
+  // onSuccess closes the create modal and selects the new task: that opens the
+  // detail pane and takes focus from a row meant for entering several in a row.
+  const { mutateAsync: quickAddTask } = useMutation({
+    mutationFn: (data: TaskJson) => createTask(data),
+  });
+
+  const handleGanttQuickAdd = useCallback(
+    async ({ uid, summary, collectionUrl }: QuickAddDraft): Promise<boolean> => {
+      let result: TaskWriteResponse;
+      try {
+        result = await quickAddTask({ ...emptyTaskJson(collectionUrl), uid, summary });
+      } catch (err: unknown) {
+        showToast(writeErrorMessage(err, 'Failed to create task. Please try again.'));
+        return false;
+      }
+      savePref('dave:tasks:lastCollectionUrl', result.collectionUrl);
+
+      // With no filter or search active, an undated open task in a visible list
+      // is certain to be in the list, so show it now rather than after a refetch.
+      // Under a filter only the server can say, so that case waits for it.
+      const current = paramsRef.current;
+      if (!current.status && !current.due && !current.priority && !current.q) {
+        const key = ['tasks', current];
+        // Or an in-flight refetch could land after this and drop the task again.
+        await queryClient.cancelQueries({ queryKey: key, exact: true });
+        const created: Task = {
+          uid: result.uid,
+          etag: result.etag,
+          collectionUrl: result.collectionUrl,
+          collectionId: result.collectionId,
+          data: result.data,
+          fallbackDue: null,
+        };
+        queryClient.setQueryData<TasksResponse>(key, (old) =>
+          old && !old.tasks.some((t) => t.uid === created.uid)
+            ? { ...old, tasks: [...old.tasks, created], total: old.total + 1 }
+            : old,
+        );
+      }
+      await queryClient.invalidateQueries({ queryKey: ['tasks'] });
+      const shown = queryClient
+        .getQueryData<TasksResponse>(['tasks', paramsRef.current])
+        ?.tasks.some((t) => t.uid === result.uid);
+      if (!shown) showToast('Task added, but the current filters hide it.');
+      return true;
+    },
+    [quickAddTask, queryClient, showToast],
   );
 
   const tasksQuery = useQuery({
@@ -2691,6 +2760,9 @@ export default function TasksPage() {
               onCommitDates={handleGanttCommit}
               onUnschedule={handleUnschedule}
               dragEnabled={!isMobile}
+              quickAddCollections={visibleTaskCollections}
+              quickAddDefaultUrl={loadPref<string>('dave:tasks:lastCollectionUrl', '') || null}
+              onQuickAdd={handleGanttQuickAdd}
             />
           )}
         </div>
