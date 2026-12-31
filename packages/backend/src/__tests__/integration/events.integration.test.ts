@@ -335,6 +335,55 @@ describe('events are edited in place on the server', () => {
     }
   });
 
+  it("an event moved to before its file's VTIMEZONE starts keeps its offset (#89)", async () => {
+    // Created for 2025, its VTIMEZONE starts in 2024 and is kept on every save.
+    const uid = `vtz-before-${Date.now()}`;
+    const data = {
+      ...simpleEvent(uid, 'Moved before the VTIMEZONE'),
+      start: '2025-06-15T15:00:00.000Z',
+      end: '2025-06-15T16:00:00.000Z',
+      tzid: 'America/Argentina/Buenos_Aires',
+    };
+    const res = await app.inject({
+      method: 'POST',
+      url: `/api/calendars/${calendarId}/events`,
+      headers: { cookie },
+      payload: { data },
+    });
+    expect(res.statusCode).toBe(201);
+    try {
+      const created = res.json() as CalendarEvent;
+      const put = await app.inject({
+        method: 'PUT',
+        url: `/api/events/${created.id}`,
+        headers: { cookie },
+        payload: {
+          data: {
+            ...data,
+            start: '2005-06-15T15:00:00.000Z', // 12:00 in Buenos Aires
+            end: '2005-06-15T16:00:00.000Z',
+            calendarId,
+          },
+          etag: created.etag,
+        },
+      });
+      expect(put.statusCode).toBe(200);
+      const raw = await readRaw(uid);
+      expect(raw).toContain('DTSTART;TZID=America/Argentina/Buenos_Aires:20050615T120000');
+      expect(raw.match(/BEGIN:VTIMEZONE/g)).toHaveLength(1);
+      // The server places it by the VTIMEZONE's first TZOFFSETFROM too.
+      const found = await app.inject({
+        method: 'GET',
+        url: `/api/calendars/${calendarId}/events?start=2005-06-15T14:30:00Z&end=2005-06-15T15:30:00Z`,
+        headers: { cookie },
+      });
+      const mine = (found.json() as CalendarEvent[]).filter((e) => e.data.uid === uid);
+      expect(mine.map((e) => e.data.start)).toEqual(['2005-06-15T15:00:00.000Z']);
+    } finally {
+      await fetch(objectUrl(uid), { method: 'DELETE', headers: davAuth });
+    }
+  });
+
   it('editing a single event keeps its unknown properties', async () => {
     const uid = `inplace-one-${Date.now()}`;
     const ics = seed(uid)

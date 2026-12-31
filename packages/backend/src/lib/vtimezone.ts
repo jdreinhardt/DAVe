@@ -14,9 +14,9 @@
 // for the next few decades.
 //
 // Every VTIMEZONE starts with the offset in force at the start of its first year,
-// so a date before the zone's first change in range has one too (#82). Without it
-// the file has no offset there: ical.js reads UTC+0, other clients take the first
-// change's TZOFFSETFROM, and the two disagree on the time.
+// so a date before the zone's first change in range has its own offset in the file
+// (#82). Without it, readers (DAVe included, #89) can only take the first change's
+// TZOFFSETFROM there.
 
 const DAY_MS = 86_400_000;
 const WEEKDAYS = ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'];
