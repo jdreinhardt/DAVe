@@ -59,6 +59,7 @@ lib/
   davErrorReply.ts   replyDavError — a failed DAV write → the route's HTTP reply
   secureFetch.ts     global fetch guard against https→http downgrades (first import in server.ts)
   vcard.ts           vCard 3.0/4.0 parser + serializer (hand-rolled; no vCard library)
+  icaljs.ts          loads ical.js once (ICAL) and overrides its DST offset lookups
   ical.ts            iCalendar parser + serializer + mutation helpers (ical.js)
   vtimezone.ts       VTIMEZONE text for an IANA zone, from Intl (no tz database bundled)
   timeZone.ts        days and wall times in the user's zone (from the client's `tz`)
@@ -138,7 +139,12 @@ Saves never rebuild a component from JSON. `serializeIcalEvent`, `serializeIcalT
 
 **Time zones.** ical.js resolves a TZID only through a VTIMEZONE in the same file, and RFC 7809 lets servers leave standard zones out. `addMissingTimezones` runs right after every parse (events, tasks, journals, the cache's `parseEntry`) and before every write, adding a VTIMEZONE built by `lib/vtimezone.ts` for each IANA TZID that has none. New zoned events get one the same way. The VTIMEZONE carries the zone's current DST rules, with earlier transitions listed as RDATEs, so a series is right on both sides of a DST change in other clients too.
 
-**Alarms.** `parseValarm` gives each VALARM an opaque `key` (`u:<UID>`, or a hash of its text). `applyAlarms`, used by events and tasks, keeps a VALARM the client sends back unchanged exactly as stored, changes only `ACTION`/`TRIGGER`/`DESCRIPTION` on an edited one (dropping `ATTACH`, and EMAIL's `ATTENDEE`/`SUMMARY`, if the action changed), builds new ones fresh and removes missing ones.
+**Alarms.** `parseValarm` gives each VALARM an opaque `key` (`u:<UID>`, or a hash of its text). `applyAlarms`, used by events and tasks, keeps a VALARM the client sends back unchanged exactly as stored, changes only `ACTION`/`TRIGGER`/`DESCRIPTION` on an edited one (dropping `ATTACH`, and EMAIL's `ATTENDEE`/`SUMMARY`, if the action changed), builds new ones fresh and removes missing ones. Other alarm rules:
+- An absolute trigger is returned as a UTC instant. A TZID is read in the item's zone, while a floating time or an unknown TZID is read as UTC.
+- Every action is kept as read (`DISPLAY`, `EMAIL`, `AUDIO`, `NONE`). Apple's `ACTION:NONE` placeholders are hidden in the UI but saved back.
+- A VALARM with no `TRIGGER` is invalid and is dropped on read. An unparseable trigger on write is a 400, never garbage.
+- An alarm whose text is the item's old title is sent with empty text, so the server writes the new title and DAVe's own alarms follow a rename. Text another client wrote is kept.
+- The forms show absolute triggers and compound durations (`-PT1H30M`) read-only and save them back unchanged.
 
 Recurring event mutations use helpers in `lib/ical.ts`:
 - `addExdate` — adds an EXDATE to exclude a single occurrence (scope=this delete)
@@ -155,7 +161,15 @@ Recurring event mutations use helpers in `lib/ical.ts`:
 
 **Write errors.** Servers answer the same refusal with different statuses (see "Server portability"). `writeFailure` in `lib/dav.ts` builds the error for every object write: a `no-uid-conflict` precondition → 409; a 404, 409, 410 or 412 → one Depth-0 PROPFIND on the parent collection, then 404 if it's gone, otherwise 412 (changed or deleted since the client loaded it); anything else passes through, so a refusal stays a 4xx for `createThen`. Routes reply with `replyDavError` (`lib/davErrorReply.ts`): 403/404/409/412 with a message the frontend shows (`writeErrorMessage` in `api/client.ts`), a 401 ends the session, and 5xx and network errors become a logged 502.
 
-`ical.js` (Mozilla) is the underlying parser. Do not add a second iCal parser.
+**DST changes.** RFC 5545 §3.3.5 reads a wall time in the repeated hour of a fall-back change as the first occurrence, and one in the skipped hour of a spring-forward change with the offset from before the gap. ical.js 2.2.1 reads both the other way, and its `convertToZone` picks the wrong side of a change when writing. `lib/icaljs.ts` fixes both without patching the library:
+- It replaces `ICAL.Timezone.prototype.utcOffset`, the lookup every zoned read goes through (`toJSDate`, `compare`, recurrence expansion), with the RFC's rule.
+- Writers (`timedProperty`, `setDateOrDatetime`, `apiValueToTime`) put an instant into a zone with `instantInZone` instead of `convertToZone`.
+- Both work from the zone's change list in the file's own VTIMEZONE (an ical.js internal; `ical.dst.test.ts` fails if it changes), so non-IANA TZIDs work and the result matches what other clients read.
+- An absolute alarm trigger with a TZID is read in the item's zone the same way.
+
+The write-side bug is fixed upstream (kewisch/ical.js@6c3534089) but not yet released. When an ical.js release has it, `instantInZone` can go back to `convertToZone`; the tests will confirm it. The read-side rule isn't fixed upstream, so that override stays. One trade-off: an instant in the *second* repeated hour can't be written as a TZID wall time, because the RFC gives that wall time to the first.
+
+`ical.js` (Mozilla) is the underlying parser. Do not add a second iCal parser. Import `ICAL` from `lib/icaljs.ts` so the override is always installed first.
 
 ## Task dates
 
