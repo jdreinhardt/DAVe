@@ -86,7 +86,7 @@ For development setup (hot reload, dev Docker stack), see [docs/CONTRIBUTING.md]
 - Create, edit, and delete events
 - Recurring events with a full RRULE editor; edit "this / this and following / all instances"
 - Drag-to-move and drag-to-resize
-- Multiple `VALARM` reminders per event (written as standards-compliant iCal so other clients fire them)
+- Multiple `VALARM` reminders per event (written as standards-compliant iCal so other clients fire them); on an all-day event a reminder is set as a time of day, 09:00 on the day by default
 - Timezone handling: events display in your time zone (the browser's, unless you pick another in Settings → General); the original timezone is shown as a secondary line when it differs
 - Calendar color swatches and visibility toggles in the sidebar
 
@@ -94,7 +94,8 @@ For development setup (hot reload, dev Docker stack), see [docs/CONTRIBUTING.md]
 - Based on VTODO; requires at least one calendar collection advertising VTODO support
 - Three layouts: list, compact list, kanban by status
 - Subtask support via `RELATED-TO` with indented tree rendering
-- Recurring tasks roll forward on completion (advances DTSTART/DUE to next occurrence, resets status — no RECURRENCE-ID overrides)
+- Recurring tasks roll forward on completion (advances DTSTART/DUE to the next occurrence that hasn't started yet, resets status — no RECURRENCE-ID overrides)
+- Reminders count from the due date (or the start, for a task without one); on an all-day task they're set as a time of day, 09:00 on the day by default
 - Sort by due date, priority, alphabetical, creation/modification date, or category
 - Filter by status, category, calendar, due date range, and priority
 - Full-text search across summary, description, and categories (debounced, runs against local cache)

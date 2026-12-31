@@ -56,11 +56,16 @@ workers/
                      every collection already known to the cache, for each live session
 lib/
   dav.ts             tsdav wrappers — all CalDAV/CardDAV operations
+  davErrorReply.ts   replyDavError — a failed DAV write → the route's HTTP reply
+  secureFetch.ts     global fetch guard against https→http downgrades (first import in server.ts)
   vcard.ts           vCard 3.0/4.0 parser + serializer (hand-rolled; no vCard library)
   ical.ts            iCalendar parser + serializer + mutation helpers (ical.js)
+  vtimezone.ts       VTIMEZONE text for an IANA zone, from Intl (no tz database bundled)
+  timeZone.ts        days and wall times in the user's zone (from the client's `tz`)
   entryParser.ts     raw ICS → cache-row shape for tasks/notes/journals
   routeUtils.ts      cache-row → API JSON helpers shared by task/note/journal routes
   crypto.ts          AES-256-GCM encrypt/decrypt for credential storage
+  oidc.ts            OIDC relying party (openid-client)
 db/
   index.ts           sessions.sqlite — sessions, user_settings, address_book_colors
   cache.ts           cache.db schema — entries, entry_categories, entry_relations,
@@ -82,7 +87,7 @@ config.ts            Zod-validated environment variables
 - The background `SyncWorker` polls every `SYNC_INTERVAL_SECONDS`, running an incremental `sync-collection` REPORT per known collection. Initial seeding happens on first navigation to Tasks/Notes/Journals (via `/api/sync/tasks` and `/api/sync/notes`), not in the worker — so idle sessions generate no PROPFIND traffic.
 - If the server rejects a stored sync token (`SyncTokenInvalidError` — Radicale prunes tokens after ~30 days), `cacheSync` clears that collection's rows and re-syncs from an empty token. This is the only correct rebuild path: a full REPORT lists current members but reports no deletions, so clearing first is what keeps gap-deleted objects out of the cache.
 - Eviction: completed tasks older than `COMPLETED_TASK_RETENTION_DAYS` leave the cache (not the server); `MAX_CACHED_ENTRIES_PER_USER` hard-caps growth. The "Search Archived" toggle in Tasks reaches past the cache with a ranged DAV query (`DAV_ARCHIVE_SEARCH_MAX_AGE_DAYS`).
-
+- The date columns (`entries.dtstart`, `due`) are for SQL filtering and sorting only. They hold a DATE as UTC-midnight ms, the same as a DATE-TIME at that instant, so they can't say whether a value was all-day. API responses take dates from the row's ICS instead (`parseDateStringsFromIcs`, `parseDtstartFromVJournalIcs`): `YYYY-MM-DD` for a DATE, an ISO instant for a DATE-TIME. Tasks, journals and search all do this.
 - Sync re-parses an object only when its ETag changes, so a change to how `parseEntry` derives a column would leave old rows with old values. Bump `CACHE_VERSION` in `db/cache.ts` with such a change: on startup a `cache.db` below that version (SQLite `user_version`) is emptied, sync state included, and re-seeds on the next visit to Tasks/Notes/Journals.
 
 The cache is disposable by design — deleting `cache.db` loses nothing; it rebuilds from the server.
@@ -121,19 +126,47 @@ The parser handles vCard 3.0 and 4.0, line unfolding, escaped characters, groupe
 DAV server (iCal text)
   └─ parseIcalEvents()      → EventJson[]  (one entry per expanded occurrence)
         │
-        │  edit in UI
+        │  edit in UI (the client keeps the event's ETag)
         ▼
-  serializeIcalEvent()      → iCal text
-  └─ PUT to the DAV server
+  GET the stored copy       (404/410 here → 412: deleted elsewhere)
+  serializeIcalEvent(event, storedIcs)
+                            → the stored VCALENDAR, edited in place
+  └─ PUT with If-Match: the client's ETag
 ```
+
+Saves never rebuild a component from JSON. `serializeIcalEvent`, `serializeIcalTask` and `serializeIcalJournal` take the stored ICS and change only the properties the JSON carries whose values differ; everything else (ATTENDEE, ORGANIZER, X- properties, parameters, EXDATE/RDATE, the VTIMEZONEs) is left as it was. Tasks and journals edit the raw ICS from the cache, so they need no extra GET. A changed date keeps its form: wall time in its TZID, floating, or UTC; `DTEND` vs `DURATION` is kept.
+
+**Time zones.** ical.js resolves a TZID only through a VTIMEZONE in the same file, and RFC 7809 lets servers leave standard zones out. `addMissingTimezones` runs right after every parse (events, tasks, journals, the cache's `parseEntry`) and before every write, adding a VTIMEZONE built by `lib/vtimezone.ts` for each IANA TZID that has none. New zoned events get one the same way. The VTIMEZONE carries the zone's current DST rules, with earlier transitions listed as RDATEs, so a series is right on both sides of a DST change in other clients too.
+
+**Alarms.** `parseValarm` gives each VALARM an opaque `key` (`u:<UID>`, or a hash of its text). `applyAlarms`, used by events and tasks, keeps a VALARM the client sends back unchanged exactly as stored, changes only `ACTION`/`TRIGGER`/`DESCRIPTION` on an edited one (dropping `ATTACH`, and EMAIL's `ATTENDEE`/`SUMMARY`, if the action changed), builds new ones fresh and removes missing ones.
 
 Recurring event mutations use helpers in `lib/ical.ts`:
 - `addExdate` — adds an EXDATE to exclude a single occurrence (scope=this delete)
-- `injectException` — inserts or replaces a VEVENT RECURRENCE-ID override
-- `truncateRrule` — rewrites RRULE with an UNTIL date (scope=future delete/edit)
-- `updateMasterVevent` — updates the master VEVENT fields without touching exceptions
+- `injectException` — inserts or replaces a VEVENT RECURRENCE-ID override; RECURRENCE-ID takes the master DTSTART's form (zone, DATE vs DATE-TIME)
+- `truncateRrule` — rewrites RRULE with an UNTIL before the cut and drops the EXDATEs, RDATEs and exceptions at or after it (scope=following delete/edit)
+- `updateMasterVevent` — edits the master VEVENT in place. When the start moves, `shiftOccurrenceRefs` moves the EXDATEs and exception RECURRENCE-IDs by the same wall-clock shift in the series' zone, so cancelled and edited occurrences stay attached; if the RRULE itself changed, exceptions are dropped. RDATEs aren't shifted.
+- `continuationIcs` — the new series of a "this and following" split: an "edit all" of the original with DTSTART at the split occurrence and a new UID. It carries the exceptions and EXDATEs after the split (shifted like `updateMasterVevent`), and lowers a `COUNT` by the occurrences left in the original.
+
+**Multi-write operations.** CalDAV can't make two writes atomic, so `lib/dav.ts` orders them to fail safe:
+- A "this and following" split (`splitSeries`, for both edits and moves) checks the client's ETag, creates the continuation, then truncates the original with `If-Match`.
+- A move (`relocateEvent`) checks the client's ETag, PUTs the new copy, then DELETEs the old one with `If-Match`.
+- Both go through `createThen`: if the second write is refused (4xx) the original is provably unchanged, so the new object is deleted again; after a 5xx or a network error it's kept, because the write may have landed. The worst case is a duplicate, never a lost event. Truncating first and restoring on failure was rejected: a server that returns no ETag after a PUT (Baikal sometimes does) can't be restored safely.
+- The ETag check (`assertEtagCurrent`) runs before the first write because that write goes to a new URL, where `If-Match` protects nothing. It compares weakly: a compressing proxy may mark a GET's ETag `W/` while the listing's stays strong.
+
+**Write errors.** Servers answer the same refusal with different statuses (see "Server portability"). `writeFailure` in `lib/dav.ts` builds the error for every object write: a `no-uid-conflict` precondition → 409; a 404, 409, 410 or 412 → one Depth-0 PROPFIND on the parent collection, then 404 if it's gone, otherwise 412 (changed or deleted since the client loaded it); anything else passes through, so a refusal stays a 4xx for `createThen`. Routes reply with `replyDavError` (`lib/davErrorReply.ts`): 403/404/409/412 with a message the frontend shows (`writeErrorMessage` in `api/client.ts`), a 401 ends the session, and 5xx and network errors become a logged 502.
 
 `ical.js` (Mozilla) is the underlying parser. Do not add a second iCal parser.
+
+## Task dates
+
+The rules for a task's DTSTART and DUE, and where they're enforced:
+
+- **The user's zone.** Every task request sends the display zone as `?tz=`. The backend uses it (via `zoneOrUtc`, UTC when missing or invalid) for the `due` filters, the due it fills in, and roll-forward. The server process's zone never matters.
+- **RFC 5545 §3.8.2.3.** DTSTART and DUE have the same value type; the task form has one "All day" switch for both. DUE is later than DTSTART, so DAVe never writes a due equal to the start.
+- **Recurring tasks always have a date.** A save never leaves a recurring task with neither DTSTART nor DUE: create and update fill in today in the user's zone, the form refuses the save, and the gantt won't unschedule one. A DUE is added only when a recurring task has no dates, or when it's created with a start in the past (today, at the start's time of day if it's timed).
+- **The fallback due is display only.** An active recurring task without a DUE gets `Task.fallbackDue` in the API: its start, or today in the user's zone when it has none. `data.due` stays the real DUE, so writes never save the fallback. The list, filters and sorting, detail pane, calendar overlay and gantt show it (`recurringFallbackDue` on the backend, `shownDue` on the frontend). Search shows only the start: "today" next to a search result would read as a real due date. A drag is the user picking a date, so the gantt (`chartedData`) and calendar drops (`taskDropData`) may write it.
+- **Roll-forward.** Completing a recurring task moves it to the first occurrence that hasn't started at the moment of completion (`computeNextOccurrence` with a `CompletionMoment`); an all-day occurrence starts at midnight in the user's zone. It must also come after the current occurrence. The completed occurrence is kept as a copy built from the raw ICS without RRULE/RDATE/EXDATE and VALARMs (`completedCopyBaseIcs`).
+- Tasks another client stored against these rules are left as they are until the user changes the dates.
 
 ## Client sync model
 
@@ -151,9 +184,12 @@ src/
   components/      modals, forms, detail panes; TaskGantt.tsx renders the gantt view
   contexts/        Settings (server-persisted via /api/settings), CollectionVisibility,
                    MobileHeader, ContactDrag, NoteDrag
-  hooks/           useIsMobile, useHotkey, useSyncCollections, useViewNavItems
+  hooks/           useIsMobile, useHotkey, useSyncCollections, useViewNavItems,
+                   useDateFormat (week start, clock and time zone settings, resolved)
   lib/             gantt.ts (pure gantt layout math — unit-tested), calendarLayers.ts
-                   (maps tasks/journals onto FullCalendar event inputs), utils.ts
+                   (maps tasks/journals onto FullCalendar event inputs), dateFormat.ts,
+                   timeZone.ts (display zone), calendarViews.ts (the Agenda view),
+                   alarms.ts (reminder drafts, defaults and labels), utils.ts
 ```
 
 Server state is owned by `@tanstack/react-query`; UI state lives in contexts. The calendar view is FullCalendar; tasks and journals appear on it as derived event inputs (`lib/calendarLayers.ts`) styled with CSS classes rather than custom `eventContent` DOM. The gantt view is deliberately *not* FullCalendar — `lib/gantt.ts` computes the layout and `TaskGantt.tsx` renders it.
@@ -179,6 +215,21 @@ README "OIDC sign-in".
 The runtime speaks standard CalDAV/CardDAV (RFC 4791 / 6352 / 6578) through tsdav and holds no
 server-specific behavior. The integration and e2e suites run unchanged against both Baikal and
 Radicale; if a test ever needs to branch on the server, treat that as a portability regression.
+
+The servers do differ in what they answer, and the code absorbs each difference without
+knowing which server it's on:
+
+| Behavior | Baikal | Radicale | Handled by |
+|---|---|---|---|
+| New object in a collection that doesn't exist | 404 | 409, bare body | `writeFailure` |
+| New object with a UID another object in the collection has | 201 (allowed) | 409 with `no-uid-conflict` | `writeFailure` |
+| DELETE with `If-Match` of an object deleted elsewhere | 412 | 404 | `writeFailure` |
+| A TZID whose VTIMEZONE isn't in the file | served as stored | VTIMEZONE added on GET | `addMissingTimezones` |
+| An event PUT into a tasks-only calendar | 403 | 201 (accepted) | — |
+| Time-range REPORT on a series with both RRULE and RDATE | skips the series | returns it | — (server bug; seeds use RRULE + EXDATE) |
+
+The last two rows matter for tests: a read-only collection can't be set up the same way on both
+servers, so the 403 paths are unit-tested only, and integration seeds avoid RRULE + RDATE.
 
 Two things are worth knowing when adding a third server:
 

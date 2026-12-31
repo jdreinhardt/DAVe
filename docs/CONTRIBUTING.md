@@ -86,6 +86,12 @@ requests from one IP within seconds, which is the default per-minute cap, so aga
 random tests fail with 429s. Setup checks the app's limit first and stops with a clear message if
 it's too low. The login throttle stays at 10 attempts per 15 minutes either way.
 
+The specs share one test account. `settings.spec.ts` changes that account's settings (default
+page, time zone, week start, clock), which the other specs read, so it runs in its own `settings`
+project that starts only after the main `chromium` project has finished. A failure in `chromium`
+makes Playwright skip `settings` for that run; fix the first failure and the settings tests run
+again.
+
 OIDC sign-in is a separate Playwright project, because OIDC mode disables password login and so
 cannot share an app instance with the suite above. It runs against a second DAVe on port 3500:
 

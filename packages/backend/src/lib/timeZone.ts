@@ -1,7 +1,8 @@
-// Day arithmetic in a user's time zone, for the date-relative task filters
-// ("today", "this week"). The server's own zone is irrelevant to what "today"
-// means for the user, so the client sends its display zone and every day
-// boundary here is computed in that zone with Intl.
+// Day and wall-time arithmetic in a user's time zone. The server's own zone is
+// irrelevant to what "today" means for the user, so every task request sends the
+// display zone (`?tz=`) and every day boundary here is computed in that zone with
+// Intl. Used for the date-relative task filters ("today", "this week"), the due
+// filled in for a recurring task, and where a completed one rolls forward.
 
 const formatterCache = new Map<string, Intl.DateTimeFormat>();
 
