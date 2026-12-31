@@ -147,12 +147,17 @@ export interface VCardPhone {
   value: string;
   types: string[];
   preferred: boolean;
+  // Opaque id of the stored vCard line this was read from (set by the server on
+  // read). Send it back unchanged so a save edits that line in place and keeps what
+  // isn't modeled here (its group, other parameters). Absent on a new item.
+  key?: string;
 }
 
 export interface VCardEmail {
   value: string;
   types: string[];
   preferred: boolean;
+  key?: string; // see VCardPhone.key
 }
 
 export interface VCardAddress {
@@ -163,6 +168,7 @@ export interface VCardAddress {
   postalCode: string;
   country: string;
   preferred: boolean;
+  key?: string; // see VCardPhone.key
 }
 
 export interface VCardName {
@@ -177,6 +183,7 @@ export interface VCardCustomField {
   property: string; // raw property name, e.g. "X-SIGNAL"
   value: string;
   parameters: Record<string, string>;
+  key?: string; // see VCardPhone.key
 }
 
 export interface ContactJson {
@@ -280,6 +287,9 @@ export interface CreateContactRequest {
 export interface UpdateContactRequest {
   data: ContactJson;
   etag: string;
+  // Move the contact to this address book as part of the save. Absent or the
+  // contact's own address book: an ordinary update.
+  addressBookId?: string;
 }
 
 export interface ContactWriteResponse {

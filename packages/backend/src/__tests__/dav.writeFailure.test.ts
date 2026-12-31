@@ -106,6 +106,13 @@ describe('a failed write', () => {
 
   it('applies to contacts too, with the address book as the collection', async () => {
     server(409, 'Conflict in the request.', 404);
+    // A contact save reads the stored copy first; here it's the PUT that fails.
+    const serve = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) =>
+      (init?.method ?? 'GET') === 'GET'
+        ? new Response('BEGIN:VCARD\r\nVERSION:3.0\r\nUID:c1\r\nFN:C\r\nEND:VCARD\r\n')
+        : serve(url, init),
+    );
     const contact: ContactJson = {
       uid: 'c1',
       version: '3.0',
@@ -127,6 +134,9 @@ describe('a failed write', () => {
     await expect(
       updateContact(session, 'friends', 'c1', contact, '"e"', testConfig),
     ).rejects.toMatchObject({ statusCode: 404 });
-    expect(calls()[1]).toBe('PROPFIND http://dav.test/dav.php/ab/alice/friends/');
+    expect(calls().slice(1)).toEqual([
+      'PUT http://dav.test/dav.php/ab/alice/friends/c1.vcf',
+      'PROPFIND http://dav.test/dav.php/ab/alice/friends/',
+    ]);
   });
 });

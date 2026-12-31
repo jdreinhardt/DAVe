@@ -501,6 +501,9 @@ function contactId(url: string): string {
 
 // ── Contact write operations ───────────────────────────────────────────────────
 
+const VCARD_TYPE = 'text/vcard; charset=utf-8';
+const CALENDAR_TYPE = 'text/calendar; charset=utf-8';
+
 function addressBookUrl(session: SessionData, addressBookId: string): string {
   return `${session.addressBookHomeUrl.replace(/\/$/, '')}/${encodeSegment(addressBookId)}/`;
 }
@@ -517,33 +520,31 @@ export interface ContactWriteResult {
   data: ContactJson;
 }
 
+/**
+ * Creates a contact. `raw`, when given, is the vCard `data` was read from (an
+ * import): it is written with `data` applied, so what ContactJson doesn't model
+ * survives. The result's data is read back from what was written, so its item
+ * keys name the new copy's lines.
+ */
 export async function createContact(
   session: SessionData,
   addressBookId: string,
   data: ContactJson,
   _config: Config,
+  raw?: string,
 ): Promise<ContactWriteResult> {
   const uid = data.uid || crypto.randomUUID();
-  const contactData: ContactJson = { ...data, uid };
-  const vcardStr = serializeVCard(contactData);
+  const vcardStr = serializeVCard({ ...data, uid }, raw);
   const url = contactUrl(session, addressBookId, uid);
-
-  const res = await davFetch(url, {
-    method: 'PUT',
-    headers: {
-      ...authHeadersFor(session),
-      'Content-Type': 'text/vcard; charset=utf-8',
-      'If-None-Match': '*',
-    },
-    body: vcardStr,
-  });
-
-  if (!res.ok) throw await writeFailure(session, 'PUT', url, res);
-
-  const etag = res.headers.get('ETag') ?? `"${uid}"`;
-  return { id: uid, url, etag, addressBookId, data: contactData };
+  const etag = await putNewObject(session, url, vcardStr, VCARD_TYPE);
+  return { id: uid, url, etag: etag ?? `"${uid}"`, addressBookId, data: parseVCard(vcardStr) };
 }
 
+/**
+ * Saves `data` over the stored contact, editing the stored vCard in place (see
+ * `serializeVCard`). The PUT carries the client's ETag, so a copy changed since
+ * the client loaded it is refused (412).
+ */
 export async function updateContact(
   session: SessionData,
   addressBookId: string,
@@ -552,14 +553,15 @@ export async function updateContact(
   etag: string,
   _config: Config,
 ): Promise<ContactWriteResult> {
-  const vcardStr = serializeVCard(data);
+  const { raw } = await fetchRawContact(session, addressBookId, id);
+  const vcardStr = serializeVCard(data, raw);
   const url = contactUrl(session, addressBookId, id);
 
   const res = await davFetch(url, {
     method: 'PUT',
     headers: {
       ...authHeadersFor(session),
-      'Content-Type': 'text/vcard; charset=utf-8',
+      'Content-Type': VCARD_TYPE,
       'If-Match': etag,
     },
     body: vcardStr,
@@ -568,7 +570,39 @@ export async function updateContact(
   if (!res.ok) throw await writeFailure(session, 'PUT', url, res);
 
   const newEtag = res.headers.get('ETag') ?? etag;
-  return { id, url, etag: newEtag, addressBookId, data };
+  return { id, url, etag: newEtag, addressBookId, data: parseVCard(vcardStr) };
+}
+
+/**
+ * Moves a contact to another address book, applying `data` in the same operation:
+ * the stored vCard, edited in place, is created in `newAddressBookId` under the
+ * same name, then the original is deleted with the client's ETag (see
+ * `createThen`). A copy changed since the client loaded it is refused (412) before
+ * anything is written.
+ */
+export async function moveContact(
+  session: SessionData,
+  addressBookId: string,
+  id: string,
+  data: ContactJson,
+  etag: string,
+  newAddressBookId: string,
+  config: Config,
+): Promise<ContactWriteResult> {
+  const { raw, etag: storedEtag } = await fetchRawContact(session, addressBookId, id);
+  assertEtagCurrent(etag, storedEtag);
+  const vcardStr = serializeVCard(data, raw);
+  const newUrl = contactUrl(session, newAddressBookId, id);
+  const { etag: newEtag } = await createThen(session, newUrl, vcardStr, VCARD_TYPE, () =>
+    deleteContact(session, addressBookId, id, etag, config),
+  );
+  return {
+    id,
+    url: newUrl,
+    etag: newEtag ?? etag,
+    addressBookId: newAddressBookId,
+    data: parseVCard(vcardStr),
+  };
 }
 
 export async function deleteContact(
@@ -589,6 +623,25 @@ export async function deleteContact(
   });
 
   if (!res.ok) throw await writeFailure(session, 'DELETE', url, res);
+}
+
+/** The stored vCard of one contact and its ETag ('' when the server sends none). */
+async function fetchRawContact(
+  session: SessionData,
+  addressBookId: string,
+  id: string,
+): Promise<{ raw: string; etag: string }> {
+  const url = contactUrl(session, addressBookId, id);
+  const res = await davFetch(url, { headers: authHeadersFor(session) });
+  if (res.status === 404 || res.status === 410) {
+    // Deleted by another client since this one loaded it: the conflict a PUT with
+    // its ETag would hit (412), unless the whole address book is gone (404).
+    throw await writeFailure(session, 'GET', url, res);
+  }
+  if (!res.ok) {
+    throw Object.assign(new Error(`GET failed: ${res.status}`), { statusCode: res.status });
+  }
+  return { raw: await res.text(), etag: res.headers.get('ETag') ?? '' };
 }
 
 export async function fetchRawContacts(
@@ -700,22 +753,23 @@ async function putNewEvent(
 }
 
 /**
- * PUTs `ics` to `url`, refusing to overwrite an existing object. Returns the new
+ * PUTs `body` to `url`, refusing to overwrite an existing object. Returns the new
  * object's ETag, or null when the server sends none.
  */
 async function putNewObject(
   session: SessionData,
   url: string,
-  ics: string,
+  body: string,
+  contentType = CALENDAR_TYPE,
 ): Promise<string | null> {
   const res = await davFetch(url, {
     method: 'PUT',
     headers: {
       ...authHeadersFor(session),
-      'Content-Type': 'text/calendar; charset=utf-8',
+      'Content-Type': contentType,
       'If-None-Match': '*',
     },
-    body: ics,
+    body,
   });
   if (!res.ok) throw await writeFailure(session, 'PUT', url, res);
   return res.headers.get('ETag');
@@ -723,7 +777,7 @@ async function putNewObject(
 
 /**
  * The two writes of an operation that adds a new object and changes the original
- * (a move, or a "this and following" split): create `ics` at `newUrl`, then run
+ * (a move, or a "this and following" split): create `body` at `newUrl`, then run
  * `finish`, the write to the original. CalDAV can't make the pair atomic, so the
  * new object goes first: if `finish` fails, the original still holds everything,
  * and the worst left behind is a duplicate, never a loss.
@@ -737,10 +791,11 @@ async function putNewObject(
 async function createThen<T>(
   session: SessionData,
   newUrl: string,
-  ics: string,
+  body: string,
+  contentType: string,
   finish: () => Promise<T>,
 ): Promise<{ etag: string | null; result: T }> {
-  const etag = await putNewObject(session, newUrl, ics);
+  const etag = await putNewObject(session, newUrl, body, contentType);
   try {
     return { etag, result: await finish() };
   } catch (e) {
@@ -788,8 +843,12 @@ async function splitSeries(
   const ics = fromSeries?.ics ?? serializeIcalEvent(event);
   const newUrl = calendarObjectUrl(session, calendarId, uid);
 
-  const { etag: newEtag, result: truncatedEtag } = await createThen(session, newUrl, ics, () =>
-    putRawIcs(session, url, truncateRrule(raw, at, data.allDay), etag),
+  const { etag: newEtag, result: truncatedEtag } = await createThen(
+    session,
+    newUrl,
+    ics,
+    CALENDAR_TYPE,
+    () => putRawIcs(session, url, truncateRrule(raw, at, data.allDay), etag),
   );
   return {
     etag: truncatedEtag,
@@ -924,7 +983,7 @@ export async function moveEvent(
 function assertEtagCurrent(clientEtag: string, storedEtag: string): void {
   const opaque = (tag: string) => tag.trim().replace(/^W\//, '');
   if (storedEtag && opaque(clientEtag) !== opaque(storedEtag)) {
-    throw Object.assign(new Error('Event changed since the client loaded it'), { statusCode: 412 });
+    throw Object.assign(new Error('Changed since the client loaded it'), { statusCode: 412 });
   }
 }
 
@@ -942,7 +1001,7 @@ async function relocateEvent(
   etag: string,
   config: Config,
 ): Promise<string> {
-  const { etag: newEtag } = await createThen(session, newUrl, ics, () =>
+  const { etag: newEtag } = await createThen(session, newUrl, ics, CALENDAR_TYPE, () =>
     deleteEvent(session, oldCalendarId, id, etag, config),
   );
   return newEtag ?? etag;

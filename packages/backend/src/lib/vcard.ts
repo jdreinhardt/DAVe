@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type {
   ContactJson,
   VCardAddress,
@@ -22,7 +23,15 @@ const STANDARD_PROPS = new Set([
 ]);
 
 type Params = Record<string, string | string[]>;
-type PropEntry = { group: string; property: string; parameters: Params; value: string };
+// `line` is the property as stored (unfolded): an unchanged property is written back
+// as it was, and its hash is the `key` an item read from it carries.
+type PropEntry = {
+  group: string;
+  property: string;
+  parameters: Params;
+  value: string;
+  line: string;
+};
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -191,13 +200,22 @@ function tokenize(raw: string): { parsedVcard: PropEntry[]; getProperty(p: strin
       }
     }
 
-    entries.push({ group, property, parameters, value });
+    entries.push({ group, property, parameters, value, line });
   }
 
   return {
     parsedVcard: entries,
     getProperty(prop: string) { return entries.filter((e) => e.property === prop.toUpperCase()); },
   };
+}
+
+/**
+ * The `key` of an item read from `entry`: a hash of its stored line. The read and
+ * the save work from the same stored copy (the save's If-Match refuses one that
+ * changed in between), so the hash finds the line again.
+ */
+function lineKey(entry: PropEntry): string {
+  return createHash('sha256').update(entry.line).digest('base64url').slice(0, 22);
 }
 
 export function parseVCard(raw: string): ContactJson {
@@ -225,15 +243,28 @@ export function parseVCard(raw: string): ContactJson {
     const types = getTypes(p.parameters);
     // vCard 4.0 TEL values may be tel: URIs
     const value = p.value.replace(/^tel:/i, '');
-    return { value, types: types.filter((t) => t !== 'PREF'), preferred: isPref(p.parameters, types) };
+    return {
+      value,
+      types: types.filter((t) => t !== 'PREF'),
+      preferred: isPref(p.parameters, types),
+      key: lineKey(p),
+    };
   });
 
   const emails: VCardEmail[] = get('EMAIL').map((p) => {
     const types = getTypes(p.parameters);
-    return { value: p.value, types: types.filter((t) => t !== 'PREF'), preferred: isPref(p.parameters, types) };
+    return {
+      value: p.value,
+      types: types.filter((t) => t !== 'PREF'),
+      preferred: isPref(p.parameters, types),
+      key: lineKey(p),
+    };
   });
 
-  const addresses: VCardAddress[] = get('ADR').map((p) => parseAddress(p.value, p.parameters));
+  const addresses: VCardAddress[] = get('ADR').map((p) => ({
+    ...parseAddress(p.value, p.parameters),
+    key: lineKey(p),
+  }));
 
   const urls: string[] = get('URL').map((p) => p.value);
 
@@ -257,6 +288,7 @@ export function parseVCard(raw: string): ContactJson {
       parameters: Object.fromEntries(
         Object.entries(p.parameters).map(([k, v]) => [k, Array.isArray(v) ? v.join(',') : v]),
       ),
+      key: lineKey(p),
     }));
 
   return {
@@ -297,90 +329,378 @@ function serializeDate(iso: string | null): string | null {
   return iso.replace(/-/g, '');
 }
 
-export function serializeVCard(data: ContactJson): string {
-  const lines: string[] = [
-    'BEGIN:VCARD',
-    `VERSION:${data.version || '3.0'}`,
-  ];
+// ── Property values ───────────────────────────────────────────────────────────
+// Shared by a new vCard and an edit of a stored one, so both write a field alike.
+
+function fnValue(data: ContactJson): string {
+  return escapeText(
+    data.fullName || [data.name.given, data.name.family].filter(Boolean).join(' ') || data.uid,
+  );
+}
+
+function nValue(n: VCardName): string {
+  return [n.family, n.given, n.middle, n.prefix, n.suffix].map(escapeStructured).join(';');
+}
+
+// ADR: POBox;ExtAddr;Street;City;Region;PostalCode;Country. The first two aren't
+// modeled; an edit passes the stored ones through, already escaped.
+function adrValue(addr: VCardAddress, poBox = '', extended = ''): string {
+  return [
+    poBox,
+    extended,
+    escapeStructured(addr.street),
+    escapeStructured(addr.city),
+    escapeStructured(addr.region),
+    escapeStructured(addr.postalCode),
+    escapeStructured(addr.country),
+  ].join(';');
+}
+
+/** PHOTO's parameters and value: inline data in the version's own form, or a URI. */
+function photoParts(photo: string, version: string): { params: Params; value: string } | null {
+  if (!photo.startsWith('data:')) return { params: {}, value: photo };
+  const m = photo.match(/^data:(image\/(\w+));base64,(.+)$/s);
+  if (!m) return null;
+  const b64 = m[3]!.replace(/\s/g, '');
+  if ((version || '3.0') === '3.0') {
+    return { params: { ENCODING: 'b', TYPE: m[2]!.toUpperCase() }, value: b64 };
+  }
+  return { params: {}, value: `data:${m[1]!};base64,${b64}` };
+}
+
+function formatLine(group: string, property: string, params: Params, value: string): string {
+  const paramPart = Object.entries(params)
+    .map(([k, v]) => `;${k}=${Array.isArray(v) ? v.join(',') : v}`)
+    .join('');
+  return `${group ? `${group}.` : ''}${property}${paramPart}:${value}`;
+}
+
+/** TYPE (and PREF) parameters for an item, with PREF as a type, the vCard 3.0 way. */
+function typeParams(types: string[], preferred: boolean): Params {
+  const all = preferred ? [...types, 'PREF'] : types;
+  return all.length ? { TYPE: all.join(',') } : {};
+}
+
+export function serializeVCard(data: ContactJson, stored?: string): string {
+  if (stored) {
+    const edited = editVCard(stored, data);
+    if (edited) return edited;
+  }
+
+  const lines: string[] = ['BEGIN:VCARD', `VERSION:${data.version || '3.0'}`];
 
   // UID and FN are required by RFC
-  lines.push(foldLine(`UID:${data.uid}`));
-  lines.push(foldLine(`FN:${escapeText(data.fullName || [data.name.given, data.name.family].filter(Boolean).join(' ') || data.uid)}`));
+  lines.push(`UID:${data.uid}`);
+  lines.push(`FN:${fnValue(data)}`);
+  lines.push(`N:${nValue(data.name)}`);
 
-  // N: family;given;middle;prefix;suffix
-  const n = data.name;
-  lines.push(foldLine(`N:${escapeStructured(n.family)};${escapeStructured(n.given)};${escapeStructured(n.middle)};${escapeStructured(n.prefix)};${escapeStructured(n.suffix)}`));
-
-  if (data.nickname) lines.push(foldLine(`NICKNAME:${escapeText(data.nickname)}`));
-  if (data.organization) lines.push(foldLine(`ORG:${escapeText(data.organization)}`));
-  if (data.title) lines.push(foldLine(`TITLE:${escapeText(data.title)}`));
+  if (data.nickname) lines.push(`NICKNAME:${escapeText(data.nickname)}`);
+  if (data.organization) lines.push(`ORG:${escapeText(data.organization)}`);
+  if (data.title) lines.push(`TITLE:${escapeText(data.title)}`);
 
   for (const phone of data.phones) {
-    const types = phone.preferred ? [...phone.types, 'PREF'] : phone.types;
-    const typePart = types.length ? `;TYPE=${types.join(',')}` : '';
-    lines.push(foldLine(`TEL${typePart}:${phone.value}`));
+    lines.push(formatLine('', 'TEL', typeParams(phone.types, phone.preferred), phone.value));
   }
-
   for (const email of data.emails) {
-    const types = email.preferred ? [...email.types, 'PREF'] : email.types;
-    const typePart = types.length ? `;TYPE=${types.join(',')}` : '';
-    lines.push(foldLine(`EMAIL${typePart}:${email.value}`));
+    lines.push(formatLine('', 'EMAIL', typeParams(email.types, email.preferred), email.value));
   }
-
   for (const addr of data.addresses) {
-    const types = addr.preferred ? [...addr.types, 'PREF'] : addr.types;
-    const typePart = types.length ? `;TYPE=${types.join(',')}` : '';
-    // ADR: POBox;ExtAddr;Street;City;Region;PostalCode;Country
-    const val = [
-      '',
-      '',
-      escapeStructured(addr.street),
-      escapeStructured(addr.city),
-      escapeStructured(addr.region),
-      escapeStructured(addr.postalCode),
-      escapeStructured(addr.country),
-    ].join(';');
-    lines.push(foldLine(`ADR${typePart}:${val}`));
+    lines.push(formatLine('', 'ADR', typeParams(addr.types, addr.preferred), adrValue(addr)));
   }
-
-  for (const url of data.urls) {
-    lines.push(foldLine(`URL:${url}`));
-  }
+  for (const url of data.urls) lines.push(`URL:${url}`);
 
   const bday = serializeDate(data.birthday);
-  if (bday) lines.push(foldLine(`BDAY:${bday}`));
+  if (bday) lines.push(`BDAY:${bday}`);
 
   const ann = serializeDate(data.anniversary);
-  if (ann) lines.push(foldLine(`ANNIVERSARY:${ann}`));
+  if (ann) lines.push(`ANNIVERSARY:${ann}`);
 
-  if (data.note) lines.push(foldLine(`NOTE:${escapeText(data.note)}`));
+  if (data.note) lines.push(`NOTE:${escapeText(data.note)}`);
 
-  if (data.photo) {
-    if (data.photo.startsWith('data:')) {
-      const m = data.photo.match(/^data:(image\/(\w+));base64,(.+)$/s);
-      if (m) {
-        const subtype = m[2]!.toUpperCase();
-        const b64 = m[3]!.replace(/\s/g, '');
-        // vCard 3.0 encoding
-        if ((data.version ?? '3.0') === '3.0') {
-          lines.push(foldLine(`PHOTO;ENCODING=b;TYPE=${subtype}:${b64}`));
-        } else {
-          lines.push(foldLine(`PHOTO:data:${m[1]!};base64,${b64}`));
-        }
-      }
-    } else {
-      lines.push(foldLine(`PHOTO:${data.photo}`));
-    }
-  }
+  const photo = data.photo ? photoParts(data.photo, data.version) : null;
+  if (photo) lines.push(formatLine('', 'PHOTO', photo.params, photo.value));
 
-  for (const cf of data.customFields) {
-    const params = Object.entries(cf.parameters)
-      .map(([k, v]) => `${k}=${v}`)
-      .join(';');
-    const paramPart = params ? `;${params}` : '';
-    lines.push(foldLine(`${cf.property}${paramPart}:${cf.value}`));
-  }
+  for (const cf of data.customFields)
+    lines.push(formatLine('', cf.property, cf.parameters, cf.value));
 
   lines.push('END:VCARD');
-  return lines.join('\r\n') + '\r\n';
+  return lines.map(foldLine).join('\r\n') + '\r\n';
+}
+
+// ── In-place edit of a stored vCard ───────────────────────────────────────────
+
+type UrlItem = { value: string; key?: string };
+
+/** A structured value split on unescaped semicolons, each part left escaped. */
+function splitEscaped(value: string): string[] {
+  const parts: string[] = [];
+  let cur = '';
+  for (let i = 0; i < value.length; i++) {
+    if (value[i] === '\\' && i + 1 < value.length) {
+      cur += value[i]! + value[++i]!;
+    } else if (value[i] === ';') {
+      parts.push(cur);
+      cur = '';
+    } else {
+      cur += value[i];
+    }
+  }
+  parts.push(cur);
+  return parts;
+}
+
+function without(params: Params, drop: string[]): Params {
+  return Object.fromEntries(Object.entries(params).filter(([k]) => !drop.includes(k)));
+}
+
+// Parameters that describe the old value and are wrong for a rewritten one: a
+// 2.1-style transfer encoding, a VALUE type (BDAY;VALUE=text), ADR's formatted LABEL.
+const VALUE_BOUND_PARAMS = ['ENCODING', 'CHARSET', 'VALUE'];
+
+const sameName = (a: VCardName, b: VCardName) =>
+  a.prefix === b.prefix &&
+  a.given === b.given &&
+  a.middle === b.middle &&
+  a.family === b.family &&
+  a.suffix === b.suffix;
+const sameList = (a: string[], b: string[]) =>
+  a.length === b.length && a.every((x, i) => x === b[i]);
+const samePhone = (a: VCardPhone | VCardEmail, b: VCardPhone | VCardEmail) =>
+  a.value === b.value && a.preferred === b.preferred && sameList(a.types, b.types);
+const sameAddress = (a: VCardAddress, b: VCardAddress) =>
+  a.street === b.street &&
+  a.city === b.city &&
+  a.region === b.region &&
+  a.postalCode === b.postalCode &&
+  a.country === b.country &&
+  a.preferred === b.preferred &&
+  sameList(a.types, b.types);
+const sameCustom = (a: VCardCustomField, b: VCardCustomField) => {
+  const pa = Object.entries(a.parameters);
+  return (
+    a.property.toUpperCase() === b.property.toUpperCase() &&
+    a.value === b.value &&
+    pa.length === Object.keys(b.parameters).length &&
+    pa.every(([k, v]) => b.parameters[k] === v)
+  );
+};
+
+/**
+ * `stored` with `data` applied, changing only what `data` models and what actually
+ * changed. Every other property (CATEGORIES, IMPP, GENDER, RELATED, X- properties,
+ * an Apple `item1.` label's group, a parameter this app doesn't read) is written
+ * back as stored, and so is an unchanged field. A list item (phone, email, address,
+ * custom field) finds its stored line by `key`, or failing that by being
+ * unchanged; an edited one keeps its line's group and other parameters, a new one
+ * is added after the last of its kind, and a stored one the list no longer has is
+ * removed, with the X- lines of its group. Null when `stored` has no properties.
+ */
+function editVCard(stored: string, data: ContactJson): string | null {
+  const entries = tokenize(stored).parsedVcard;
+  if (!entries.length) return null;
+  const old = parseVCard(stored);
+  const version = entries.find((e) => e.property === 'VERSION')?.value ?? data.version;
+
+  // One slot per stored property: its line (null once removed) and lines added after it.
+  const slots = entries.map((e) => ({
+    line: e.line as string | null,
+    after: [] as string[],
+  }));
+  const tail: string[] = [];
+  const removedGroups = new Set<string>();
+  const indicesOf = (pred: (e: PropEntry) => boolean) =>
+    entries.flatMap((e, i) => (pred(e) ? [i] : []));
+  const add = (property: string, line: string) => {
+    const last = indicesOf((e) => e.property === property).pop();
+    if (last === undefined) tail.push(line);
+    else slots[last]!.after.push(line);
+  };
+  const remove = (i: number) => {
+    slots[i]!.line = null;
+    if (entries[i]!.group) removedGroups.add(entries[i]!.group.toUpperCase());
+  };
+
+  // A single-valued field: the first of its property, which is the one parsed.
+  const scalar = (property: string, changed: boolean, value: string | null, params?: Params) => {
+    if (!changed) return;
+    const i = entries.findIndex((e) => e.property === property);
+    if (value === null) {
+      if (i >= 0) remove(i);
+      return;
+    }
+    if (i < 0) {
+      add(property, formatLine('', property, params ?? {}, value));
+      return;
+    }
+    const e = entries[i]!;
+    slots[i]!.line = formatLine(
+      e.group,
+      property,
+      params ?? without(e.parameters, VALUE_BOUND_PARAMS),
+      value,
+    );
+  };
+  const text = (s: string) => (s ? escapeText(s) : null);
+
+  // A UID is never removed: one sent empty leaves the stored one.
+  scalar('UID', !!data.uid && data.uid !== old.uid, data.uid);
+  scalar('FN', data.fullName !== old.fullName, fnValue(data));
+  scalar('N', !sameName(data.name, old.name), nValue(data.name));
+  scalar('NICKNAME', data.nickname !== old.nickname, text(data.nickname));
+  scalar('TITLE', data.title !== old.title, text(data.title));
+  scalar('NOTE', data.note !== old.note, text(data.note));
+  scalar('BDAY', data.birthday !== old.birthday, serializeDate(data.birthday));
+  scalar('ANNIVERSARY', data.anniversary !== old.anniversary, serializeDate(data.anniversary));
+  {
+    // Only the organization's name is modeled; its units stay as stored.
+    const org = entries.find((e) => e.property === 'ORG');
+    const units = org ? splitEscaped(org.value).slice(1) : [];
+    scalar(
+      'ORG',
+      data.organization !== old.organization,
+      data.organization ? [escapeText(data.organization), ...units].join(';') : null,
+    );
+  }
+  {
+    const photo = data.photo ? photoParts(data.photo, version) : null;
+    scalar('PHOTO', data.photo !== old.photo, photo?.value ?? null, photo?.params);
+  }
+
+  /**
+   * A list field against its stored lines (`indices`, in the order parsed into
+   * `stored`). `line` builds an item's line, from the stored one it replaces if any.
+   */
+  function list<T extends { key?: string }>(
+    indices: number[],
+    storedItems: T[],
+    items: T[],
+    same: (a: T, b: T) => boolean,
+    line: (item: T, base?: PropEntry) => string,
+    property: string | null,
+    pairLeftovers = false,
+  ) {
+    const used = storedItems.map(() => false);
+    const claim = (pred: (s: T) => boolean) => {
+      const i = storedItems.findIndex((s, j) => !used[j] && pred(s));
+      if (i >= 0) used[i] = true;
+      return i;
+    };
+    // Keys first, so an item matched by content can't take another item's line.
+    const matched = items.map((item) => (item.key ? claim((s) => s.key === item.key) : -1));
+    items.forEach((item, j) => {
+      if (matched[j]! < 0) matched[j] = claim((s) => same(s, item));
+    });
+    if (pairLeftovers) {
+      // Items without keys (URLs): an edited one takes the next unmatched stored line.
+      items.forEach((_, j) => {
+        if (matched[j]! < 0) matched[j] = claim(() => true);
+      });
+    }
+
+    items.forEach((item, j) => {
+      const i = matched[j]!;
+      if (i < 0) {
+        const newLine = line(item);
+        if (property) add(property, newLine);
+        else tail.push(newLine);
+      } else if (!same(storedItems[i]!, item)) {
+        const e = entries[indices[i]!]!;
+        slots[indices[i]!]!.line = line(item, e);
+      }
+    });
+    used.forEach((u, i) => {
+      if (!u) remove(indices[i]!);
+    });
+  }
+
+  // An edited item keeps its line's group and parameters, with TYPE and PREF set
+  // the way the line had them: PREF=1 (vCard 4.0) or a PREF type (3.0).
+  const itemParams = (
+    base: PropEntry | undefined,
+    types: string[],
+    preferred: boolean,
+    drop: string[] = [],
+  ) => {
+    if (!base) return typeParams(types, preferred);
+    const params = without(base.parameters, ['TYPE', 'PREF', ...drop]);
+    if (getParam(base.parameters, 'PREF') !== undefined) {
+      if (types.length) params.TYPE = types.join(',');
+      if (preferred) params.PREF = '1';
+      return params;
+    }
+    return { ...params, ...typeParams(types, preferred) };
+  };
+
+  list(
+    indicesOf((e) => e.property === 'TEL'),
+    old.phones,
+    data.phones,
+    samePhone,
+    (p, base) => {
+      const value = base && /^tel:/i.test(base.value) ? `tel:${p.value}` : p.value;
+      return formatLine(base?.group ?? '', 'TEL', itemParams(base, p.types, p.preferred), value);
+    },
+    'TEL',
+  );
+  list(
+    indicesOf((e) => e.property === 'EMAIL'),
+    old.emails,
+    data.emails,
+    samePhone,
+    (m, base) =>
+      formatLine(base?.group ?? '', 'EMAIL', itemParams(base, m.types, m.preferred), m.value),
+    'EMAIL',
+  );
+  list(
+    indicesOf((e) => e.property === 'ADR'),
+    old.addresses,
+    data.addresses,
+    sameAddress,
+    (a, base) => {
+      const [poBox = '', extended = ''] = base ? splitEscaped(base.value) : [];
+      return formatLine(
+        base?.group ?? '',
+        'ADR',
+        itemParams(base, a.types, a.preferred, ['LABEL']),
+        adrValue(a, poBox, extended),
+      );
+    },
+    'ADR',
+  );
+  list(
+    indicesOf((e) => e.property === 'URL'),
+    old.urls.map((value): UrlItem => ({ value })),
+    data.urls.map((value): UrlItem => ({ value })),
+    (a, b) => a.value === b.value,
+    (u, base) => formatLine(base?.group ?? '', 'URL', base?.parameters ?? {}, u.value),
+    'URL',
+    true,
+  );
+  list(
+    indicesOf((e) => !STANDARD_PROPS.has(e.property)),
+    old.customFields,
+    data.customFields,
+    sameCustom,
+    (f, base) => formatLine(base?.group ?? '', f.property, f.parameters, f.value),
+    null,
+  );
+
+  // A removed item takes its group's X- lines (Apple's X-ABLabel) with it, unless
+  // something else still in the group needs them.
+  for (const group of removedGroups) {
+    const inGroup = indicesOf((e) => e.group.toUpperCase() === group);
+    const kept = inGroup.some(
+      (i) => slots[i]!.line !== null && STANDARD_PROPS.has(entries[i]!.property),
+    );
+    if (!kept)
+      for (const i of inGroup) if (!STANDARD_PROPS.has(entries[i]!.property)) slots[i]!.line = null;
+  }
+
+  const lines = [
+    'BEGIN:VCARD',
+    ...slots.flatMap((s) => (s.line === null ? s.after : [s.line, ...s.after])),
+    ...tail,
+    'END:VCARD',
+  ];
+  return lines.map(foldLine).join('\r\n') + '\r\n';
 }

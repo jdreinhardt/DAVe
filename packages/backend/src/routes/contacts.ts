@@ -9,6 +9,7 @@ import type {
 import {
   createContact,
   updateContact,
+  moveContact,
   deleteContact,
   fetchRawContacts,
   fetchContacts,
@@ -65,19 +66,34 @@ export async function contactsRoutes(
     '/api/addressbooks/:id/contacts/:contactId',
     { preHandler: requireAuth },
     async (req, reply) => {
-      const { data, etag } = req.body;
+      const { data, etag, addressBookId } = req.body;
       if (!data || !etag) {
         return reply.status(400).send({ error: 'Missing data or etag', statusCode: 400 });
       }
+      if (addressBookId !== undefined && (typeof addressBookId !== 'string' || !addressBookId)) {
+        return reply.status(400).send({ error: 'Invalid addressBookId', statusCode: 400 });
+      }
       try {
-        const result = await updateContact(
-          req.sessionData!,
-          req.params.id,
-          req.params.contactId,
-          data,
-          etag,
-          config,
-        );
+        // Like :id, the target is a name under this session's own address-book home.
+        const result =
+          addressBookId && addressBookId !== req.params.id
+            ? await moveContact(
+                req.sessionData!,
+                req.params.id,
+                req.params.contactId,
+                data,
+                etag,
+                addressBookId,
+                config,
+              )
+            : await updateContact(
+                req.sessionData!,
+                req.params.id,
+                req.params.contactId,
+                data,
+                etag,
+                config,
+              );
         return reply.send(result);
       } catch (e) {
         await handleDavError(e, req, reply, app, db);
@@ -132,7 +148,8 @@ export async function contactsRoutes(
           const parsed = parseVCard(block);
           // Generate a new UID if missing to avoid collisions
           if (!parsed.uid) parsed.uid = crypto.randomUUID();
-          await createContact(req.sessionData!, req.params.id, parsed, config);
+          // The block itself is written (with the UID), so nothing the app doesn't model is lost.
+          await createContact(req.sessionData!, req.params.id, parsed, config, block);
           imported++;
         } catch {
           failed++;

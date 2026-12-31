@@ -115,11 +115,13 @@ DAV server (vCard text)
         │
         │  edit in UI
         ▼
-  serializeVCard()     → vCard text    (round-trips unknown fields)
+  serializeVCard(data, stored) → vCard text  (the stored vCard, edited in place)
   └─ PUT to the DAV server
 ```
 
-The parser handles vCard 3.0 and 4.0, line unfolding, escaped characters, grouped properties, and ENCODING=b (base64) photos. Unknown properties are preserved in `customFields` and written back verbatim.
+The parser handles vCard 3.0 and 4.0, line unfolding, escaped characters, grouped properties, and ENCODING=b (base64) photos. Non-standard properties (`X-…`) are exposed as `customFields`; standard ones the app doesn't model (CATEGORIES, IMPP, GENDER, RELATED, …) aren't exposed at all.
+
+A save never rebuilds the vCard from `ContactJson`. `updateContact` fetches the stored copy, and `serializeVCard` changes only the fields `ContactJson` models that actually changed; every other line, its group (Apple's `item1.` labels) and its parameters are written back as stored. List items (phones, emails, addresses, custom fields) carry a `key`, a hash of the stored line they were read from, so an edited item replaces its own line and keeps that line's group and other parameters; items sent without one are matched by content. A removed item takes the `X-` lines of its group with it. A move (`moveContact`, a PUT carrying another `addressBookId`) writes the edited stored copy to the new address book and then deletes the original through `createThen`, and an import writes each card as given. Only a contact created in the app is built from `ContactJson`.
 
 ## iCalendar pipeline
 

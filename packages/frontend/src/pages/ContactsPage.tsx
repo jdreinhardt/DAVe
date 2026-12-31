@@ -328,7 +328,8 @@ export default function ContactsPage() {
     },
   });
 
-  // Single-contact move: create in new AB + delete from old AB
+  // Single-contact move, with any edits: the server copies it over, then deletes
+  // the original, and undoes the copy if the original can't be deleted.
   const moveMutation = useMutation({
     mutationFn: async ({
       contact,
@@ -339,8 +340,13 @@ export default function ContactsPage() {
       data: ContactJson;
       newAbId: string;
     }) => {
-      const created = await createContact(newAbId, data);
-      await deleteContact(contact.addressBookId, contact.id, contact.etag);
+      const created = await updateContact(
+        contact.addressBookId,
+        contact.id,
+        data,
+        contact.etag,
+        newAbId,
+      );
       return { created, oldAbId: contact.addressBookId, oldId: contact.id };
     },
     onSuccess: ({ created, oldAbId, oldId }) => {
@@ -365,8 +371,13 @@ export default function ContactsPage() {
     mutationFn: ({ contacts, newAbId }: { contacts: Contact[]; newAbId: string }) =>
       Promise.allSettled(
         contacts.map(async (contact) => {
-          const created = await createContact(newAbId, contact.data);
-          await deleteContact(contact.addressBookId, contact.id, contact.etag);
+          const created = await updateContact(
+            contact.addressBookId,
+            contact.id,
+            contact.data,
+            contact.etag,
+            newAbId,
+          );
           return { created, oldAbId: contact.addressBookId, oldId: contact.id };
         }),
       ),

@@ -15,15 +15,23 @@ export const createContact = (
     { method: 'POST', body: JSON.stringify({ data }) },
   );
 
+/**
+ * Saves a contact. With `moveTo` (another address book), the server moves it there
+ * in the same operation; the response carries its new address book.
+ */
 export const updateContact = (
   addressBookId: string,
   contactId: string,
   data: ContactJson,
   etag: string,
+  moveTo?: string,
 ): Promise<ContactWriteResponse> =>
   apiFetch<ContactWriteResponse>(
     `/api/addressbooks/${encodeURIComponent(addressBookId)}/contacts/${encodeURIComponent(contactId)}`,
-    { method: 'PUT', body: JSON.stringify({ data, etag }) },
+    {
+      method: 'PUT',
+      body: JSON.stringify({ data, etag, ...(moveTo ? { addressBookId: moveTo } : {}) }),
+    },
   );
 
 export const deleteContact = (

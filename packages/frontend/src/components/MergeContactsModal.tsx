@@ -55,10 +55,15 @@ export function mergeContactData(
     return primary;
   };
 
+  // An item's key names a line of the contact it was read from. The merge is saved
+  // over the primary, where a secondary's key would name nothing (or the wrong line),
+  // so the secondary's items go in as new ones.
+  const asNew = <T extends { key?: string }>(item: T): T => ({ ...item, key: undefined });
+
   const mergePhones = () => {
     const all = [...primary.phones];
     for (const p of secondary.phones) {
-      if (!all.some((x) => x.value === p.value)) all.push(p);
+      if (!all.some((x) => x.value === p.value)) all.push(asNew(p));
     }
     return all;
   };
@@ -66,7 +71,7 @@ export function mergeContactData(
   const mergeEmails = () => {
     const all = [...primary.emails];
     for (const e of secondary.emails) {
-      if (!all.some((x) => x.value.toLowerCase() === e.value.toLowerCase())) all.push(e);
+      if (!all.some((x) => x.value.toLowerCase() === e.value.toLowerCase())) all.push(asNew(e));
     }
     return all;
   };
@@ -76,7 +81,7 @@ export function mergeContactData(
       `${a.street}|${a.city}|${a.postalCode}`.toLowerCase();
     const all = [...primary.addresses];
     for (const a of secondary.addresses) {
-      if (!all.some((x) => key(x) === key(a))) all.push(a);
+      if (!all.some((x) => key(x) === key(a))) all.push(asNew(a));
     }
     return all;
   };
@@ -86,7 +91,7 @@ export function mergeContactData(
   const mergeCustomFields = () => {
     const all = [...primary.customFields];
     for (const cf of secondary.customFields) {
-      if (!all.some((x) => x.property === cf.property && x.value === cf.value)) all.push(cf);
+      if (!all.some((x) => x.property === cf.property && x.value === cf.value)) all.push(asNew(cf));
     }
     return all;
   };
