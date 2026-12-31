@@ -1324,7 +1324,7 @@ function EventPopup({
                   // Index key: read-only popover list, never reordered.
                   // eslint-disable-next-line @eslint-react/no-array-index-key
                   <div key={i} className="text-muted-foreground">
-                    {formatAlarmTrigger(alarm.trigger, fmt, alarm.related)}
+                    {formatAlarmTrigger(alarm.trigger, fmt, alarm.related, 'event', event.allDay)}
                   </div>
                 ))}
               </div>

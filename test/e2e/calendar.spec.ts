@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import type { Page } from '@playwright/test';
 import { login } from './helpers';
 
 const EVENT_TITLE = 'E2E Test Event';
@@ -78,4 +79,95 @@ test.describe('Calendar events', () => {
 
     await expect(page.locator('.fc-event-title').filter({ hasText: EDITED_TITLE })).not.toBeVisible();
   });
+
+  // #70: an all-day event's start counts from midnight at the start of its day,
+  // so the old default of 15 minutes before fired at 23:45 the night before.
+  test('a reminder on an all-day event fires at a time on a day', async ({ page }) => {
+    const title = 'E2E All-day Reminder Event';
+    const cals: { id: string; components?: string[] }[] = await (
+      await page.request.get('/api/calendars')
+    ).json();
+    const cal = cals.find((c) => (c.components ?? []).includes('VEVENT')) ?? cals[0]!;
+    const listEvents = async () => {
+      const res = await page.request.get(
+        `/api/calendars/${encodeURIComponent(cal.id)}/events` +
+          `?start=2027-01-01T00:00:00.000Z&end=2027-02-01T00:00:00.000Z`,
+      );
+      const events: StoredEvent[] = await res.json();
+      return events.filter((e) => e.data.summary === title);
+    };
+    await deleteEvents(page, await listEvents());
+
+    // Created through the API: the test is about the stored trigger, not date entry.
+    const created = await page.request.post(`/api/calendars/${encodeURIComponent(cal.id)}/events`, {
+      data: {
+        data: {
+          uid: 'e2e-all-day-reminder-event',
+          summary: title,
+          description: '',
+          location: '',
+          start: '2027-01-15',
+          end: '2027-01-16',
+          allDay: true,
+          tzid: null,
+          recurrenceRule: null,
+          recurrenceId: null,
+          alarms: [],
+          attendees: [],
+          calendarId: cal.id,
+          color: null,
+        },
+      },
+    });
+    expect(created.ok()).toBe(true);
+
+    await page.getByRole('button', { name: 'Jump to date' }).click();
+    const picker = page.getByRole('dialog', { name: 'Jump to date' });
+    await picker.getByRole('combobox', { name: 'Year' }).click();
+    await picker.getByRole('option', { name: '2027' }).click();
+    await picker.getByLabel('Month', { exact: true }).selectOption({ label: 'January' });
+    await picker.getByRole('button', { name: 'Friday, January 15, 2027' }).click();
+    await page.locator('.fc-event-title').filter({ hasText: title }).first().click();
+    await page.getByTitle('Edit event').click();
+
+    await page.getByRole('button', { name: 'More options' }).click();
+    await page.getByRole('button', { name: 'Add', exact: true }).click();
+    // The default, 09:00 on the day, is checked in the stored trigger below:
+    // the time field's text follows the clock setting.
+    await expect(page.getByLabel('Reminder day').locator('option:checked')).toHaveText(
+      'on the day',
+    );
+    // A second one at 21:00 the day before. "21:00" reads the same on either clock.
+    await page.getByRole('button', { name: 'Add', exact: true }).click();
+    await page.getByLabel('Reminder day').last().selectOption({ label: 'day before' });
+    const time = page.getByRole('combobox', { name: 'Reminder time' }).last();
+    await time.fill('21:00');
+    await time.press('Enter');
+    await page.getByRole('button', { name: 'Save' }).click();
+    await expect(page.getByPlaceholder('Event title')).not.toBeVisible();
+
+    const [stored] = await listEvents();
+    expect(stored!.data.alarms).toEqual([
+      expect.objectContaining({ action: 'DISPLAY', trigger: 'PT9H', related: 'START' }),
+      expect.objectContaining({ action: 'DISPLAY', trigger: '-PT3H', related: 'START' }),
+    ]);
+
+    await deleteEvents(page, await listEvents());
+  });
 });
+
+interface StoredEvent {
+  id: string;
+  etag: string;
+  calendarId: string;
+  data: { summary: string; alarms: unknown[] };
+}
+
+async function deleteEvents(page: Page, events: StoredEvent[]): Promise<void> {
+  for (const ev of events) {
+    await page.request.delete(
+      `/api/events/${encodeURIComponent(ev.id)}` +
+        `?calendarId=${encodeURIComponent(ev.calendarId)}&etag=${encodeURIComponent(ev.etag)}`,
+    );
+  }
+}

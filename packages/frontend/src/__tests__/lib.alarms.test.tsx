@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
-import type { AlarmJson, TaskJson } from '@dave/shared';
+import type { AlarmJson, EventJson, TaskJson } from '@dave/shared';
+import EventEditForm from '../components/EventEditForm';
 import TaskEditForm from '../components/TaskEditForm';
 import {
   alarmToDraft,
@@ -11,6 +12,7 @@ import {
   followAllDay,
   formatAlarmTrigger,
   newAlarmDraft,
+  showsAsDayTime,
   visibleAlarms,
 } from '../lib/alarms';
 import { resolveDateFormat } from '../lib/dateFormat';
@@ -535,6 +537,122 @@ describe('reminders on an all-day date', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Add reminder' }));
       fireEvent.click(screen.getByRole('checkbox', { name: 'All day' }));
       expect(screen.getByDisplayValue('15')).toBeTruthy();
+      save();
+      expect(savedAlarms(onSave)[0]!.trigger).toBe('-PT15M');
+    });
+  });
+});
+
+// #70: #54's bug in the event form. An all-day event's start is a date too.
+describe('reminders on an all-day event', () => {
+  it('label a start-relative trigger with the time it fires', () => {
+    expect(formatAlarmTrigger('PT9H', fmt, 'START', 'event', true)).toBe('09:00 on the day');
+    expect(formatAlarmTrigger('-PT3H', fmt, undefined, 'event', true)).toBe('21:00 day before');
+    expect(formatAlarmTrigger('-PT15M', fmt, 'START', 'event', true)).toBe('23:45 day before');
+  });
+
+  // DTEND is the midnight after the last day; naming a day from it would mislead.
+  it('keep the duration label for an end-relative trigger', () => {
+    expect(showsAsDayTime(true, 'END', 'event')).toBe(false);
+    expect(showsAsDayTime(true, 'END', 'task')).toBe(true);
+    expect(formatAlarmTrigger('-PT3H', fmt, 'END', 'event', true)).toBe('3 hours before end');
+  });
+
+  describe('in the event form', () => {
+    const event = (over: Partial<EventJson>): EventJson => ({
+      uid: 'e2',
+      summary: 'Holiday',
+      description: '',
+      location: '',
+      start: '2027-01-15',
+      end: '2027-01-16',
+      allDay: true,
+      tzid: null,
+      recurrenceRule: null,
+      recurrenceId: null,
+      alarms: [],
+      attendees: [],
+      calendarId: 'cal',
+      color: null,
+      ...over,
+    });
+    const renderForm = (initial: EventJson) => {
+      const onSave = vi.fn();
+      render(
+        <EventEditForm
+          initial={initial}
+          calendars={[]}
+          selectedCalendarId="cal"
+          isNew={false}
+          saving={false}
+          onSave={onSave}
+          onCancel={() => {}}
+        />,
+      );
+      const more = screen.queryByRole('button', { name: 'More options' });
+      if (more) fireEvent.click(more);
+      return onSave;
+    };
+    const save = () => fireEvent.click(screen.getByRole('button', { name: /^save/i }));
+    const add = () => fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+    const time = () => screen.getByRole('combobox', { name: 'Reminder time' });
+    const day = () => screen.getByLabelText('Reminder day') as HTMLSelectElement;
+    const savedAlarms = (onSave: ReturnType<typeof vi.fn>) =>
+      (onSave.mock.calls.at(-1)![0] as EventJson).alarms;
+
+    it('adds a reminder at 09:00 on the day', () => {
+      const onSave = renderForm(event({}));
+      add();
+      expect(time()).toHaveProperty('value', '09:00');
+      expect(day().selectedOptions[0]!.textContent).toBe('on the day');
+      save();
+      expect(savedAlarms(onSave)).toEqual([
+        { action: 'DISPLAY', trigger: 'PT9H', description: '', related: 'START' },
+      ]);
+    });
+
+    it('edits the reminder as a time on a day', () => {
+      const onSave = renderForm(event({}));
+      add();
+      fireEvent.change(day(), { target: { value: '-1' } });
+      fireEvent.change(time(), { target: { value: '21:00' } });
+      fireEvent.keyDown(time(), { key: 'Enter' });
+      save();
+      expect(savedAlarms(onSave)[0]!.trigger).toBe('-PT3H');
+    });
+
+    it("shows another client's minutes-before reminder as the time it fires, and keeps it", () => {
+      const alarm: AlarmJson = {
+        action: 'DISPLAY',
+        trigger: '-PT15M',
+        description: 'x',
+        related: 'START',
+      };
+      const onSave = renderForm(event({ alarms: [alarm] }));
+      expect(time()).toHaveProperty('value', '23:45');
+      expect(day().selectedOptions[0]!.textContent).toBe('day before');
+      save();
+      expect(savedAlarms(onSave)).toEqual([alarm]);
+    });
+
+    it('moves a new reminder to the timed default when all-day is turned off', () => {
+      const onSave = renderForm(event({}));
+      add();
+      fireEvent.click(screen.getByRole('checkbox', { name: 'All day' }));
+      expect(screen.getByDisplayValue('15')).toBeTruthy();
+      save();
+      expect(savedAlarms(onSave)[0]!.trigger).toBe('-PT15M');
+    });
+
+    it('keeps 15 minutes before on a timed event', () => {
+      const onSave = renderForm(
+        event({
+          start: '2027-01-15T14:00:00.000Z',
+          end: '2027-01-15T15:00:00.000Z',
+          allDay: false,
+        }),
+      );
+      add();
       save();
       expect(savedAlarms(onSave)[0]!.trigger).toBe('-PT15M');
     });
