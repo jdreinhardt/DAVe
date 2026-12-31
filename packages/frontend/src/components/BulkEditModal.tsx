@@ -50,12 +50,12 @@ export function applyBulkEdit(data: ContactJson, config: BulkEditConfig): Contac
 
 // ── Field metadata ────────────────────────────────────────────────────────────
 
-type FieldId =
+export type FieldId =
   | 'organization' | 'title' | 'nickname' | 'note'
   | 'birthday' | 'anniversary' | 'photo'
   | 'phones' | 'emails' | 'urls' | 'addresses';
 
-type Op = 'clear' | 'set' | 'add';
+export type Op = 'clear' | 'set' | 'add';
 
 const FIELD_DEFS: Array<{ id: FieldId; label: string; ops: Op[] }> = [
   { id: 'organization', label: 'Organization', ops: ['clear', 'set'] },
@@ -84,14 +84,28 @@ const opLabel = (o: Op) => {
 
 interface Props {
   count: number;
+  /** The field the modal opens on (default: Organization). */
+  initialField?: FieldId;
+  /** The operation it opens on, if that field offers it; else the field's first. */
+  initialOp?: Op;
   onApply: (config: BulkEditConfig) => void;
   onCancel: () => void;
   applying: boolean;
 }
 
-export default function BulkEditModal({ count, onApply, onCancel, applying }: Props) {
-  const [fieldId, setFieldId] = useState<FieldId>('organization');
-  const [op, setOp] = useState<Op>('clear');
+export default function BulkEditModal({
+  count,
+  initialField = 'organization',
+  initialOp,
+  onApply,
+  onCancel,
+  applying,
+}: Props) {
+  const [fieldId, setFieldId] = useState<FieldId>(initialField);
+  const [op, setOp] = useState<Op>(() => {
+    const ops = FIELD_DEFS.find((f) => f.id === initialField)?.ops ?? [];
+    return initialOp && ops.includes(initialOp) ? initialOp : (ops[0] ?? 'clear');
+  });
   const [textValue, setTextValue] = useState('');
   const [dateValue, setDateValue] = useState('');
   const [phoneValue, setPhoneValue] = useState<VCardPhone>({ value: '', types: ['CELL'], preferred: false });

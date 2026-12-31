@@ -62,7 +62,8 @@ packages/frontend/src/
                                DatePicker.tsx = DateInput/DateTimeInput/TimeInput (desktop
                                picker, native on phones);
                                TimeZonePicker.tsx = searchable zone field; floating.ts =
-                               shared popover positioning; SettingsModal.tsx + AboutPane.tsx
+                               shared popover positioning; Toast.tsx = shared toast (useToast;
+                               Contacts uses it, the other views still have their own copy); SettingsModal.tsx + AboutPane.tsx
                                = settings (opens on the current view's section) and About
   contexts/                    Settings (server-persisted), CollectionVisibility, MobileHeader,
                                ContactDrag, NoteDrag

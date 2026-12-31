@@ -1,7 +1,21 @@
 /* eslint-disable @eslint-react/no-array-index-key -- read-only render of a contact: rows are never
    reordered here, have no id, and may legitimately repeat, so position is the stable key. */
 import { useState } from 'react';
-import { Mail, MessageSquare, Phone, MapPin, Globe, Cake, StickyNote, Tag, User } from 'lucide-react';
+import {
+  Mail,
+  MessageSquare,
+  Phone,
+  MapPin,
+  Globe,
+  Cake,
+  StickyNote,
+  Tag,
+  User,
+  Download,
+  Edit2,
+  Trash2,
+  X,
+} from 'lucide-react';
 import type { Contact, VCardAddress } from '@dave/shared';
 import { useSettings } from '../contexts/Settings';
 import type { MapService } from '../contexts/Settings';
@@ -9,10 +23,21 @@ import { cn, buildMapUrl, parseFloatingDate } from '../lib/utils';
 
 interface ContactDetailProps {
   contact: Contact;
-  addressBookColor?: string | null;
+  addressBook?: { displayName: string; color: string | null } | null;
+  onEdit: () => void;
+  onDelete: () => void;
+  onExport: () => void;
+  onClose: () => void;
 }
 
-export default function ContactDetail({ contact, addressBookColor }: ContactDetailProps) {
+export default function ContactDetail({
+  contact,
+  addressBook,
+  onEdit,
+  onDelete,
+  onExport,
+  onClose,
+}: ContactDetailProps) {
   const { data } = contact;
   const { mapService } = useSettings();
   const [openPhonePopup, setOpenPhonePopup] = useState<number | null>(null);
@@ -24,22 +49,47 @@ export default function ContactDetail({ contact, addressBookColor }: ContactDeta
       .join(' ') ||
     '(No name)';
 
+  const role = [data.title, data.organization].filter(Boolean).join(' · ');
+
   return (
-    <div className="p-6 max-w-2xl mx-auto space-y-6">
-      {/* Header */}
-      <div className="flex items-start gap-4">
-        <Avatar contact={contact} size="lg" addressBookColor={addressBookColor} />
-        <div className="min-w-0">
-          <h2 className="text-2xl font-bold text-foreground leading-tight">{displayName}</h2>
-          {data.title && <p className="text-sm text-muted-foreground mt-0.5">{data.title}</p>}
-          {data.organization && (
-            <p className="text-sm text-muted-foreground">{data.organization}</p>
+    <div className="flex flex-col h-full min-h-0">
+      {/* Header — title and actions, as in the other views' detail panels */}
+      <div className="px-4 pt-3 pb-3 shrink-0 border-b border-border">
+        <div className="flex items-center gap-3">
+          <Avatar contact={contact} size="md" addressBookColor={addressBook?.color ?? null} />
+          <h2 className="text-xl font-semibold text-foreground leading-tight flex-1 min-w-0 truncate">
+            {displayName}
+          </h2>
+          <HeaderButton label="Export" onClick={onExport}>
+            <Download className="h-4 w-4" />
+          </HeaderButton>
+          <HeaderButton label="Edit" onClick={onEdit}>
+            <Edit2 className="h-4 w-4" />
+          </HeaderButton>
+          <HeaderButton label="Delete" onClick={onDelete} destructive>
+            <Trash2 className="h-4 w-4" />
+          </HeaderButton>
+          <HeaderButton label="Close" onClick={onClose}>
+            <X className="h-4 w-4" />
+          </HeaderButton>
+        </div>
+        <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
+          {addressBook && (
+            <span className="flex items-center gap-1.5">
+              <span
+                className="h-2 w-2 rounded-full shrink-0"
+                style={{ backgroundColor: addressBook.color || '#6C757D' }}
+              />
+              {addressBook.displayName}
+            </span>
           )}
-          {data.nickname && (
-            <p className="text-xs text-muted-foreground italic mt-0.5">&ldquo;{data.nickname}&rdquo;</p>
-          )}
+          {role && <span>{role}</span>}
+          {data.nickname && <span className="italic">&ldquo;{data.nickname}&rdquo;</span>}
         </div>
       </div>
+
+      <div className="flex-1 overflow-y-auto">
+      <div className="p-6 max-w-2xl space-y-6">
 
       {/* Phones */}
       {data.phones.length > 0 && (
@@ -166,9 +216,40 @@ export default function ContactDetail({ contact, addressBookColor }: ContactDeta
 
       {/* Footer meta */}
       <p className="text-xs text-muted-foreground/60 pt-2 border-t border-border">
-        vCard {data.version} · {contact.addressBookId}
+        vCard {data.version}
       </p>
+      </div>
+      </div>
     </div>
+  );
+}
+
+function HeaderButton({
+  label,
+  onClick,
+  destructive = false,
+  children,
+}: {
+  label: string;
+  onClick: () => void;
+  destructive?: boolean;
+  children: React.ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      title={label}
+      aria-label={label}
+      className={cn(
+        'shrink-0 p-1.5 rounded-md transition-colors',
+        destructive
+          ? 'text-destructive/60 hover:text-destructive hover:bg-destructive/10'
+          : 'text-muted-foreground hover:text-foreground hover:bg-muted',
+      )}
+    >
+      {children}
+    </button>
   );
 }
 
