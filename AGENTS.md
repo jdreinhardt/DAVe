@@ -75,7 +75,8 @@ packages/frontend/src/
                                (display zone, luxon; rruleUntilDate), calendarViews.ts (custom
                                FullCalendar views: the Agenda),
                                alarms.ts (reminder drafts, defaults and labels for both the
-                               event and task forms), utils.ts
+                               event and task forms), contactList.ts (contact list sorting,
+                               grouping and column values), utils.ts
 packages/frontend/vite-plugins/ Vite plugins run at build time: thirdPartyLicenses.ts writes
                                third-party-licenses.{json,txt} from the modules actually bundled,
                                plus LICENSE.txt (the root LICENSE; the build fails without it)

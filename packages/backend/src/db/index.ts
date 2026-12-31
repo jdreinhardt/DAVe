@@ -69,6 +69,7 @@ export function applySessionSchema(db: DbInstance): void {
       time_format      TEXT    NOT NULL DEFAULT 'auto',
       time_zone        TEXT    NOT NULL DEFAULT 'auto',
       home_view        TEXT    NOT NULL DEFAULT 'contacts',
+      contact_columns  TEXT    NOT NULL DEFAULT 'email,phone,organization',
       updated_at       INTEGER NOT NULL DEFAULT 0
     );
 
@@ -105,5 +106,8 @@ export function applySessionSchema(db: DbInstance): void {
   }
   if (!settingsCols.some((c) => c.name === 'home_view')) {
     db.exec("ALTER TABLE user_settings ADD COLUMN home_view TEXT NOT NULL DEFAULT 'contacts'");
+  }
+  if (!settingsCols.some((c) => c.name === 'contact_columns')) {
+    db.exec("ALTER TABLE user_settings ADD COLUMN contact_columns TEXT NOT NULL DEFAULT 'email,phone,organization'");
   }
 }

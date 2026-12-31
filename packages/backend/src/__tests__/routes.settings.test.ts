@@ -195,6 +195,53 @@ describe('PUT /api/settings validation', () => {
     expect(res.statusCode).toBe(400);
   });
 
+  it('round-trips the contact columns, and defaults them for clients that do not send them', async () => {
+    const put = await app.inject({
+      method: 'PUT',
+      url: '/api/settings',
+      headers: { cookie },
+      payload: { ...VALID_BODY, contactSortBy: 'organization', contactColumns: 'birthday,email' },
+    });
+    expect(put.statusCode).toBe(204);
+    const get = await app.inject({ method: 'GET', url: '/api/settings', headers: { cookie } });
+    expect(get.json()).toMatchObject({ contactSortBy: 'organization', contactColumns: 'birthday,email' });
+
+    const older = await app.inject({
+      method: 'PUT',
+      url: '/api/settings',
+      headers: { cookie },
+      payload: { ...VALID_BODY, updatedAt: 2000 },
+    });
+    expect(older.statusCode).toBe(204);
+    const after = await app.inject({ method: 'GET', url: '/api/settings', headers: { cookie } });
+    expect(after.json()).toMatchObject({ contactColumns: 'email,phone,organization' });
+  });
+
+  it('accepts no contact columns at all', async () => {
+    const res = await app.inject({
+      method: 'PUT',
+      url: '/api/settings',
+      headers: { cookie },
+      payload: { ...VALID_BODY, contactColumns: '' },
+    });
+    expect(res.statusCode).toBe(204);
+  });
+
+  it.each([
+    ['an unknown field', 'email,shoeSize'],
+    ['a trailing comma', 'email,'],
+    ['spaces', 'email, phone'],
+    ['SQL', "email'; DROP TABLE user_settings; --"],
+  ])('rejects contact columns with %s', async (_label, contactColumns) => {
+    const res = await app.inject({
+      method: 'PUT',
+      url: '/api/settings',
+      headers: { cookie },
+      payload: { ...VALID_BODY, contactColumns },
+    });
+    expect(res.statusCode).toBe(400);
+  });
+
   it('requires authentication', async () => {
     const res = await app.inject({
       method: 'PUT',

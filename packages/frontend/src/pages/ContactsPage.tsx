@@ -17,13 +17,15 @@ import {
   MoreHorizontal,
   MoreVertical,
   ArrowLeft,
+  ArrowDownAZ,
+  ArrowUpAZ,
+  Check,
+  ChevronUp,
 } from 'lucide-react';
-import {
-  ToolbarFilterToggle,
-  ToolbarFilterGroup,
-  ToolbarPrimaryEnd,
-} from '../components/ToolbarFilters';
-import type { AddressBook, Contact, ContactJson } from '@dave/shared';
+import type { LucideIcon } from 'lucide-react';
+import { ToolbarPrimaryEnd } from '../components/ToolbarFilters';
+import { CONTACT_COLUMNS } from '@dave/shared';
+import type { AddressBook, Contact, ContactColumn, ContactJson } from '@dave/shared';
 import { getAddressBooks, getContacts } from '../api/collections';
 import {
   createContact,
@@ -37,7 +39,7 @@ import { bulkFailureNote, writeErrorMessage } from '../api/client';
 import { useCollectionVisibility } from '../contexts/CollectionVisibility';
 import { useContactDrag } from '../contexts/ContactDrag';
 import { useSettings } from '../contexts/Settings';
-import type { SortBy, ContactSubtitleField } from '../contexts/Settings';
+import type { ContactSubtitleField, ContactSortSettings, SortBy } from '../contexts/Settings';
 import { cn } from '../lib/utils';
 import ContactDetail, { Avatar } from '../components/ContactDetail';
 import ContactEditForm, { emptyContactJson } from '../components/ContactEditForm';
@@ -60,6 +62,18 @@ import {
 import { useHotkey } from '../hooks/useHotkey';
 import { useIsMobile } from '../hooks/useIsMobile';
 import { todayInZone } from '../lib/timeZone';
+import { useDateFormat } from '../hooks/useDateFormat';
+import {
+  COLUMN_BREAKPOINTS,
+  COLUMN_LABELS,
+  COLUMN_WIDTHS,
+  columnValue,
+  contactField,
+  displayName,
+  groupContacts,
+  sortContacts,
+} from '../lib/contactList';
+import type { ColumnContext } from '../lib/contactList';
 
 // ── localStorage helpers ──────────────────────────────────────────────────────
 
@@ -80,53 +94,7 @@ function savePref(key: string, value: unknown): void {
   }
 }
 
-// ── Sort / group helpers ──────────────────────────────────────────────────────
-
-function sortKey(c: Contact, sortBy: SortBy): string {
-  const { family, given } = c.data.name;
-  if (sortBy === 'last') {
-    if (family) return `${family}\x00${given}`.toLowerCase();
-  } else {
-    if (given) return `${given}\x00${family}`.toLowerCase();
-  }
-  return c.data.fullName.toLowerCase();
-}
-
-function groupLetter(c: Contact, sortBy: SortBy): string {
-  const key = sortKey(c, sortBy);
-  const ch = key[0] ?? '#';
-  return /[a-z]/i.test(ch) ? ch.toUpperCase() : '#';
-}
-
-function displayName(c: Contact): string {
-  return (
-    c.data.fullName ||
-    [c.data.name.given, c.data.name.family].filter(Boolean).join(' ') ||
-    '(No name)'
-  );
-}
-
-/** The preferred item of a list, else its first. */
-function preferredValue<T extends { value: string; preferred: boolean }>(items: T[]): string {
-  return (items.find((i) => i.preferred) ?? items[0])?.value ?? '';
-}
-
-function contactField(c: Contact, field: ContactSubtitleField): string {
-  switch (field) {
-    case 'nickname':
-      return c.data.nickname;
-    case 'email':
-      return preferredValue(c.data.emails);
-    case 'phone':
-      return preferredValue(c.data.phones);
-    case 'organization':
-      return c.data.organization;
-    case 'title':
-      return c.data.title;
-    default:
-      return '';
-  }
-}
+// ── Search ────────────────────────────────────────────────────────────────────
 
 function matchesSearch(c: Contact, term: string): boolean {
   const t = term.toLowerCase();
@@ -148,14 +116,6 @@ function sharedValue(contacts: Contact[], field: 'organization' | 'title'): stri
   return values.size === 1 ? [...values][0]! : null;
 }
 
-// Extra list columns, shown as the list gets wider. The one the subtitle already
-// shows is left out.
-const LIST_COLUMNS: { field: ContactSubtitleField; className: string }[] = [
-  { field: 'email', className: 'hidden @2xl:block w-56' },
-  { field: 'phone', className: 'hidden @3xl:block w-40' },
-  { field: 'organization', className: 'hidden @4xl:block w-44' },
-];
-
 // ── Panel modes ───────────────────────────────────────────────────────────────
 
 type Panel =
@@ -169,7 +129,14 @@ type Panel =
 export default function ContactsPage() {
   const queryClient = useQueryClient();
   const { startDrag, endDrag } = useContactDrag();
-  const { contactSort, contactSubtitleField } = useSettings();
+  const {
+    contactSort,
+    updateContactSort,
+    contactSubtitleField,
+    contactColumns,
+    updateContactColumns,
+  } = useSettings();
+  const { locale } = useDateFormat();
 
   const location = useLocation();
   const navigate = useNavigate();
@@ -179,10 +146,10 @@ export default function ContactsPage() {
   // Where a shift-click range starts: the contact last checked or opened.
   const selectionAnchorRef = useRef<string | null>(null);
   const [search, setSearch] = useState('');
-  // Mobile-only: collapses the import/export controls. Resets on remount.
-  const [actionsOpen, setActionsOpen] = useState(false);
-  const [exportMenuOpen, setExportMenuOpen] = useState(false);
-  const exportButtonRef = useRef<HTMLButtonElement>(null);
+  const [viewMenuOpen, setViewMenuOpen] = useState(false);
+  const viewMenuButtonRef = useRef<HTMLButtonElement>(null);
+  // The address book picked in the menu, read when the file picker returns.
+  const importTargetRef = useRef<string | null>(null);
   const [panel, setPanel] = useState<Panel>({ mode: 'empty' });
   // Bumped each time "New contact" is pressed, so it always opens a fresh form
   // rather than the one already open.
@@ -268,15 +235,15 @@ export default function ContactsPage() {
 
   const isLoadingContacts = abQuery.isLoading || contactQueries.some((q) => q.isLoading);
 
-  const allContacts: Contact[] = useMemo(() => {
-    const flat = contactQueries.flatMap((q) => q.data ?? []);
-    const { sortBy, sortDir } = contactSort;
-    flat.sort((a, b) => {
-      const cmp = sortKey(a, sortBy).localeCompare(sortKey(b, sortBy));
-      return sortDir === 'asc' ? cmp : -cmp;
-    });
-    return flat;
-  }, [contactQueries, contactSort]);
+  const allContacts: Contact[] = useMemo(
+    () =>
+      sortContacts(
+        contactQueries.flatMap((q) => q.data ?? []),
+        contactSort.sortBy,
+        contactSort.sortDir,
+      ),
+    [contactQueries, contactSort],
+  );
 
   const filtered = useMemo(() => {
     let result = allContacts.filter((c) => !hiddenAddressBooks.has(c.addressBookId));
@@ -284,24 +251,12 @@ export default function ContactsPage() {
     return result;
   }, [allContacts, search, hiddenAddressBooks]);
 
-  const groups = useMemo(() => {
-    const map = new Map<string, Contact[]>();
-    for (const c of filtered) {
-      const letter = groupLetter(c, contactSort.sortBy);
-      if (!map.has(letter)) map.set(letter, []);
-      map.get(letter)!.push(c);
-    }
-    const entries = [...map.entries()];
-    entries.sort(([a], [b]) => {
-      if (a === '#') return 1;
-      if (b === '#') return -1;
-      const cmp = a.localeCompare(b);
-      return contactSort.sortDir === 'asc' ? cmp : -cmp;
-    });
-    return entries;
-  }, [filtered, contactSort]);
+  const groups = useMemo(
+    () => groupContacts(filtered, contactSort.sortBy),
+    [filtered, contactSort.sortBy],
+  );
 
-  // The list in the order it's shown ('#' last), for shift-click ranges.
+  // The list in the order it's shown (catch-all groups last), for shift-click ranges.
   const shownOrder = useMemo(() => groups.flatMap(([, cs]) => cs.map((c) => c.id)), [groups]);
 
   useEffect(() => {
@@ -332,6 +287,16 @@ export default function ContactsPage() {
     [addressBooks],
   );
   const visibleAddressBooks = addressBooks.filter((ab) => !hiddenAddressBooks.has(ab.id));
+
+  // The chosen columns, less the one the subtitle already shows under the name.
+  const listColumns = useMemo(
+    () => contactColumns.filter((col) => col !== contactSubtitleField),
+    [contactColumns, contactSubtitleField],
+  );
+  const columnCtx: ColumnContext = useMemo(
+    () => ({ locale, addressBookName: (id) => addressBookById.get(id)?.displayName ?? '' }),
+    [locale, addressBookById],
+  );
 
   // ── Selection helpers ────────────────────────────────────────────────────
 
@@ -669,7 +634,8 @@ export default function ContactsPage() {
     const file = e.target.files?.[0];
     if (!file) return;
     e.target.value = '';
-    const abId = defaultAbId();
+    const abId = importTargetRef.current ?? defaultAbId();
+    importTargetRef.current = null;
     if (!abId) {
       showToast('No address book available');
       return;
@@ -889,47 +855,60 @@ export default function ContactsPage() {
               </button>
             )}
           </div>
-          <ToolbarFilterToggle
-            open={actionsOpen}
-            onToggle={() => setActionsOpen((o) => !o)}
-            noun="actions"
-            icon={MoreHorizontal}
-          />
-        </ToolbarPrimaryEnd>
 
-        <ToolbarFilterGroup open={actionsOpen}>
-          <div className="flex items-center gap-2 md:ml-auto">
-            <button
-              onClick={() => importFileRef.current?.click()}
-              disabled={importMutation.isPending || addressBooks.length === 0}
-              className="flex items-center gap-1.5 rounded-md border border-input bg-background px-2.5 py-1.5 text-sm text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
+          {/* Sort — on a phone it lives in the menu instead */}
+          <div className="hidden md:flex items-center gap-2">
+            <select
+              value={contactSort.sortBy}
+              onChange={(e) =>
+                updateContactSort({ ...contactSort, sortBy: e.target.value as SortBy })
+              }
+              aria-label="Sort by"
+              className="text-sm rounded-md border border-input bg-background px-2 py-1.5 focus:outline-none focus:ring-2 focus:ring-primary/50"
             >
-              <Upload className="h-3.5 w-3.5" /> Import
+              {SORT_OPTIONS.map(([value, label]) => (
+                <option key={value} value={value}>
+                  {label}
+                </option>
+              ))}
+            </select>
+            <SortDirButton sort={contactSort} onChange={updateContactSort} />
+          </div>
+
+          <div className="md:ml-auto">
+            <button
+              ref={viewMenuButtonRef}
+              type="button"
+              onClick={() => setViewMenuOpen((o) => !o)}
+              aria-label="More options"
+              aria-haspopup="menu"
+              aria-expanded={viewMenuOpen}
+              title="More options"
+              className="flex h-[34px] items-center justify-center rounded-md border border-input bg-background px-2 text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
+            >
+              <MoreHorizontal className="h-4 w-4" />
             </button>
-            <div className="relative">
-              <button
-                ref={exportButtonRef}
-                onClick={() =>
-                  visibleAddressBooks.length === 1
-                    ? handleExport(visibleAddressBooks[0]!)
-                    : setExportMenuOpen((o) => !o)
-                }
-                disabled={visibleAddressBooks.length === 0}
-                className="flex items-center gap-1.5 rounded-md border border-input bg-background px-2.5 py-1.5 text-sm text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
-              >
-                <Download className="h-3.5 w-3.5" /> Export
-                {visibleAddressBooks.length > 1 && <ChevronDown className="h-3.5 w-3.5" />}
-              </button>
-              {exportMenuOpen && (
-                <AddressBookMenu
-                  anchorRef={exportButtonRef}
-                  title="Export address book"
-                  addressBooks={visibleAddressBooks}
-                  onPick={(ab) => handleExport(ab)}
-                  onClose={() => setExportMenuOpen(false)}
-                />
-              )}
-            </div>
+            {viewMenuOpen && (
+              <ViewMenu
+                anchorRef={viewMenuButtonRef}
+                showSort={isMobile}
+                showColumns={!isMobile}
+                sort={contactSort}
+                onSort={updateContactSort}
+                columns={contactColumns}
+                onColumns={updateContactColumns}
+                subtitleField={contactSubtitleField}
+                importBooks={visibleAddressBooks.length ? visibleAddressBooks : addressBooks}
+                exportBooks={visibleAddressBooks}
+                importDisabled={importMutation.isPending}
+                onImport={(ab) => {
+                  importTargetRef.current = ab.id;
+                  importFileRef.current?.click();
+                }}
+                onExport={(ab) => handleExport(ab)}
+                onClose={() => setViewMenuOpen(false)}
+              />
+            )}
             <input
               ref={importFileRef}
               type="file"
@@ -938,7 +917,7 @@ export default function ContactsPage() {
               onChange={handleImportFile}
             />
           </div>
-        </ToolbarFilterGroup>
+        </ToolbarPrimaryEnd>
       </div>
 
       {/* Content row: list + detail/multi-select panel */}
@@ -1001,6 +980,8 @@ export default function ContactsPage() {
                     isChecked={selectedIds.has(c.id)}
                     isMultiSelect={isMultiSelect}
                     subtitleField={contactSubtitleField}
+                    columns={listColumns}
+                    columnCtx={columnCtx}
                     addressBooks={addressBooks}
                     addressBookColor={addressBookById.get(c.addressBookId)?.color ?? null}
                     onOpen={() => handleSelectContact(c)}
@@ -1105,6 +1086,8 @@ function ContactListItem({
   isChecked,
   isMultiSelect,
   subtitleField,
+  columns,
+  columnCtx,
   addressBooks,
   addressBookColor,
   onOpen,
@@ -1120,6 +1103,8 @@ function ContactListItem({
   isChecked: boolean;
   isMultiSelect: boolean;
   subtitleField: ContactSubtitleField;
+  columns: ContactColumn[];
+  columnCtx: ColumnContext;
   addressBooks: AddressBook[];
   addressBookColor: string | null;
   onOpen: () => void;
@@ -1133,7 +1118,6 @@ function ContactListItem({
   const [menu, setMenu] = useState<'closed' | 'main' | 'move'>('closed');
   const actionsRef = useRef<HTMLButtonElement>(null);
   const subtitle = contactField(contact, subtitleField);
-  const columns = LIST_COLUMNS.filter((col) => col.field !== subtitleField);
 
   // Shift-click, or any click while selecting, checks the row, as in Notes and Tasks.
   const activate = (shift: boolean) => {
@@ -1210,12 +1194,16 @@ function ContactListItem({
         {subtitle && <p className="text-xs text-muted-foreground truncate">{subtitle}</p>}
       </div>
 
-      {columns.map((col) => (
+      {columns.map((col, i) => (
         <p
-          key={col.field}
-          className={cn('shrink-0 truncate text-xs text-muted-foreground', col.className)}
+          key={col}
+          className={cn(
+            'shrink-0 truncate text-xs text-muted-foreground',
+            COLUMN_WIDTHS[col],
+            COLUMN_BREAKPOINTS[i],
+          )}
         >
-          {contactField(contact, col.field)}
+          {columnValue(contact, col, columnCtx)}
         </p>
       ))}
 
@@ -1297,10 +1285,12 @@ function ContactListItem({
 function PopoverMenu({
   anchorRef,
   onClose,
+  width = 'w-48',
   children,
 }: {
   anchorRef: RefObject<HTMLElement | null>;
   onClose: () => void;
+  width?: string;
   children: React.ReactNode;
 }) {
   const popRef = useRef<HTMLDivElement>(null);
@@ -1322,7 +1312,8 @@ function PopoverMenu({
       role="menu"
       style={{ visibility: 'hidden' }}
       className={cn(
-        'fixed left-0 top-0 w-48 rounded-md border border-border bg-background shadow-lg py-1 text-sm',
+        'fixed left-0 top-0 rounded-md border border-border bg-background shadow-lg py-1 text-sm',
+        width,
         FLOATING_Z,
       )}
       onClick={stopBubbling}
@@ -1410,6 +1401,291 @@ function AddressBookMenu({
         </button>
       ))}
     </PopoverMenu>
+  );
+}
+
+// ── Toolbar: sort and the options menu ───────────────────────────────────────
+
+const SORT_OPTIONS: [SortBy, string][] = [
+  ['last', 'Last name'],
+  ['first', 'First name'],
+  ['organization', 'Organization'],
+];
+
+function SortDirButton({
+  sort,
+  onChange,
+}: {
+  sort: ContactSortSettings;
+  onChange: (s: ContactSortSettings) => void;
+}) {
+  const asc = sort.sortDir === 'asc';
+  const Icon = asc ? ArrowDownAZ : ArrowUpAZ;
+  return (
+    <button
+      type="button"
+      onClick={() => onChange({ ...sort, sortDir: asc ? 'desc' : 'asc' })}
+      aria-label={asc ? 'Sorted A to Z, reverse' : 'Sorted Z to A, reverse'}
+      title={`${asc ? 'A → Z' : 'Z → A'} — click to reverse`}
+      className="flex h-7.75 items-center justify-center rounded-md border border-input bg-background px-2 text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
+    >
+      <Icon className="h-4 w-4" />
+    </button>
+  );
+}
+
+function MenuHeading({ children }: { children: React.ReactNode }) {
+  return <p className="px-3 pt-1.5 pb-1 text-xs font-medium text-muted-foreground">{children}</p>;
+}
+
+function MenuDivider() {
+  return <div className="border-t border-border my-1" />;
+}
+
+function CheckItem({
+  role,
+  checked,
+  onClick,
+  note,
+  noteTitle,
+  children,
+}: {
+  role: 'menuitemcheckbox' | 'menuitemradio';
+  checked: boolean;
+  onClick: () => void;
+  note?: string;
+  noteTitle?: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      role={role}
+      aria-checked={checked}
+      onClick={onClick}
+      className="flex flex-1 min-w-0 items-center gap-2 px-3 py-1.5 text-left hover:bg-muted"
+    >
+      <Check className={cn('h-3.5 w-3.5 shrink-0 text-primary', !checked && 'invisible')} />
+      <span className="truncate">{children}</span>
+      {note && (
+        <span title={noteTitle} className="ml-auto shrink-0 text-xs text-muted-foreground">
+          {note}
+        </span>
+      )}
+    </button>
+  );
+}
+
+/**
+ * The toolbar's ⋯ menu: the list's columns, and import and export, which are used
+ * too rarely to sit in the toolbar. On a phone, where the toolbar has no room for
+ * the sort controls and the list no room for columns, it holds the sort instead.
+ */
+function ViewMenu({
+  anchorRef,
+  showSort,
+  showColumns,
+  sort,
+  onSort,
+  columns,
+  onColumns,
+  subtitleField,
+  importBooks,
+  exportBooks,
+  importDisabled,
+  onImport,
+  onExport,
+  onClose,
+}: {
+  anchorRef: RefObject<HTMLElement | null>;
+  showSort: boolean;
+  showColumns: boolean;
+  sort: ContactSortSettings;
+  onSort: (s: ContactSortSettings) => void;
+  columns: ContactColumn[];
+  onColumns: (c: ContactColumn[]) => void;
+  subtitleField: ContactSubtitleField;
+  importBooks: AddressBook[];
+  exportBooks: AddressBook[];
+  importDisabled: boolean;
+  onImport: (ab: AddressBook) => void;
+  onExport: (ab: AddressBook) => void;
+  onClose: () => void;
+}) {
+  const [page, setPage] = useState<'main' | 'import' | 'export'>('main');
+
+  if (page !== 'main') {
+    const importing = page === 'import';
+    return (
+      <AddressBookMenu
+        anchorRef={anchorRef}
+        title={importing ? 'Import into' : 'Export address book'}
+        addressBooks={importing ? importBooks : exportBooks}
+        onPick={importing ? onImport : onExport}
+        onBack={() => setPage('main')}
+        onClose={onClose}
+      />
+    );
+  }
+
+  const unshown = CONTACT_COLUMNS.filter((col) => !columns.includes(col));
+  const move = (i: number, by: -1 | 1) => {
+    const next = [...columns];
+    [next[i], next[i + by]] = [next[i + by]!, next[i]!];
+    onColumns(next);
+  };
+  // One address book needs no picker; several open one.
+  const pick = (
+    books: AddressBook[],
+    run: (ab: AddressBook) => void,
+    next: 'import' | 'export',
+  ) => {
+    if (books.length === 1) {
+      onClose();
+      run(books[0]!);
+    } else setPage(next);
+  };
+
+  return (
+    <PopoverMenu anchorRef={anchorRef} onClose={onClose} width="w-64">
+      {showSort && (
+        <>
+          <MenuHeading>Sort by</MenuHeading>
+          {SORT_OPTIONS.map(([value, label]) => (
+            <CheckItem
+              key={value}
+              role="menuitemradio"
+              checked={sort.sortBy === value}
+              onClick={() => onSort({ ...sort, sortBy: value })}
+            >
+              {label}
+            </CheckItem>
+          ))}
+          <MenuDivider />
+          {(['asc', 'desc'] as const).map((dir) => (
+            <CheckItem
+              key={dir}
+              role="menuitemradio"
+              checked={sort.sortDir === dir}
+              onClick={() => onSort({ ...sort, sortDir: dir })}
+            >
+              {dir === 'asc' ? 'A → Z' : 'Z → A'}
+            </CheckItem>
+          ))}
+          <MenuDivider />
+        </>
+      )}
+
+      {showColumns && (
+        <>
+          <MenuHeading>Columns</MenuHeading>
+          {columns.map((col, i) => (
+            <div key={col} className="flex items-center pr-1">
+              <CheckItem
+                role="menuitemcheckbox"
+                checked
+                onClick={() => onColumns(columns.filter((c) => c !== col))}
+                note={col === subtitleField ? 'Subtitle' : undefined}
+                noteTitle="Shown under the name, so not repeated as a column"
+              >
+                {COLUMN_LABELS[col]}
+              </CheckItem>
+              <MoveButton
+                label={`Move ${COLUMN_LABELS[col]} up`}
+                disabled={i === 0}
+                onClick={() => move(i, -1)}
+              >
+                <ChevronUp className="h-3.5 w-3.5" />
+              </MoveButton>
+              <MoveButton
+                label={`Move ${COLUMN_LABELS[col]} down`}
+                disabled={i === columns.length - 1}
+                onClick={() => move(i, 1)}
+              >
+                <ChevronDown className="h-3.5 w-3.5" />
+              </MoveButton>
+            </div>
+          ))}
+          {unshown.map((col) => (
+            <div key={col} className="flex">
+              <CheckItem
+                role="menuitemcheckbox"
+                checked={false}
+                onClick={() => onColumns([...columns, col])}
+              >
+                {COLUMN_LABELS[col]}
+              </CheckItem>
+            </div>
+          ))}
+          <MenuDivider />
+        </>
+      )}
+
+      <IconMenuItem
+        icon={Upload}
+        disabled={importDisabled || importBooks.length === 0}
+        onClick={() => pick(importBooks, onImport, 'import')}
+      >
+        {importBooks.length > 1 ? 'Import into…' : 'Import…'}
+      </IconMenuItem>
+      <IconMenuItem
+        icon={Download}
+        disabled={exportBooks.length === 0}
+        onClick={() => pick(exportBooks, onExport, 'export')}
+      >
+        {exportBooks.length > 1 ? 'Export address book…' : 'Export address book'}
+      </IconMenuItem>
+    </PopoverMenu>
+  );
+}
+
+function MoveButton({
+  label,
+  disabled,
+  onClick,
+  children,
+}: {
+  label: string;
+  disabled: boolean;
+  onClick: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      title={label}
+      disabled={disabled}
+      onClick={onClick}
+      className="shrink-0 rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-30 disabled:hover:bg-transparent"
+    >
+      {children}
+    </button>
+  );
+}
+
+function IconMenuItem({
+  icon: Icon,
+  disabled,
+  onClick,
+  children,
+}: {
+  icon: LucideIcon;
+  disabled?: boolean;
+  onClick: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      role="menuitem"
+      disabled={disabled}
+      onClick={onClick}
+      className="w-full flex items-center gap-2 px-3 py-1.5 text-left hover:bg-muted disabled:opacity-40 disabled:hover:bg-transparent"
+    >
+      <Icon className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+      {children}
+    </button>
   );
 }
 

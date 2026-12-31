@@ -3,6 +3,7 @@ import {
   SORT_BY, SORT_DIR, CONTACT_SUBTITLE_FIELDS, MAP_SERVICES,
   DARK_MODES, TASK_LAYOUTS, NOTES_VIEWS, JOURNALS_VIEWS, CALENDAR_TASK_DATES,
   CALENDAR_LAYER_TOGGLE, CALENDAR_DEFAULT_VIEWS, WEEK_STARTS, TIME_FORMATS, HOME_VIEWS,
+  CONTACT_COLUMNS, DEFAULT_CONTACT_COLUMNS,
 } from '@dave/shared';
 import { fetchServerSettings, pushServerSettings } from '../api/settings.js';
 import type { ServerSettings } from '../api/settings.js';
@@ -14,12 +15,12 @@ import { isValidZone, setDisplayZone } from '../lib/timeZone';
 export type {
   SortBy, SortDir, ContactSubtitleField, MapService,
   DarkMode, TaskLayout, NotesView, JournalsView, CalendarTaskDate, CalendarLayerToggle,
-  CalendarDefaultView, WeekStart, TimeFormat, TimeZoneSetting, HomeView,
+  CalendarDefaultView, WeekStart, TimeFormat, TimeZoneSetting, HomeView, ContactColumn,
 } from '@dave/shared';
 import type {
   SortBy, SortDir, ContactSubtitleField, MapService,
   DarkMode, TaskLayout, NotesView, JournalsView, CalendarTaskDate, CalendarLayerToggle,
-  CalendarDefaultView, WeekStart, TimeFormat, TimeZoneSetting, HomeView,
+  CalendarDefaultView, WeekStart, TimeFormat, TimeZoneSetting, HomeView, ContactColumn,
 } from '@dave/shared';
 
 export interface ContactSortSettings {
@@ -32,6 +33,9 @@ interface SettingsContextValue {
   updateContactSort: (s: ContactSortSettings) => void;
   contactSubtitleField: ContactSubtitleField;
   updateContactSubtitleField: (f: ContactSubtitleField) => void;
+  /** The contact list's extra columns, in order. */
+  contactColumns: ContactColumn[];
+  updateContactColumns: (c: ContactColumn[]) => void;
   mapService: MapService;
   updateMapService: (s: MapService) => void;
   darkMode: DarkMode;
@@ -78,6 +82,7 @@ const WEEK_START_KEY   = 'dave:settings:weekStart';
 const TIME_FORMAT_KEY  = 'dave:settings:timeFormat';
 const TIME_ZONE_KEY    = 'dave:settings:timeZone';
 const HOME_VIEW_KEY    = 'dave:settings:homeView';
+const CONTACT_COLUMNS_KEY = 'dave:settings:contactColumns';
 const UPDATED_AT_KEY   = 'dave:settings:updatedAt';
 
 // Owned by CalendarPage, cleared from here — see updateCalendarDefaultView.
@@ -119,8 +124,8 @@ function loadContactSort(): ContactSortSettings {
     const raw = localStorage.getItem(SORT_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<ContactSortSettings>;
-      const sortBy = parsed.sortBy === 'first' || parsed.sortBy === 'last' ? parsed.sortBy : 'last';
-      const sortDir = parsed.sortDir === 'asc' || parsed.sortDir === 'desc' ? parsed.sortDir : 'asc';
+      const sortBy = validateOr(String(parsed.sortBy), SORT_BY, 'last');
+      const sortDir = validateOr(String(parsed.sortDir), SORT_DIR, 'asc');
       return { sortBy, sortDir };
     }
   } catch { /* ignore corrupt storage */ }
@@ -228,6 +233,20 @@ function loadHomeView(): HomeView {
   return 'contacts';
 }
 
+/** Known columns from the stored comma-separated list, each once, in order. */
+export function parseContactColumns(raw: string | null | undefined): ContactColumn[] {
+  if (raw == null) raw = DEFAULT_CONTACT_COLUMNS;
+  const known = new Set<string>(CONTACT_COLUMNS);
+  return [...new Set(raw.split(','))].filter((c): c is ContactColumn => known.has(c));
+}
+
+function loadContactColumns(): ContactColumn[] {
+  try {
+    return parseContactColumns(localStorage.getItem(CONTACT_COLUMNS_KEY));
+  } catch { /* ignore corrupt storage */ }
+  return parseContactColumns(null);
+}
+
 function loadUpdatedAt(): number {
   try {
     const raw = localStorage.getItem(UPDATED_AT_KEY);
@@ -261,6 +280,7 @@ function readAllFromStorage(): Omit<ServerSettings, 'updatedAt'> {
     timeFormat:      loadTimeFormat(),
     timeZone:        loadTimeZone(),
     homeView:        loadHomeView(),
+    contactColumns:  loadContactColumns().join(','),
   };
 }
 
@@ -308,6 +328,7 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
     return tz;
   });
   const [homeView, setHomeView] = useState<HomeView>(loadHomeView);
+  const [contactColumns, setContactColumns] = useState<ContactColumn[]>(loadContactColumns);
   const [ready, setReady] = useState(false);
 
   // ── Update callbacks ─────────────────────────────────────────────────────────
@@ -427,6 +448,13 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
     debouncedPush();
   }, []);
 
+  const updateContactColumns = useCallback((c: ContactColumn[]) => {
+    setContactColumns(c);
+    try { localStorage.setItem(CONTACT_COLUMNS_KEY, c.join(',')); } catch { /* ignore */ }
+    saveUpdatedAt(Date.now());
+    debouncedPush();
+  }, []);
+
   // ── Server sync (apply server values when server timestamp is newer) ──────────
 
   const applyFromServer = useCallback((server: ServerSettings) => {
@@ -494,6 +522,10 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
     setHomeView(hv);
     try { localStorage.setItem(HOME_VIEW_KEY, hv); } catch { /* ignore */ }
 
+    const cc = parseContactColumns(server.contactColumns);
+    setContactColumns(cc);
+    try { localStorage.setItem(CONTACT_COLUMNS_KEY, cc.join(',')); } catch { /* ignore */ }
+
     saveUpdatedAt(server.updatedAt);
   }, []); // state setters are stable references
 
@@ -545,7 +577,7 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
   }, [darkMode]);
 
   return (
-    <SettingsContext value={{ contactSort, updateContactSort, contactSubtitleField, updateContactSubtitleField, mapService, updateMapService, darkMode, updateDarkMode, taskDefaultLayout, updateTaskDefaultLayout, notesDefaultView, updateNotesDefaultView, journalsDefaultView, updateJournalsDefaultView, calendarTaskDate, updateCalendarTaskDate, calendarShowTasks, updateCalendarShowTasks, calendarShowJournals, updateCalendarShowJournals, calendarDefaultView, updateCalendarDefaultView, weekStart, updateWeekStart, timeFormat, updateTimeFormat, timeZone, updateTimeZone, homeView, updateHomeView, ready }}>
+    <SettingsContext value={{ contactSort, updateContactSort, contactSubtitleField, updateContactSubtitleField, mapService, updateMapService, darkMode, updateDarkMode, taskDefaultLayout, updateTaskDefaultLayout, notesDefaultView, updateNotesDefaultView, journalsDefaultView, updateJournalsDefaultView, calendarTaskDate, updateCalendarTaskDate, calendarShowTasks, updateCalendarShowTasks, calendarShowJournals, updateCalendarShowJournals, calendarDefaultView, updateCalendarDefaultView, weekStart, updateWeekStart, timeFormat, updateTimeFormat, timeZone, updateTimeZone, homeView, updateHomeView, contactColumns, updateContactColumns, ready }}>
       {children}
     </SettingsContext>
   );

@@ -160,6 +160,7 @@ export default function SettingsModal({ onClose }: SettingsModalProps) {
                   >
                     <option value="last">Last name</option>
                     <option value="first">First name</option>
+                    <option value="organization">Organization</option>
                   </select>
                   <button
                     onClick={() => setSortDir('asc')}

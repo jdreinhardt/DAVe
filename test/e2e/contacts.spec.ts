@@ -50,6 +50,77 @@ test.describe('Contacts', () => {
     await expect(contactRow(page, EDITED_FULL)).toBeVisible();
   });
 
+  test('the toolbar menu imports, exports, and sets columns and sort', async ({ page }) => {
+    const NAME = 'E2E MenuImport';
+    const ORG = 'E2E Zeta Org';
+    const vcf = [
+      'BEGIN:VCARD',
+      'VERSION:3.0',
+      'UID:e2e-menu-import',
+      `FN:${NAME}`,
+      'N:MenuImport;E2E;;;',
+      `ORG:${ORG}`,
+      'END:VCARD',
+      '',
+    ].join('\r\n');
+    const openMenu = () => page.getByRole('button', { name: 'More options' }).click();
+    // With one address book the item acts at once; with several it opens a picker.
+    const chooseBookIfAsked = async (title: string, done: Promise<unknown>) => {
+      const picker = page.getByText(title, { exact: true });
+      const first = await Promise.race([
+        done.then(() => 'done'),
+        picker.waitFor().then(
+          () => 'picker',
+          () => 'done',
+        ),
+      ]);
+      if (first === 'picker') await page.getByRole('menu').getByRole('menuitem').first().click();
+    };
+    const row = contactRow(page, NAME);
+
+    try {
+      await openMenu();
+      const chooser = page.waitForEvent('filechooser');
+      await page.getByRole('menuitem', { name: /^Import/ }).click();
+      await chooseBookIfAsked('Import into', chooser);
+      await (
+        await chooser
+      ).setFiles({ name: 'e2e.vcf', mimeType: 'text/vcard', buffer: Buffer.from(vcf) });
+      await expect(row).toBeVisible();
+      // Organization is a default column.
+      await expect(row).toContainText(ORG);
+
+      await openMenu();
+      await page.getByRole('menuitemcheckbox', { name: 'Organization' }).click();
+      await page.keyboard.press('Escape');
+      await expect(row).not.toContainText(ORG);
+
+      // Sorting by organization lists it under its organization's heading.
+      await page.getByLabel('Sort by').selectOption('organization');
+      await expect(page.getByText(ORG, { exact: true })).toBeVisible();
+
+      await openMenu();
+      const download = page.waitForEvent('download');
+      await page.getByRole('menuitem', { name: /^Export address book/ }).click();
+      await chooseBookIfAsked('Export address book', download);
+      expect((await download).suggestedFilename()).toMatch(/\.vcf$/);
+    } finally {
+      // Settings are per user and shared by every spec: put them back.
+      await page.getByLabel('Sort by').selectOption('last');
+      await openMenu();
+      const org = page.getByRole('menuitemcheckbox', { name: 'Organization' });
+      if ((await org.getAttribute('aria-checked')) === 'false') await org.click();
+      await page.keyboard.press('Escape');
+      if (await row.isVisible()) {
+        await row.hover();
+        await row.getByRole('button', { name: 'Contact actions' }).click();
+        await page.getByRole('menuitem', { name: 'Delete' }).click();
+        await page.getByRole('button', { name: 'Delete' }).last().click();
+        await expect(row).not.toBeVisible();
+      }
+    }
+  });
+
   test('shift-click selects a range, and Esc clears it', async ({ page }) => {
     // Last names that sort next to each other, so nothing else lands inside the range.
     const names = ['E2E RangeA', 'E2E RangeB', 'E2E RangeC'];

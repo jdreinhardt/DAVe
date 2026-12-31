@@ -45,9 +45,18 @@ export interface MeResponse {
 // validation) and the backend (PUT /api/settings JSON-schema enums) consume them,
 // so the two can't drift. Add a new value here once and both sides pick it up.
 
-export const SORT_BY = ['first', 'last'] as const;
+export const SORT_BY = ['first', 'last', 'organization'] as const;
 export const SORT_DIR = ['asc', 'desc'] as const;
 export const CONTACT_SUBTITLE_FIELDS = ['nickname', 'email', 'phone', 'organization', 'title', ''] as const;
+// Fields the contact list can show as columns. The setting is an ordered,
+// comma-separated list of these (see CONTACT_COLUMNS_PATTERN); the first ones
+// stay visible longest as the list narrows.
+export const CONTACT_COLUMNS = [
+  'email', 'phone', 'organization', 'title', 'nickname', 'city', 'birthday', 'addressBook',
+] as const;
+export const DEFAULT_CONTACT_COLUMNS = 'email,phone,organization';
+const CONTACT_COLUMN_ALT = CONTACT_COLUMNS.join('|');
+export const CONTACT_COLUMNS_PATTERN = `^(?:(?:${CONTACT_COLUMN_ALT})(?:,(?:${CONTACT_COLUMN_ALT}))*)?$`;
 export const MAP_SERVICES = ['osm', 'google', 'apple'] as const;
 export const DARK_MODES = ['light', 'dark', 'system'] as const;
 export const TASK_LAYOUTS = ['list', 'compact', 'kanban', 'gantt'] as const;
@@ -77,6 +86,7 @@ export const HOME_VIEWS = ['contacts', 'calendar', 'tasks', 'notes', 'journals']
 export type SortBy = (typeof SORT_BY)[number];
 export type SortDir = (typeof SORT_DIR)[number];
 export type ContactSubtitleField = (typeof CONTACT_SUBTITLE_FIELDS)[number];
+export type ContactColumn = (typeof CONTACT_COLUMNS)[number];
 export type MapService = (typeof MAP_SERVICES)[number];
 export type DarkMode = (typeof DARK_MODES)[number];
 export type TaskLayout = (typeof TASK_LAYOUTS)[number];
