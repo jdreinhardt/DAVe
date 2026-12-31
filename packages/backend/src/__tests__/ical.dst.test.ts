@@ -350,6 +350,37 @@ describe('reading a wall time near a DST change', () => {
     expect(read('20261004T021500')).toBe('2026-10-03T15:45:00.000Z');
   });
 
+  // RFC 5545 wants an absolute TRIGGER in UTC, but some clients write a TZID; it
+  // must land where the event's own times in that zone do, or the alarm fires an
+  // hour early or late.
+  for (const [label, wall, at] of [
+    ['skipped', '20260308T023000', '2026-03-08T07:30:00.000Z'],
+    ['repeated', '20261101T013000', '2026-11-01T05:30:00.000Z'],
+  ] as const) {
+    for (const vtimezone of [NY_VTZ, null]) {
+      const where = vtimezone ? 'from the file' : 'a TZID with no VTIMEZONE';
+      it(`reads a TZID alarm trigger in the ${label} hour as DTSTART is read (${where})`, () => {
+        const ics = cal(
+          ...(vtimezone ? [vtimezone] : []),
+          'BEGIN:VEVENT',
+          'UID:a',
+          'DTSTAMP:20260101T000000Z',
+          `DTSTART;TZID=America/New_York:${wall}`,
+          'SUMMARY:a',
+          'BEGIN:VALARM',
+          'ACTION:DISPLAY',
+          'DESCRIPTION:a',
+          `TRIGGER;VALUE=DATE-TIME;TZID=America/New_York:${wall}`,
+          'END:VALARM',
+          'END:VEVENT',
+        );
+        const [ev] = parseIcalEvents(ics, 'cal');
+        expect(ev!.start).toBe(at);
+        expect(ev!.alarms[0]!.trigger).toBe(at);
+      });
+    }
+  }
+
   it('leaves UTC and floating times alone', () => {
     const ics = cal(
       'BEGIN:VEVENT',

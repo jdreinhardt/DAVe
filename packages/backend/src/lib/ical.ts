@@ -257,7 +257,7 @@ function parseValarm(valarm: any): AlarmJson | null {
   let trigger = '';
   let related: 'START' | 'END' | undefined;
   if (triggerVal instanceof ICAL.Time) {
-    trigger = absoluteTriggerToIso(triggerVal, triggerProp.getParameter('tzid'));
+    trigger = absoluteTriggerToIso(triggerVal, triggerProp.getParameter('tzid'), valarm);
   } else if (triggerVal != null && typeof triggerVal.toICALString === 'function') {
     trigger = String(triggerVal.toICALString());
     const rel = String(triggerProp.getParameter('related') ?? '').toUpperCase();
@@ -292,12 +292,15 @@ function alarmKey(valarm: any): string {
 
 /**
  * An absolute trigger as a UTC ISO instant. RFC 5545 §3.8.6.3 requires UTC, but
- * some clients write a TZID or a floating time. A TZID that names an IANA zone is
- * honored; anything else is read as UTC. ical.js would otherwise read both in
- * the server's own zone, so the alarm would move with the host's TZ setting.
+ * some clients write a TZID or a floating time. A TZID is read in the same zone
+ * as the item's own times: the file's VTIMEZONE, or Intl's rules for an IANA name
+ * the file doesn't define, so a trigger in a DST change's repeated or skipped hour
+ * resolves as DTSTART does (#77). A TZID neither knows, and a floating time, are
+ * read as UTC: ical.js would read them in the server's own zone, so the alarm
+ * would move with the host's TZ setting.
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-function absoluteTriggerToIso(t: any, tzid: unknown): string {
+function absoluteTriggerToIso(t: any, tzid: unknown, valarm: any): string {
   const wall = {
     year: t.year,
     month: t.month,
@@ -306,12 +309,48 @@ function absoluteTriggerToIso(t: any, tzid: unknown): string {
     minute: t.minute,
     second: t.second,
   };
-  const zone = typeof tzid === 'string' && isValidTimeZone(tzid) ? tzid : 'UTC';
-  const ms =
-    t.zone?.tzid === 'UTC' || zone === 'UTC'
-      ? Date.UTC(wall.year, wall.month - 1, wall.day, wall.hour, wall.minute, wall.second)
-      : wallTimeToMs(wall, zone);
+  const zone =
+    typeof tzid === 'string' && tzid !== 'UTC' && t.zone?.tzid !== 'UTC'
+      ? (fileZone(valarm, tzid) ?? intlZone(tzid, wall.year))
+      : null;
+  const ms = zone
+    ? (new ICAL.Time({ ...wall, isDate: false }, zone).toJSDate() as Date).getTime()
+    : Date.UTC(wall.year, wall.month - 1, wall.day, wall.hour, wall.minute, wall.second);
   return new Date(ms).toISOString();
+}
+
+/** The VTIMEZONE `tzid` in the file `comp` belongs to, as an ICAL.Timezone, or null. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function fileZone(comp: any, tzid: string): any | null {
+  let root = comp;
+  while (root.parent) root = root.parent;
+  return root.getTimeZoneByID?.(tzid) ?? null;
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const intlZones = new Map<string, any | null>();
+
+/**
+ * An IANA zone's rules from Intl as an ICAL.Timezone, without adding a VTIMEZONE
+ * to any file (zoneFor does that, for writes), or null when Intl doesn't know it.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function intlZone(tzid: string, year: number): any | null {
+  const key = `${tzid}@${year}`;
+  if (!intlZones.has(key)) {
+    const text = isValidTimeZone(tzid) ? vtimezoneFromIntl(tzid, year - 1) : null;
+    intlZones.set(
+      key,
+      text
+        ? new ICAL.Timezone(
+            new ICAL.Component(
+              ICAL.parse(`BEGIN:VCALENDAR\r\n${text}\r\nEND:VCALENDAR`),
+            ).getFirstSubcomponent('vtimezone'),
+          )
+        : null,
+    );
+  }
+  return intlZones.get(key);
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any

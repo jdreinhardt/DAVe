@@ -223,6 +223,36 @@ describe('VALARM absolute trigger zones', () => {
     });
   });
 
+  it("honors a TZID the file's VTIMEZONE defines, even one Intl doesn't know", () => {
+    const ics = EVENT.replace(
+      'TRIGGER;VALUE=DATE-TIME:20260715T130000Z',
+      'TRIGGER;VALUE=DATE-TIME;TZID=W. Europe Standard Time:20260715T130000',
+    ).replace(
+      'BEGIN:VEVENT',
+      [
+        'BEGIN:VTIMEZONE',
+        'TZID:W. Europe Standard Time',
+        'BEGIN:STANDARD',
+        'DTSTART:16011028T030000',
+        'RRULE:FREQ=YEARLY;BYDAY=-1SU;BYMONTH=10',
+        'TZOFFSETFROM:+0200',
+        'TZOFFSETTO:+0100',
+        'END:STANDARD',
+        'BEGIN:DAYLIGHT',
+        'DTSTART:16010325T020000',
+        'RRULE:FREQ=YEARLY;BYDAY=-1SU;BYMONTH=3',
+        'TZOFFSETFROM:+0100',
+        'TZOFFSETTO:+0200',
+        'END:DAYLIGHT',
+        'END:VTIMEZONE',
+        'BEGIN:VEVENT',
+      ].join('\r\n'),
+    );
+    inServerZone(() => {
+      expect(parseIcalEvents(ics, 'cal')[0]!.alarms[0]!.trigger).toBe('2026-07-15T11:00:00.000Z');
+    });
+  });
+
   it('reads a floating time, or a TZID it does not know, as UTC', () => {
     inServerZone(() => {
       expect(withTrigger('TRIGGER;VALUE=DATE-TIME:20260715T130000')).toBe(
