@@ -12,7 +12,11 @@ interface VJournalDetailProps {
   mode: 'note' | 'journal';
   calendars: CalendarType[];
   saving: boolean;
-  onSave: (uid: string, data: NoteJson, etag: string) => void;
+  /**
+   * Saves the edit. When it returns a promise, the form stays open until it
+   * resolves, so a save the server refuses leaves the user's text in place.
+   */
+  onSave: (uid: string, data: NoteJson, etag: string) => void | Promise<unknown>;
   onDelete: (uid: string, etag: string) => void;
   onClose?: () => void;
   /** Fired when the user confirms "Convert to Journal" — passes the chosen date. */
@@ -80,8 +84,11 @@ export default function VJournalDetail({
           isNew={false}
           saving={saving}
           onSave={(updated) => {
-            onSave(note.uid, updated, note.etag);
-            setEditing(false);
+            // The page reports a failure; the form just stays open for another try.
+            Promise.resolve(onSave(note.uid, updated, note.etag)).then(
+              () => setEditing(false),
+              () => undefined,
+            );
           }}
           onCancel={() => setEditing(false)}
           onDelete={() => setShowDeleteConfirm(true)}

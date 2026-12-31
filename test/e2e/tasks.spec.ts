@@ -97,6 +97,24 @@ test.describe('Tasks', () => {
     await expect(listRow(page, EDITED_TITLE)).toBeVisible();
   });
 
+  // #73: a refusal used to read "Failed to save task. Please try again.", which
+  // retrying can't fix.
+  test('a save the server refuses says why', async ({ page }) => {
+    const reason = 'This list no longer exists. Reload and try again.';
+    await page.route('**/api/tasks/*', (route) =>
+      route.request().method() === 'PUT'
+        ? route.fulfill({ status: 404, json: { error: reason, statusCode: 404 } })
+        : route.fallback(),
+    );
+    await listRow(page, EDITED_TITLE).click();
+    await page.getByLabel('Edit task').click();
+    await page.getByPlaceholder('Task title').fill('Refused title');
+    await page.getByRole('button', { name: 'Save' }).click();
+
+    await expect(page.getByText(reason)).toBeVisible();
+    await expect(page.getByText('Failed to save task')).not.toBeVisible();
+  });
+
   // #39: removing the last reminder used to keep it, since an empty alarm list
   // was read as "alarms not sent".
   test('remove every reminder from a task', async ({ page }) => {

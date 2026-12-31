@@ -13,6 +13,34 @@ export function isConflict(err: unknown): boolean {
   return err instanceof ApiError && err.statusCode === 412;
 }
 
+/**
+ * Refusals the server explains in its message (see `replyDavError` in the
+ * backend): no permission (403), the collection is gone (404), the UID is taken
+ * (409), changed or deleted elsewhere (412). Retrying won't help with any of them,
+ * so the user needs the reason, not "please try again".
+ */
+const EXPLAINED = new Set([403, 404, 409, 412]);
+
+/** What to tell the user about a failed write: the server's reason, or `fallback`. */
+export function writeErrorMessage(err: unknown, fallback: string): string {
+  return err instanceof ApiError && EXPLAINED.has(err.statusCode) ? err.message : fallback;
+}
+
+/**
+ * The failure part of a bulk action's summary, from its `Promise.allSettled`
+ * results: '' when nothing failed, " (2 failed: <reason>)" when every failure
+ * has the same explained reason, " (2 failed)" otherwise.
+ */
+export function bulkFailureNote(results: PromiseSettledResult<unknown>[]): string {
+  const failed = results.filter((r): r is PromiseRejectedResult => r.status === 'rejected');
+  if (failed.length === 0) return '';
+  const reasons = new Set(failed.map((r) => writeErrorMessage(r.reason, '')));
+  const [reason] = reasons;
+  return reasons.size === 1 && reason
+    ? ` (${failed.length} failed: ${reason})`
+    : ` (${failed.length} failed)`;
+}
+
 export async function apiFetch<T>(
   url: string,
   options?: RequestInit,
