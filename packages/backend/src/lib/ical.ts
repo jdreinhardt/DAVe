@@ -1054,8 +1054,9 @@ export function updateMasterVevent(rawIcs: string, event: EventJson): string {
 }
 
 /**
- * Keep EXDATEs and exception RECURRENCE-IDs pointing at their occurrences after an
- * "edit all" moved the series from `origStart` to the DTSTART `newStartProp`.
+ * Keep EXDATEs and exception RECURRENCE-IDs pointing at their occurrences, and move
+ * RDATEs with the series, after an "edit all" moved it from `origStart` to the
+ * DTSTART `newStartProp`.
  *
  * An RRULE is expanded in wall time, in DTSTART's zone, so an occurrence's place
  * in the series is its wall time there. Each reference is read as wall time in the
@@ -1108,7 +1109,7 @@ function rebaseOccurrenceRefs(
   };
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const rewrite = (prop: any, values: any[]) => {
-    if (!newStart.isDate) {
+    if (!newStart.isDate && (prop.getParameter('tzid') ?? null) !== newTzid) {
       if (newTzid) prop.setParameter('tzid', newTzid);
       else prop.removeParameter('tzid');
     }
@@ -1117,13 +1118,32 @@ function rebaseOccurrenceRefs(
     else prop.setValue(values[0]);
   };
 
+  // An RDATE is an extra occurrence of the series, so it moves with it like the
+  // rest; a PERIOD moves its start, and its end if it has one.
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  for (const prop of master.getAllProperties('exdate') as any[]) {
+  const movable = (v: any): boolean =>
+    v instanceof ICAL.Period
+      ? !origStart.isDate
+      : v instanceof ICAL.Time && v.isDate === origStart.isDate;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const move = (v: any): any =>
+    v instanceof ICAL.Period
+      ? new ICAL.Period({
+          start: rebase(v.start),
+          ...(v.end ? { end: rebase(v.end) } : { duration: v.duration }),
+        })
+      : rebase(v);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const dateLists: any[] = [
+    ...master.getAllProperties('exdate'),
+    ...master.getAllProperties('rdate'),
+  ];
+  for (const prop of dateLists) {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const values: any[] = prop.getValues();
     // A property holds values of one form; if any can't be moved, none is.
-    if (values.some((t) => !(t instanceof ICAL.Time) || t.isDate !== origStart.isDate)) continue;
-    rewrite(prop, values.map(rebase));
+    if (!values.every(movable)) continue;
+    rewrite(prop, values.map(move));
   }
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   for (const v of vcal.getAllSubcomponents('vevent') as any[]) {

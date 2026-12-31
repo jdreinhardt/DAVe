@@ -319,6 +319,78 @@ describe('recurring events', () => {
     expect(occurrence(out, '2026-08-03').map((e) => e.start)).toEqual(['2026-08-03T15:00:00.000Z']);
   });
 
+  // An RDATE is an extra occurrence of the series: "edit all" moves it too.
+  describe('scope=all and RDATEs', () => {
+    const hour = 3_600_000;
+    const later = (occ: EventJson): EventJson => ({
+      ...occ,
+      start: new Date(Date.parse(occ.start) + hour).toISOString(),
+      end: new Date(Date.parse(occ.end) + hour).toISOString(),
+    });
+
+    it('moving the series an hour moves its RDATE with it', () => {
+      const out = updateMasterVevent(RECURRING, later(jan19()));
+      expect(prop(out, 'RDATE')).toEqual(['RDATE;TZID=America/Chicago:20260108T100000']);
+      expect(occurrence(out, '2026-01-08').map((e) => e.start)).toEqual([
+        '2026-01-08T16:00:00.000Z',
+      ]);
+    });
+
+    it('a zone change keeping the wall time writes the RDATE in the new zone', () => {
+      const occ = jan19();
+      const out = updateMasterVevent(RECURRING, {
+        ...occ,
+        tzid: 'Europe/London',
+        start: '2026-01-19T09:00:00.000Z',
+        end: '2026-01-19T09:30:00.000Z',
+      });
+      expect(prop(out, 'RDATE')).toEqual(['RDATE;TZID=Europe/London:20260108T090000']);
+      expect(occurrence(out, '2026-01-08').map((e) => e.start)).toEqual([
+        '2026-01-08T09:00:00.000Z',
+      ]);
+    });
+
+    it('a PERIOD moves its start, and its end or keeps its duration', () => {
+      for (const [given, moved] of [
+        ['20260108T090000/20260108T093000', '20260108T100000/20260108T103000'],
+        ['20260108T090000/PT45M', '20260108T100000/PT45M'],
+      ]) {
+        const ics = RECURRING.replace(
+          'RDATE;TZID=America/Chicago:20260108T090000',
+          `RDATE;VALUE=PERIOD;TZID=America/Chicago:${given}`,
+        );
+        const occ = occurrence(ics, '2026-01-19')[0]!;
+        // ical.js may reorder the parameters; their order means nothing (RFC 5545 §3.2).
+        const [line] = prop(updateMasterVevent(ics, later(occ)), 'RDATE');
+        const [params, value] = line!.split(':');
+        expect(params!.split(';').sort()).toEqual([
+          'RDATE',
+          'TZID=America/Chicago',
+          'VALUE=PERIOD',
+        ]);
+        expect(value).toBe(moved);
+      }
+    });
+
+    it('an all-day series moved a day moves its DATE RDATE a day', () => {
+      const allDay = cal(
+        'BEGIN:VEVENT',
+        'UID:ad3',
+        'DTSTAMP:20260101T000000Z',
+        'SUMMARY:Bins out',
+        'DTSTART;VALUE=DATE:20260105',
+        'DTEND;VALUE=DATE:20260106',
+        'RRULE:FREQ=WEEKLY',
+        'RDATE;VALUE=DATE:20260108',
+        'END:VEVENT',
+      );
+      const occ = occurrence(allDay, '2026-01-19')[0]!;
+      const out = updateMasterVevent(allDay, { ...occ, start: '2026-01-20', end: '2026-01-21' });
+      expect(prop(out, 'DTSTART')).toEqual(['DTSTART;VALUE=DATE:20260106']);
+      expect(prop(out, 'RDATE')).toEqual(['RDATE;VALUE=DATE:20260109']);
+    });
+  });
+
   // #81: a zone change that keeps the wall time is no wall-clock shift, so the
   // references used to stay in the old zone and stop matching.
   describe('scope=all changing the zone', () => {
