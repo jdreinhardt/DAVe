@@ -986,3 +986,65 @@ describe('a "this and following" split whose second write fails', () => {
     }
   });
 });
+
+describe('an end date on a timed series (#85)', () => {
+  const davAuth = {
+    authorization: `Basic ${Buffer.from(`${TEST_USER}:${TEST_PASS}`).toString('base64')}`,
+  };
+  const objectUrl = (uid: string) => `${calendarUrl.replace(/\/?$/, '/')}${uid}.ics`;
+  const starts = async (uid: string) => {
+    const res = await app.inject({
+      method: 'GET',
+      url: `/api/calendars/${calendarId}/events?start=2026-01-01T00:00:00Z&end=2026-03-01T00:00:00Z`,
+      headers: { cookie },
+    });
+    return (res.json() as CalendarEvent[]).filter((e) => e.data.uid === uid);
+  };
+
+  it('keeps the occurrence on the last day, and moves with an "edit all"', async () => {
+    const uid = `until-${Date.now()}`;
+    const res = await app.inject({
+      method: 'POST',
+      url: `/api/calendars/${calendarId}/events`,
+      headers: { cookie },
+      payload: {
+        data: {
+          ...simpleEvent(uid, 'Weekly until'),
+          start: '2026-01-05T15:00:00.000Z', // Mondays 09:00 CST
+          end: '2026-01-05T16:00:00.000Z',
+          tzid: 'America/Chicago',
+          // What the recurrence editor sends for "ends on Jan 26".
+          recurrenceRule: { freq: 'WEEKLY', raw: 'FREQ=WEEKLY;UNTIL=20260126' },
+        },
+      },
+    });
+    expect(res.statusCode).toBe(201);
+    try {
+      const raw = (await (await fetch(objectUrl(uid), { headers: davAuth })).text()).replace(
+        /\r\n[ \t]/g,
+        '',
+      );
+      expect(raw).toContain('RRULE:FREQ=WEEKLY;UNTIL=20260127T055959Z');
+      const before = await starts(uid);
+      expect(before.map((e) => e.data.start).at(-1)).toBe('2026-01-26T15:00:00.000Z');
+      expect(before[0]!.data.recurrenceRule?.until).toBe('2026-01-26');
+
+      // "Edit all" from Jan 12: 09:00 → 16:00. The series still runs through Jan 26.
+      const occ = before.find((e) => e.data.start.startsWith('2026-01-12'))!;
+      const put = await app.inject({
+        method: 'PUT',
+        url: `/api/events/${occ.id}`,
+        headers: { cookie },
+        payload: {
+          data: { ...occ.data, start: '2026-01-12T22:00:00.000Z', end: '2026-01-12T23:00:00.000Z' },
+          etag: occ.etag,
+          scope: 'all',
+        },
+      });
+      expect(put.statusCode).toBe(200);
+      expect((await starts(uid)).map((e) => e.data.start).at(-1)).toBe('2026-01-26T22:00:00.000Z');
+    } finally {
+      await fetch(objectUrl(uid), { method: 'DELETE', headers: davAuth });
+    }
+  });
+});

@@ -4,7 +4,7 @@ import type { AlarmAction, Calendar, Task, TaskJson, RecurrenceRule } from '@dav
 import { cn } from '../lib/utils';
 import { useDateFormat } from '../hooks/useDateFormat';
 import { dateOnly } from '../lib/calendarLayers';
-import { todayInZone, wallTimeInZone, wallTimeToIso } from '../lib/timeZone';
+import { rruleUntilDate, todayInZone, wallTimeInZone, wallTimeToIso } from '../lib/timeZone';
 import { RecurrenceEditor } from './RecurrenceEditor.js';
 import { DateInput, DateTimeInput, TimeInput } from './DatePicker';
 import {
@@ -137,8 +137,8 @@ function rruleStringToRule(raw: string | null): RecurrenceRule | null {
   if (interval) rule.interval = parseInt(interval);
   const count = raw.match(/COUNT=(\d+)/)?.[1];
   if (count) rule.count = parseInt(count);
-  const untilMatch = raw.match(/UNTIL=(\d{8})/)?.[1];
-  if (untilMatch) rule.until = `${untilMatch.slice(0, 4)}-${untilMatch.slice(4, 6)}-${untilMatch.slice(6, 8)}`;
+  const until = rruleUntilDate(raw);
+  if (until) rule.until = until;
   const byday = raw.match(/BYDAY=([^;]+)/)?.[1];
   if (byday) rule.byDay = byday.split(',');
   return rule;

@@ -51,6 +51,19 @@ export function todayInZone(zone: string = current, now: Date = new Date()): str
   return dateInZone(now, zone);
 }
 
+/**
+ * The end date ('YYYY-MM-DD') an RRULE's UNTIL names, or null without one. A UTC
+ * UNTIL is the last instant of a timed series (written as the end of the chosen
+ * day, #85), so its day is read in `zone`; a DATE or floating UNTIL is its own day.
+ */
+export function rruleUntilDate(rrule: string, zone: string = current): string | null {
+  const m = rrule.match(/UNTIL=(\d{4})(\d{2})(\d{2})(?:T(\d{2})(\d{2})(\d{2})(Z)?)?/i);
+  if (!m) return null;
+  const [, y, mo, d, h, mi, sec, utc] = m;
+  if (h && utc) return dateInZone(`${y}-${mo}-${d}T${h}:${mi}:${sec}Z`, zone);
+  return `${y}-${mo}-${d}`;
+}
+
 /** True when an ISO datetime carries a zone ('Z' or an offset), i.e. names an instant. */
 export function hasZoneDesignator(iso: string): boolean {
   return /(Z|[+-]\d{2}:?\d{2})$/i.test(iso);

@@ -203,3 +203,46 @@ describe('task alarms keep what DAVe does not model (#41)', () => {
     await fetch(objectUrl(uid), { method: 'DELETE', headers: davAuth });
   });
 });
+
+describe('an end date on a timed task series (#85)', () => {
+  it("runs through the chosen day in the user's zone", async () => {
+    const uid = `until-task-${Date.now()}`;
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/tasks?tz=America%2FChicago',
+      headers: { cookie },
+      payload: {
+        data: {
+          uid,
+          summary: 'Daily until',
+          description: '',
+          status: 'NEEDS-ACTION',
+          priority: null,
+          dtstart: null,
+          due: '2026-01-09T02:00:00.000Z', // 20:00 on Jan 8 in Chicago
+          completed: null,
+          percentComplete: null,
+          lastModified: null,
+          categories: [],
+          relations: [],
+          collectionUrl: calendarUrl,
+          alarms: [],
+          // What the recurrence editor sends for "ends on Jan 10".
+          rrule: 'FREQ=DAILY;UNTIL=20260110',
+        } satisfies TaskJson,
+      },
+    });
+    expect(res.statusCode).toBe(201);
+    const created = res.json() as TaskWriteResponse;
+    try {
+      const raw = (await (await fetch(created.url, { headers: davAuth })).text()).replace(
+        /\r\n[ \t]/g,
+        '',
+      );
+      // The end of Jan 10 in Chicago (CST, UTC-6).
+      expect(raw).toContain('RRULE:FREQ=DAILY;UNTIL=20260111T055959Z');
+    } finally {
+      await fetch(created.url, { method: 'DELETE', headers: davAuth });
+    }
+  });
+});
