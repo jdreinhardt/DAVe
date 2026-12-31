@@ -1044,36 +1044,123 @@ export function updateMasterVevent(rawIcs: string, event: EventJson): string {
   applyEventToVevent(vcal, master, anchoredEvent, true);
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const newStart: any = master.getFirstPropertyValue('dtstart');
+  const newStartProp: any = master.getFirstProperty('dtstart');
+  const newStart = newStartProp?.getFirstValue();
   if (!rruleChanged && origStart && newStart && origStart.isDate === newStart.isDate) {
-    // Wall-clock shift in the series' own zone (subtractDate compares local times).
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const shift: any = newStart.subtractDate(origStart);
-    if (shift.toSeconds() !== 0) shiftOccurrenceRefs(vcal, master, shift);
+    rebaseOccurrenceRefs(vcal, master, origStart, newStartProp);
   }
 
   return vcal.toString();
 }
 
-/** Move EXDATEs and exception RECURRENCE-IDs by `shift`, each in its own zone. */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-function shiftOccurrenceRefs(vcal: any, master: any, shift: any): void {
+/**
+ * Keep EXDATEs and exception RECURRENCE-IDs pointing at their occurrences after an
+ * "edit all" moved the series from `origStart` to the DTSTART `newStartProp`.
+ *
+ * An RRULE is expanded in wall time, in DTSTART's zone, so an occurrence's place
+ * in the series is its wall time there. Each reference is read as wall time in the
+ * original DTSTART's zone, moved by the change in DTSTART's wall time, and written
+ * in the new DTSTART's form: its TZID, UTC or floating (#81). A time change within
+ * one zone just shifts the wall time; a zone change that keeps 10:00 moves nothing
+ * on the clock but rewrites every reference in the new zone, where it would
+ * otherwise still name 10:00 in the old one.
+ */
+function rebaseOccurrenceRefs(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const moved = (t: any) => {
-    const copy = t.clone();
-    copy.addDuration(shift);
-    return copy;
+  vcal: any,
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  master: any,
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  origStart: any,
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  newStartProp: any,
+): void {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const newStart: any = newStartProp.getFirstValue();
+  const shift = wallSeconds(newStart) - wallSeconds(origStart);
+  const sameForm = newStart.isDate || zoneKey(newStart) === zoneKey(origStart);
+  if (shift === 0 && sameForm) return;
+  const newTzid: string | null = newStart.isDate
+    ? null
+    : (newStartProp.getParameter('tzid') ?? null);
+
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const rebase = (t: any): any => {
+    // A reference of the other value type can't name an occurrence (RFC 5545
+    // §3.8.4.4): leave it as it is.
+    if (!(t instanceof ICAL.Time) || t.isDate !== origStart.isDate) return t;
+    const wall = t.isDate || zoneKey(t) === zoneKey(origStart) ? t : wallIn(t, origStart.zone);
+    const moved = new ICAL.Time(
+      {
+        year: wall.year,
+        month: wall.month,
+        day: wall.day,
+        hour: wall.hour,
+        minute: wall.minute,
+        second: wall.second,
+        isDate: wall.isDate,
+      },
+      newStart.isDate ? undefined : newStart.zone,
+    );
+    if (moved.isDate) moved.adjust(Math.round(shift / 86_400), 0, 0, 0);
+    else moved.adjust(0, 0, 0, shift);
+    return moved;
   };
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const rewrite = (prop: any, values: any[]) => {
+    if (!newStart.isDate) {
+      if (newTzid) prop.setParameter('tzid', newTzid);
+      else prop.removeParameter('tzid');
+    }
+    // RECURRENCE-ID takes one value, and ical.js refuses setValues on it.
+    if (prop.isMultiValue) prop.setValues(values);
+    else prop.setValue(values[0]);
+  };
+
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   for (const prop of master.getAllProperties('exdate') as any[]) {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    prop.setValues(prop.getValues().map((t: any) => moved(t)));
+    const values: any[] = prop.getValues();
+    // A property holds values of one form; if any can't be moved, none is.
+    if (values.some((t) => !(t instanceof ICAL.Time) || t.isDate !== origStart.isDate)) continue;
+    rewrite(prop, values.map(rebase));
   }
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   for (const v of vcal.getAllSubcomponents('vevent') as any[]) {
     const prop = v.getFirstProperty('recurrence-id');
-    if (prop) prop.setValue(moved(prop.getFirstValue()));
+    const rid = prop?.getFirstValue();
+    if (!(rid instanceof ICAL.Time) || rid.isDate !== origStart.isDate) continue;
+    rewrite(prop, [rebase(rid)]);
   }
+}
+
+/** A time's wall-clock fields as seconds, zone ignored, so two compare as clocks. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function wallSeconds(t: any): number {
+  const h = t.isDate ? 0 : t.hour;
+  const m = t.isDate ? 0 : t.minute;
+  const sec = t.isDate ? 0 : t.second;
+  return Date.UTC(t.year, t.month - 1, t.day, h, m, sec) / 1000;
+}
+
+/** Which zone a DATE-TIME is in, as a comparable key: UTC, floating or a TZID. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function zoneKey(t: any): string {
+  if (t.zone === ICAL.Timezone.utcTimezone) return 'Z';
+  if (!t.zone || t.zone === ICAL.Timezone.localTimezone) return 'floating';
+  return `tz:${t.zone.tzid}`;
+}
+
+/**
+ * The instant `t` names, as wall time in `zone`: a VTIMEZONE's zone, UTC, or
+ * floating (ical.js reads floating in the process zone, so it compares there).
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function wallIn(t: any, zone: any): any {
+  const instant = t.toJSDate() as Date;
+  if (zone === ICAL.Timezone.utcTimezone) return ICAL.Time.fromJSDate(instant, true);
+  if (!zone || zone === ICAL.Timezone.localTimezone) return ICAL.Time.fromJSDate(instant, false);
+  return instantInZone(instant, zone);
 }
 
 /**

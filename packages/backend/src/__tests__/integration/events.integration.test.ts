@@ -217,6 +217,67 @@ describe('events are edited in place on the server', () => {
     await fetch(objectUrl(uid), { method: 'DELETE', headers: davAuth });
   });
 
+  it('"edit all" changing the zone keeps deleted and edited occurrences matched (#81)', async () => {
+    const uid = `inplace-zone-${Date.now()}`;
+    // Plus an edited occurrence: 26 January moved from 09:00 to 11:00 CST.
+    const ics = seed(uid).replace(
+      'END:VEVENT\r\nEND:VCALENDAR',
+      [
+        'END:VEVENT',
+        'BEGIN:VEVENT',
+        `UID:${uid}`,
+        'DTSTAMP:20260101T000000Z',
+        'SUMMARY:Weekly standup (moved)',
+        'RECURRENCE-ID;TZID=America/Chicago:20260126T090000',
+        'DTSTART;TZID=America/Chicago:20260126T110000',
+        'DTEND;TZID=America/Chicago:20260126T113000',
+        'END:VEVENT',
+        'END:VCALENDAR',
+      ].join('\r\n'),
+    );
+    const put = await fetch(objectUrl(uid), {
+      method: 'PUT',
+      headers: { ...davAuth, 'content-type': 'text/calendar; charset=utf-8' },
+      body: ics,
+    });
+    expect(put.ok).toBe(true);
+
+    // The form keeps the wall time when the zone changes: 09:00 London is 09:00Z in January.
+    const [jan19] = (await occurrences('2026-01-19')).filter((e) => e.data.uid === uid);
+    const res = await app.inject({
+      method: 'PUT',
+      url: `/api/events/${jan19!.id}`,
+      headers: { cookie },
+      payload: {
+        data: {
+          ...jan19!.data,
+          tzid: 'Europe/London',
+          start: '2026-01-19T09:00:00.000Z',
+          end: '2026-01-19T09:30:00.000Z',
+        },
+        etag: jan19!.etag,
+        scope: 'all',
+      },
+    });
+    expect(res.statusCode).toBe(200);
+
+    const raw = await readRaw(uid);
+    expect(raw).toContain('DTSTART;TZID=Europe/London:20260105T090000');
+    expect(raw).toContain('EXDATE;TZID=Europe/London:20260112T090000');
+    expect(raw).toContain('RECURRENCE-ID;TZID=Europe/London:20260126T090000');
+    expect(raw).toContain('DTSTART;TZID=America/Chicago:20260126T110000');
+
+    expect((await occurrences('2026-01-12')).filter((e) => e.data.uid === uid)).toEqual([]);
+    const jan26 = (await occurrences('2026-01-26')).filter((e) => e.data.uid === uid);
+    expect(jan26.map((e) => [e.data.start, e.data.recurrenceId])).toEqual([
+      ['2026-01-26T17:00:00.000Z', '2026-01-26T09:00:00.000Z'],
+    ]);
+    const feb2 = (await occurrences('2026-02-02')).filter((e) => e.data.uid === uid);
+    expect(feb2.map((e) => e.data.start)).toEqual(['2026-02-02T09:00:00.000Z']);
+
+    await fetch(objectUrl(uid), { method: 'DELETE', headers: davAuth });
+  });
+
   it('a new zoned weekly event keeps its wall time across DST', async () => {
     const uid = `inplace-new-${Date.now()}`;
     const res = await app.inject({
