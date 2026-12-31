@@ -1,9 +1,10 @@
 import type { AlarmAction, AlarmJson } from '@dave/shared';
-import { formatDateTime } from './dateFormat';
+import { formatDateTime, formatTimeText } from './dateFormat';
 import type { DateFormat } from './dateFormat';
 
 // Alarm editing shared by the event and task forms. The forms can create and edit
-// "N units before the start" alarms, and on a task "N units before the due date".
+// "N units before the start" alarms, and on a task "N units before the due date"
+// (on an all-day task, "a time on a day near the due date").
 // Anything else the server returned (an absolute trigger, a compound duration like
 // -PT1H30M) is kept as it came and shown read-only, so saving the form writes its
 // trigger, action and description back unchanged. A NONE alarm (another client's
@@ -26,17 +27,105 @@ export interface AlarmDraft {
   original: AlarmJson | null;
 }
 
-export function newAlarmDraft(related: AlarmAnchor = 'START'): AlarmDraft {
+/**
+ * A new reminder: 15 minutes before a timed date, or 09:00 on the day of an
+ * all-day one (see "All-day anchors" below).
+ */
+export function newAlarmDraft(related: AlarmAnchor = 'START', allDay = false): AlarmDraft {
   return {
     action: 'DISPLAY',
     triggerType: 'relative',
-    n: 15,
-    unit: 'minutes',
-    before: true,
+    ...defaultTiming(allDay),
     related,
     description: '',
     original: null,
   };
+}
+
+type Timing = Pick<AlarmDraft, 'n' | 'unit' | 'before'>;
+
+function defaultTiming(allDay: boolean): Timing {
+  return allDay
+    ? dayTimeToTiming(0, ALL_DAY_DEFAULT_TIME)
+    : { n: 15, unit: 'minutes', before: true };
+}
+
+/**
+ * A new reminder the user hasn't touched, given the default for the task's other
+ * date type, follows the all-day switch. Anything else is kept as it is.
+ */
+export function followAllDay(draft: AlarmDraft, allDay: boolean): AlarmDraft {
+  if (draft.original || draft.triggerType !== 'relative') return draft;
+  const was = defaultTiming(!allDay);
+  if (draft.n !== was.n || draft.unit !== was.unit || draft.before !== was.before) return draft;
+  return { ...draft, ...defaultTiming(allDay) };
+}
+
+// ── All-day anchors ──────────────────────────────────────────────────────────
+//
+// An all-day due or start (a DATE) counts from midnight at the start of its day,
+// so "15 minutes before due" fires at 23:45 the night before (#54). On an
+// all-day task the form shows a relative reminder as a time on a day relative to
+// that date ("09:00 day of due", "21:00 day before due") and edits it that way.
+// It is still stored as a duration from midnight (09:00 on the day is PT9H), so
+// it moves with the date when the task is rescheduled, and other clients read it
+// the same.
+
+/** When a new reminder on an all-day date fires: 09:00 on the day. */
+export const ALL_DAY_DEFAULT_TIME = '09:00';
+
+const DAY_MINUTES = 24 * 60;
+const WEEK_MINUTES = 7 * DAY_MINUTES;
+
+/** A draft's trigger in minutes from its anchor, negative before it. */
+function timingMinutes({ n, unit, before }: Timing): number {
+  const per = { minutes: 1, hours: 60, days: DAY_MINUTES, weeks: WEEK_MINUTES }[unit];
+  return (before ? -1 : 1) * n * per;
+}
+
+/**
+ * A trigger offset from an all-day date's midnight as a day relative to that
+ * date (0 the day of, -1 the day before) and an 'HH:mm' time on it.
+ */
+export function minutesToDayTime(minutes: number): { day: number; time: string } {
+  const day = Math.floor(minutes / DAY_MINUTES);
+  const rest = minutes - day * DAY_MINUTES;
+  const hh = String(Math.floor(rest / 60)).padStart(2, '0');
+  const mm = String(rest % 60).padStart(2, '0');
+  return { day, time: `${hh}:${mm}` };
+}
+
+/** A draft's timing as a day and time, for the all-day editor. */
+export function draftDayTime(draft: AlarmDraft): { day: number; time: string } {
+  return minutesToDayTime(timingMinutes(draft));
+}
+
+/** The timing that fires at `time` on `day` (relative to an all-day date), in its largest unit. */
+export function dayTimeToTiming(day: number, time: string): Timing {
+  const [h, m] = time.split(':').map(Number);
+  const minutes = day * DAY_MINUTES + (h ?? 0) * 60 + (m ?? 0);
+  const abs = Math.abs(minutes);
+  const before = minutes < 0;
+  if (abs === 0) return { n: 0, unit: 'minutes', before };
+  if (abs % WEEK_MINUTES === 0) return { n: abs / WEEK_MINUTES, unit: 'weeks', before };
+  if (abs % DAY_MINUTES === 0) return { n: abs / DAY_MINUTES, unit: 'days', before };
+  if (abs % 60 === 0) return { n: abs / 60, unit: 'hours', before };
+  return { n: abs, unit: 'minutes', before };
+}
+
+/** A day relative to an all-day date: "day of", "day before", "2 days before", "day after". */
+export function allDayDayLabel(day: number): string {
+  if (day === 0) return 'day of';
+  const n = Math.abs(day);
+  const side = day < 0 ? 'before' : 'after';
+  return n === 1 ? `day ${side}` : `${n} days ${side}`;
+}
+
+/** The days the all-day editor offers: the day of through a week before, plus the current one. */
+export function allDayDayChoices(current: number): number[] {
+  const days = [0, -1, -2, -3, -4, -5, -6, -7];
+  if (!days.includes(current)) days.push(current);
+  return days.sort((a, b) => b - a);
 }
 
 // ── Task alarm anchors ───────────────────────────────────────────────────────
@@ -181,7 +270,8 @@ export function alarmActionLabel(action: AlarmAction): string {
 
 function durationToIso(n: number, unit: TriggerUnit, before: boolean): string {
   const sign = before ? '-' : '';
-  const abs = Math.max(1, n);
+  // Zero is a real trigger (at the date itself, or 00:00 on an all-day one).
+  const abs = Math.max(0, n);
   switch (unit) {
     case 'minutes':
       return `${sign}PT${abs}M`;
@@ -221,6 +311,8 @@ export function isAbsoluteTrigger(trigger: string): boolean {
  * A human label for any trigger: "15 minutes before", "1 hour before end", or the
  * date and time of an absolute one. A task's label always names the date it
  * counts from ("before due", "before start"), since a task may have either.
+ * Counting from an all-day date (`allDay`), a relative trigger reads as the time
+ * it fires: "9:00 AM day of due", "21:00 day before due".
  * Falls back to the raw text for a value it can't read rather than throwing
  * (formatting an Invalid Date throws a RangeError).
  */
@@ -229,6 +321,7 @@ export function formatAlarmTrigger(
   fmt: DateFormat,
   related?: AlarmAnchor,
   item: 'event' | 'task' = 'event',
+  allDay = false,
 ): string {
   if (isAbsoluteTrigger(trigger)) {
     const at = new Date(trigger);
@@ -248,6 +341,11 @@ export function formatAlarmTrigger(
     Math.round(parseInt(match[5] ?? '0') / 60);
 
   const end = related === 'END';
+  if (allDay) {
+    const { day, time } = minutesToDayTime(negative ? -totalMinutes : totalMinutes);
+    const anchor = item === 'task' ? (end ? ' due' : ' start') : '';
+    return `${formatTimeText(time, fmt)} ${allDayDayLabel(day)}${anchor}`;
+  }
   if (totalMinutes === 0) {
     if (item === 'task') return end ? 'At due time' : 'At start time';
     return end ? 'At end' : 'At time of event';

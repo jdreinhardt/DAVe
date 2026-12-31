@@ -13,6 +13,40 @@ async function deleteTask(page: Page, uid: string): Promise<void> {
   await page.request.delete(`/api/tasks/${uid}?etag=${encodeURIComponent(task.etag)}`);
 }
 
+/**
+ * Create a task with only a due date through the API, replacing one left over:
+ * the reminder tests are about the stored trigger, not date entry.
+ */
+async function createDueTask(page: Page, uid: string, title: string, due: string): Promise<void> {
+  await deleteTask(page, uid);
+  const cals = await (await page.request.get('/api/calendars')).json();
+  const list = Array.isArray(cals) ? cals : (cals.calendars ?? []);
+  const cal =
+    list.find((c: { components?: string[] }) => (c.components ?? []).includes('VTODO')) ?? list[0];
+  const created = await page.request.post('/api/tasks', {
+    data: {
+      data: {
+        uid,
+        summary: title,
+        description: '',
+        status: 'NEEDS-ACTION',
+        priority: null,
+        dtstart: null,
+        due,
+        completed: null,
+        percentComplete: null,
+        lastModified: null,
+        categories: [],
+        relations: [],
+        collectionUrl: cal.url,
+        alarms: [],
+        rrule: null,
+      },
+    },
+  });
+  expect(created.ok()).toBe(true);
+}
+
 test.describe('Tasks', () => {
   test.beforeEach(async ({ page }) => {
     await login(page);
@@ -113,36 +147,8 @@ test.describe('Tasks', () => {
   test('a reminder on a task with only a due date counts from the due date', async ({ page }) => {
     const uid = 'e2e-reminder-due';
     const title = 'E2E Due Reminder Task';
-    await deleteTask(page, uid);
-
-    // Created through the API: the test is about the stored trigger, not date entry.
-    const cals = await (await page.request.get('/api/calendars')).json();
-    const list = Array.isArray(cals) ? cals : (cals.calendars ?? []);
-    const cal =
-      list.find((c: { components?: string[] }) => (c.components ?? []).includes('VTODO')) ??
-      list[0];
-    const created = await page.request.post('/api/tasks', {
-      data: {
-        data: {
-          uid,
-          summary: title,
-          description: '',
-          status: 'NEEDS-ACTION',
-          priority: null,
-          dtstart: null,
-          due: '2027-01-15',
-          completed: null,
-          percentComplete: null,
-          lastModified: null,
-          categories: [],
-          relations: [],
-          collectionUrl: cal.url,
-          alarms: [],
-          rrule: null,
-        },
-      },
-    });
-    expect(created.ok()).toBe(true);
+    // A timed due: an all-day one gets a time-of-day reminder (#54, below).
+    await createDueTask(page, uid, title, '2027-01-15T17:00:00.000Z');
 
     await page.reload();
     await listRow(page, title).click();
@@ -158,6 +164,41 @@ test.describe('Tasks', () => {
     const stored = await (await page.request.get(`/api/tasks/${uid}`)).json();
     expect(stored.data.alarms).toEqual([
       expect.objectContaining({ action: 'DISPLAY', trigger: '-PT15M', related: 'END' }),
+    ]);
+
+    await deleteTask(page, uid);
+  });
+
+  // #54: an all-day due counts from midnight at the start of its day, so the old
+  // default of 15 minutes before fired at 23:45 the night before.
+  test('a reminder on an all-day due date fires at a time on a day', async ({ page }) => {
+    const uid = 'e2e-reminder-all-day';
+    const title = 'E2E All-day Reminder Task';
+    await createDueTask(page, uid, title, '2027-01-15');
+
+    await page.reload();
+    await listRow(page, title).click();
+    await page.getByLabel('Edit task').click();
+    await page.getByRole('button', { name: 'More options' }).click();
+    await page.getByRole('button', { name: 'Add reminder' }).click();
+    // The default, 09:00 on the due date, is checked in the stored trigger below:
+    // the time field's text follows the clock setting.
+    await expect(page.getByLabel('Reminder day').locator('option:checked')).toHaveText('day of');
+    await expect(page.getByLabel('Counts from').locator('option:checked')).toHaveText('due');
+    // A second one at 21:00 the day before. "21:00" reads the same on either clock.
+    await page.getByRole('button', { name: 'Add reminder' }).click();
+    await page.getByLabel('Reminder day').last().selectOption({ label: 'day before' });
+    const time = page.getByRole('combobox', { name: 'Reminder time' }).last();
+    await time.fill('21:00');
+    await time.press('Enter');
+    await page.getByRole('button', { name: 'Save' }).click();
+    await expect(page.getByPlaceholder('Task title')).not.toBeVisible();
+
+    const stored = await (await page.request.get(`/api/tasks/${uid}`)).json();
+    expect(stored.data.due).toBe('2027-01-15');
+    expect(stored.data.alarms).toEqual([
+      expect.objectContaining({ action: 'DISPLAY', trigger: 'PT9H', related: 'END' }),
+      expect.objectContaining({ action: 'DISPLAY', trigger: '-PT3H', related: 'END' }),
     ]);
 
     await deleteTask(page, uid);
