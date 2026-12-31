@@ -1,4 +1,3 @@
-import { createRequire } from 'node:module';
 import type {
   EventJson,
   AlarmAction,
@@ -12,11 +11,7 @@ import type {
 import { createHash, randomUUID } from 'node:crypto';
 import { vtimezoneFromIntl } from './vtimezone.js';
 import { dateInZone, isValidTimeZone, wallTimeToMs } from './timeZone.js';
-
-const _req = createRequire(import.meta.url);
-// ical.js ships CommonJS only with no official TypeScript types.
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-const ICAL = _req('ical.js') as any;
+import { ICAL, utcOffsetOfUtcTime } from './icaljs.js';
 
 /**
  * Parse a raw iCalendar text (one VCALENDAR block) into normalized EventJson
@@ -426,9 +421,9 @@ export function addMissingTimezones(vcal: any): void {
  * This stands in for `ICAL.Time#convertToZone`, which in ical.js 2.2.1 looks up the
  * target zone's offset with the UTC time as if it were local time, and so lands an
  * hour off for a few hours around each DST change (#75, kewisch/ical.js#847). The
- * lookup here is the one upstream fixed it with (kewisch/ical.js@6c3534089).
- * Once an ical.js release has that commit, this can go back to `convertToZone`;
- * the tests in ical.dst.test.ts check both.
+ * lookup (`utcOffsetOfUtcTime` in icaljs.ts) is the one upstream fixed it with
+ * (kewisch/ical.js@6c3534089). Once an ical.js release has that commit, this can go
+ * back to `convertToZone`; the tests in ical.dst.test.ts check both.
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function instantInZone(instant: Date, zone: any): any {
@@ -438,37 +433,9 @@ export function instantInZone(instant: Date, zone: any): any {
     t.zone = zone;
     return t;
   }
-  t.adjust(0, 0, 0, utcOffsetAt(zone, t));
+  t.adjust(0, 0, 0, utcOffsetOfUtcTime(zone, t));
   t.zone = zone;
   return t;
-}
-
-/**
- * The UTC offset, in seconds, that `zone` has at the UTC time `utc`. ical.js keeps
- * a zone's changes sorted and in UTC, so the one in force is the last at or before
- * `utc`. Before the first, 0, as `Timezone#utcOffset` reads it too. `changes`,
- * `_ensureCoverage` and `_compare_change_fn` are ical.js internals, the same ones
- * its own fix uses; the sweep in ical.dst.test.ts fails if they change.
- */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-function utcOffsetAt(zone: any, utc: any): number {
-  zone._ensureCoverage(utc.year);
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const changes: any[] = zone.changes;
-  const at = {
-    year: utc.year,
-    month: utc.month,
-    day: utc.day,
-    hour: utc.hour,
-    minute: utc.minute,
-    second: utc.second,
-  };
-  let offset = 0;
-  for (const change of changes) {
-    if (ICAL.Timezone._compare_change_fn(at, change) < 0) break;
-    offset = change.utcOffset;
-  }
-  return offset;
 }
 
 /**
@@ -1565,7 +1532,7 @@ function applyDueDelta(nextDtstart: string, origDtstart: string, origDue: string
 
 // ── Route-level ICS parsing helpers ───────────────────────────────────────────
 // These read a single cached ICS string and extract one or more properties.
-// They live here so the createRequire(ical.js) load stays in one place.
+// They live here so the iCalendar handling stays in one place.
 
 // Re-parse dtstart from a VJOURNAL ICS to preserve DATE vs DATE-TIME distinction.
 // The cache stores dtstart as Unix ms which loses the all-day flag.

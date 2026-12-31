@@ -28,8 +28,9 @@ export function getCacheDb(config: Config): CacheDbInstance {
  * Bump when parseEntry derives a cached column differently, so existing caches
  * are rebuilt rather than mixing old and new readings.
  * 1: a TZID with no VTIMEZONE in the file is read in that zone, not as floating.
+ * 2: a wall time in the repeated or skipped hour of a DST change is read by RFC 5545.
  */
-export const CACHE_VERSION = 1;
+export const CACHE_VERSION = 2;
 
 /** Apply the cache schema to any DatabaseSync instance (used in tests). */
 export function applySchema(db: CacheDbInstance): void {
