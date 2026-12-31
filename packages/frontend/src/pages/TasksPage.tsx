@@ -51,7 +51,7 @@ import { useHotkey } from '../hooks/useHotkey';
 import { useDateFormat } from '../hooks/useDateFormat';
 import { formatDate, formatDateTime, formatTime } from '../lib/dateFormat';
 import { dateOnly, shownDue } from '../lib/calendarLayers';
-import { hasZoneDesignator, todayInZone, wallTimeToIso } from '../lib/timeZone';
+import { hasZoneDesignator, rruleUntilDate, todayInZone, wallTimeToIso } from '../lib/timeZone';
 import type { DateFormat } from '../lib/dateFormat';
 import BulkDeleteDialog from '../components/BulkDeleteDialog';
 import { visibleAlarms } from '../lib/alarms';
@@ -159,7 +159,7 @@ function rruleToText(rrule: string | null): string | null {
   if (!freq) return null;
   const interval = parseInt(rrule.match(/INTERVAL=(\d+)/)?.[1] ?? '1', 10);
   const count = rrule.match(/COUNT=(\d+)/)?.[1];
-  const until = rrule.match(/UNTIL=(\d{8})/)?.[1];
+  const until = rruleUntilDate(rrule);
 
   let base: string;
   if (freq === 'DAILY') base = interval === 1 ? 'Daily' : `Every ${interval} days`;
@@ -170,10 +170,7 @@ function rruleToText(rrule: string | null): string | null {
 
   if (count) return `${base}, ${count} time${parseInt(count) !== 1 ? 's' : ''} remaining`;
   if (until) {
-    const y = until.slice(0, 4),
-      m = until.slice(4, 6),
-      d = until.slice(6, 8);
-    const label = new Date(`${y}-${m}-${d}T00:00:00`).toLocaleDateString(undefined, {
+    const label = new Date(`${until}T00:00:00`).toLocaleDateString(undefined, {
       month: 'short',
       day: 'numeric',
       year: 'numeric',

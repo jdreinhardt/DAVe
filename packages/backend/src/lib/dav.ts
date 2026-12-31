@@ -1675,11 +1675,12 @@ export async function createTask(
   data: TaskJson,
   _config: Config,
   baseIcs?: string,
+  opts: { timeZone?: string } = {},
 ): Promise<TaskWriteResult> {
   assertDavTarget(collectionUrl);
   const uid = data.uid || crypto.randomUUID();
   const taskData: TaskJson = { ...data, uid };
-  const icsStr = serializeIcalTask(taskData, baseIcs);
+  const icsStr = serializeIcalTask(taskData, baseIcs, opts);
   const url = `${collectionUrl.replace(/\/$/, '')}/${encodeSegment(uid)}.ics`;
 
   const res = await davFetch(url, {
@@ -1705,8 +1706,9 @@ export async function updateTask(
   data: TaskJson,
   etag: string,
   rawIcs: string,
+  opts: { timeZone?: string } = {},
 ): Promise<TaskWriteResult> {
-  const updatedIcs = serializeIcalTask(data, rawIcs);
+  const updatedIcs = serializeIcalTask(data, rawIcs, opts);
 
   const res = await davFetch(objectUrl, {
     method: 'PUT',
