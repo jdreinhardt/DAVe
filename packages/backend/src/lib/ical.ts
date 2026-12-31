@@ -421,6 +421,57 @@ export function addMissingTimezones(vcal: any): void {
 }
 
 /**
+ * `instant` as wall time in `zone`, by the zone's own rules (its VTIMEZONE).
+ *
+ * This stands in for `ICAL.Time#convertToZone`, which in ical.js 2.2.1 looks up the
+ * target zone's offset with the UTC time as if it were local time, and so lands an
+ * hour off for a few hours around each DST change (#75, kewisch/ical.js#847). The
+ * lookup here is the one upstream fixed it with (kewisch/ical.js@6c3534089).
+ * Once an ical.js release has that commit, this can go back to `convertToZone`;
+ * the tests in ical.dst.test.ts check both.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export function instantInZone(instant: Date, zone: any): any {
+  const t = ICAL.Time.fromJSDate(instant, true);
+  // convertToZone only relabels a time for these, and so does this.
+  if (zone === ICAL.Timezone.utcTimezone || zone === ICAL.Timezone.localTimezone) {
+    t.zone = zone;
+    return t;
+  }
+  t.adjust(0, 0, 0, utcOffsetAt(zone, t));
+  t.zone = zone;
+  return t;
+}
+
+/**
+ * The UTC offset, in seconds, that `zone` has at the UTC time `utc`. ical.js keeps
+ * a zone's changes sorted and in UTC, so the one in force is the last at or before
+ * `utc`. Before the first, 0, as `Timezone#utcOffset` reads it too. `changes`,
+ * `_ensureCoverage` and `_compare_change_fn` are ical.js internals, the same ones
+ * its own fix uses; the sweep in ical.dst.test.ts fails if they change.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function utcOffsetAt(zone: any, utc: any): number {
+  zone._ensureCoverage(utc.year);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const changes: any[] = zone.changes;
+  const at = {
+    year: utc.year,
+    month: utc.month,
+    day: utc.day,
+    hour: utc.hour,
+    minute: utc.minute,
+    second: utc.second,
+  };
+  let offset = 0;
+  for (const change of changes) {
+    if (ICAL.Timezone._compare_change_fn(at, change) < 0) break;
+    offset = change.utcOffset;
+  }
+  return offset;
+}
+
+/**
  * A DATE-TIME property for `instant`: wall time in `tzid` when given (with a
  * VTIMEZONE), floating when `floating`, otherwise UTC.
  */
@@ -431,7 +482,7 @@ function timedProperty(vcal: any, name: string, instant: Date, tzid: string | nu
   const zone = tzid ? zoneFor(vcal, tzid, instant.getUTCFullYear()) : null;
   if (zone) {
     prop.setParameter('tzid', tzid);
-    prop.setValue(ICAL.Time.fromJSDate(instant, true).convertToZone(zone));
+    prop.setValue(instantInZone(instant, zone));
   } else {
     prop.setValue(ICAL.Time.fromJSDate(instant, !floating));
   }
@@ -1494,7 +1545,7 @@ function apiValueToTime(value: string, like: any): any {
     // ical.js reads floating (and unresolvable TZID) times in the process zone, and
     // its convertToZone won't convert into that zone, so build it directly.
     if (like.zone === ICAL.Timezone.localTimezone) return ICAL.Time.fromJSDate(instant, false);
-    return ICAL.Time.fromJSDate(instant, true).convertToZone(like.zone);
+    return instantInZone(instant, like.zone);
   }
   return ICAL.Time.fromJSDate(instant, true);
 }
@@ -1902,7 +1953,7 @@ function setDateOrDatetime(
     // A zoned time moves within its own zone, as the file's VTIMEZONE defines it,
     // so it keeps following that zone's DST rules for clients that read it.
     prop.setParameter('tzid', tzid);
-    prop.setValue(ICAL.Time.fromJSDate(instant, true).convertToZone(zone));
+    prop.setValue(instantInZone(instant, zone));
   } else if (!opts.utc && oldIsTime && !old.isDate && !tzid && old.zone === ICAL.Timezone.localTimezone) {
     // Floating stays floating. ical.js read it as wall time in the process zone,
     // so writing the new instant back in that zone round-trips.
