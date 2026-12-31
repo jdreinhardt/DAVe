@@ -62,6 +62,7 @@ import {
   ToolbarFilterGroup,
   ToolbarPrimaryEnd,
 } from '../components/ToolbarFilters';
+import { isConflict } from '../api/client';
 
 // CalDAV servers store colors as #RRGGBBAA. Strip alpha so we can append our own opacity suffix.
 function hex6(color: string): string {
@@ -1651,8 +1652,7 @@ export default function TasksPage() {
       showToast('Task restored and added to your task list.');
     } catch (err: unknown) {
       setRestoring(false);
-      const e = err as { status?: number };
-      if (e.status === 409) {
+      if (isConflict(err)) {
         showToast('Task was modified on the server — please search again and retry.');
       } else {
         showToast('Failed to restore task. Please try again.');
@@ -1698,8 +1698,7 @@ export default function TasksPage() {
       invalidateTasks();
     },
     onError: (err: unknown) => {
-      const e = err as { status?: number; message?: string };
-      if (e.status === 412) {
+      if (isConflict(err)) {
         setConflictMessage('This task was modified elsewhere. Reload to see the latest version.');
       } else {
         showToast('Failed to save task. Please try again.');
@@ -1746,8 +1745,7 @@ export default function TasksPage() {
     },
     onError: (err: unknown, _vars, ctx) => {
       for (const [key, value] of ctx?.snapshots ?? []) queryClient.setQueryData(key, value);
-      const e = err as { status?: number };
-      if (e.status === 412) {
+      if (isConflict(err)) {
         setConflictMessage('This task was modified elsewhere. Reload to see the latest version.');
       } else {
         showToast('Failed to reschedule task. Please try again.');
@@ -1786,8 +1784,7 @@ export default function TasksPage() {
       invalidateTasks();
     },
     onError: (err: unknown) => {
-      const e = err as { status?: number };
-      if (e.status === 412) {
+      if (isConflict(err)) {
         setConflictMessage('This task was modified elsewhere. Reload before deleting.');
       } else {
         showToast('Failed to delete task. Please try again.');

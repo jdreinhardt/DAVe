@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeAll, afterAll, afterEach } from 'vitest';
 import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
-import { apiFetch, ApiError } from '../api/client.js';
+import { apiFetch, ApiError, isConflict } from '../api/client.js';
 
 const server = setupServer();
 
@@ -106,5 +106,26 @@ describe('apiFetch – error cases', () => {
       expect(e).toBeInstanceOf(ApiError);
       expect((e as ApiError).statusCode).toBe(404);
     }
+  });
+});
+
+// TasksPage once read `err.status`, which ApiError doesn't have, so its conflict
+// messages never showed (#69).
+describe('isConflict', () => {
+  it('is true for a 412 from the API', async () => {
+    server.use(
+      http.put('/api/tasks/t1', () =>
+        HttpResponse.json({ error: 'changed', statusCode: 412 }, { status: 412 }),
+      ),
+    );
+    const err = await apiFetch('/api/tasks/t1', { method: 'PUT' }).catch((e: unknown) => e);
+    expect(isConflict(err)).toBe(true);
+  });
+
+  it('is false for any other failure', () => {
+    expect(isConflict(new ApiError(409, 'exists'))).toBe(false);
+    expect(isConflict(new ApiError(502, 'failed'))).toBe(false);
+    expect(isConflict(Object.assign(new Error('x'), { status: 412 }))).toBe(false);
+    expect(isConflict(undefined)).toBe(false);
   });
 });

@@ -49,7 +49,7 @@ describe('GET /api/tasks due filters', () => {
     }
     const db = makeDb();
     app = await buildApp(async (a, config) => {
-      await a.register(tasksRoutes, { cacheDb, config });
+      await a.register(tasksRoutes, { cacheDb, config, db });
     }, db);
     const id = createSession(
       {
@@ -121,7 +121,7 @@ describe('GET /api/tasks with recurring tasks shown by a filled-in due', () => {
     }
     const db = makeDb();
     app = await buildApp(async (a, config) => {
-      await a.register(tasksRoutes, { cacheDb, config });
+      await a.register(tasksRoutes, { cacheDb, config, db });
     }, db);
     const id = createSession(
       {

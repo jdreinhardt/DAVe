@@ -8,6 +8,11 @@ export class ApiError extends Error {
   }
 }
 
+/** A write refused because the item changed or was deleted since it was loaded (412). */
+export function isConflict(err: unknown): boolean {
+  return err instanceof ApiError && err.statusCode === 412;
+}
+
 export async function apiFetch<T>(
   url: string,
   options?: RequestInit,
