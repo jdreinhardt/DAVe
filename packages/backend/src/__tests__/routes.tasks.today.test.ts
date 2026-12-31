@@ -62,7 +62,7 @@ describe('recurring tasks use the client\'s today', () => {
     cacheDb = makeCacheDb();
     const db = makeDb();
     app = await buildApp(async (a, config) => {
-      await a.register(tasksRoutes, { cacheDb, config });
+      await a.register(tasksRoutes, { cacheDb, config, db });
     }, db);
     const id = createSession(
       {

@@ -3,8 +3,8 @@ import type { DbInstance as DatabaseSync } from '../db/index.js';
 import type { Config } from '../config.js';
 import type { EventJson, UpdateEventRequest } from '@dave/shared';
 import { createEvent, updateEvent, moveEvent, deleteEvent, updateEventScoped, deleteEventScoped } from '../lib/dav.js';
-import { deleteSession } from '../services/session.js';
-import { requireAuth, COOKIE_NAME } from '../plugins/session.js';
+import { requireAuth } from '../plugins/session.js';
+import { replyDavError } from '../lib/davErrorReply.js';
 
 async function handleDavError(
   e: unknown,
@@ -13,40 +13,11 @@ async function handleDavError(
   app: FastifyInstance,
   db: DatabaseSync,
 ): Promise<void> {
-  const err = e as { statusCode?: number; message?: string } & Error;
-  const code = err.statusCode;
-
-  // A rejected request target never reached the DAV server, so it's a client
-  // error rather than a bad gateway.
-  if (code === 400) {
-    await reply.status(400).send({ error: 'Invalid request', statusCode: 400 });
-    return;
-  }
-  if (code === 412) {
-    await reply.status(412).send({
-      error: 'Event was modified by another client. Please reload and try again.',
-      statusCode: 412,
-    });
-    return;
-  }
-  if (code === 409) {
-    await reply.status(409).send({
-      error: 'An event with this UID already exists.',
-      statusCode: 409,
-    });
-    return;
-  }
-
-  const msg = err.message ?? String(e);
-  if (msg.includes('401') || msg.toLowerCase().includes('unauthorized')) {
-    if (req.sessionId) deleteSession(req.sessionId, db);
-    reply.clearCookie(COOKIE_NAME, { path: '/' });
-    await reply.status(401).send({ error: 'Session expired, please log in again', statusCode: 401 });
-    return;
-  }
-
-  app.log.error({ err: e }, 'DAV event write failed');
-  await reply.status(502).send({ error: 'Failed to communicate with the DAV server', statusCode: 502 });
+  await replyDavError(e, req, reply, app.log, db, {
+    item: 'event',
+    collection: 'calendar',
+    failed: 'Failed to communicate with the DAV server',
+  });
 }
 
 export async function eventsRoutes(

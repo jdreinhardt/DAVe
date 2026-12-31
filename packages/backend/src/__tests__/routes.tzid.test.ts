@@ -106,8 +106,8 @@ describe('moves and completed copies keep the original TZID', () => {
     cacheDb = makeCacheDb();
     const db = makeDb();
     app = await buildApp(async (a, config) => {
-      await a.register(tasksRoutes, { cacheDb, config });
-      await a.register(journalsRoutes, { cacheDb, config });
+      await a.register(tasksRoutes, { cacheDb, config, db });
+      await a.register(journalsRoutes, { cacheDb, config, db });
     }, db);
     const id = createSession(
       {

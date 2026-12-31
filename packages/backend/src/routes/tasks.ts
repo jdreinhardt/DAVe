@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import type { CacheDbInstance } from '../db/cache.js';
+import type { DbInstance } from '../db/index.js';
 import type { SessionData } from '../services/session.js';
 import type { Config } from '../config.js';
 import type { Task, TaskJson, TasksResponse, TaskRelation, TasksQueryParams, AlarmJson, TaskWriteResponse, CreateTaskRequest, UpdateTaskRequest, ArchivedTask, ArchivedTasksResponse, RestoreArchivedTaskRequest } from '@dave/shared';
@@ -16,6 +17,7 @@ import { parseEntry } from '../lib/entryParser.js';
 import { upsertEntry, deleteEntryByUid } from '../db/cacheOps.js';
 import { dateInZone, dueFilterWindow, moveToDayInZone, zoneOrUtc } from '../lib/timeZone.js';
 import { collectionIdFromUrl, msToIso, buildFtsQuery, isWithinArchiveWindow, recurringFallbackDue, type CategoryRow, type RelationRow } from '../lib/routeUtils.js';
+import { replyDavError } from '../lib/davErrorReply.js';
 
 interface EntryRow {
   id: number;
@@ -336,9 +338,9 @@ function objectUrlToCollectionUrl(objectUrl: string, knownCollections: string[])
 
 export async function tasksRoutes(
   app: FastifyInstance,
-  opts: { cacheDb: CacheDbInstance; config: Config },
+  opts: { cacheDb: CacheDbInstance; config: Config; db: DbInstance },
 ) {
-  const { cacheDb, config } = opts;
+  const { cacheDb, config, db } = opts;
 
   // ── GET /api/tasks/archive-search — search the DAV server for old completed tasks ─
   // Registered before /api/tasks/:uid so Fastify's router doesn't capture
@@ -429,15 +431,12 @@ export async function tasksRoutes(
         const objectTarget = matchObjectUrl(objectUrl, archived.map((o) => o.url));
         result = await davRestoreArchivedTask(session, objectTarget, target, etag, config);
       } catch (err: unknown) {
-        const e = err as { statusCode?: number };
-        if (e.statusCode === 400) {
-          return reply.status(400).send({ error: 'Invalid request', statusCode: 400 });
-        }
-        if (e.statusCode === 412) {
-          return reply.status(409).send({ error: 'Task was modified on the server — reload and try again', statusCode: 409 });
-        }
-        app.log.error({ err }, 'restoreArchivedTask failed');
-        return reply.status(502).send({ error: 'Failed to restore task', statusCode: 502 });
+        await replyDavError(err, req, reply, app.log, db, {
+          item: 'task',
+          collection: 'list',
+          failed: 'Failed to restore task',
+        });
+        return reply;
       }
 
       const parsed = parseEntry(result.rawIcs, result.url, result.collectionUrl, session.username, result.etag);
@@ -606,15 +605,12 @@ export async function tasksRoutes(
         );
         result = await davCreateTask(session, target, taskData, config);
       } catch (err: unknown) {
-        const e = err as { statusCode?: number };
-        if (e.statusCode === 400) {
-          return reply.status(400).send({ error: 'Invalid request', statusCode: 400 });
-        }
-        if (e.statusCode === 409) {
-          return reply.status(409).send({ error: 'A task with this UID already exists', statusCode: 409 });
-        }
-        app.log.error({ err }, 'createTask DAV PUT failed');
-        return reply.status(502).send({ error: 'Failed to create task on server', statusCode: 502 });
+        await replyDavError(err, req, reply, app.log, db, {
+          item: 'task',
+          collection: 'list',
+          failed: 'Failed to create task on server',
+        });
+        return reply;
       }
 
       const parsed = parseEntry(result.rawIcs, result.url, result.collectionUrl, session.username, result.etag);
@@ -754,19 +750,12 @@ export async function tasksRoutes(
           );
         }
       } catch (err: unknown) {
-        const e = err as { statusCode?: number };
-        if (e.statusCode === 400) {
-          return reply.status(400).send({ error: 'Invalid request', statusCode: 400 });
-        }
-        if (e.statusCode === 412) {
-          return reply.status(412).send({
-            error: 'conflict',
-            message: 'This task was modified elsewhere. Reload to see the latest version.',
-            statusCode: 412,
-          });
-        }
-        app.log.error({ err }, 'updateTask DAV PUT failed');
-        return reply.status(502).send({ error: 'Failed to update task on server', statusCode: 502 });
+        await replyDavError(err, req, reply, app.log, db, {
+          item: 'task',
+          collection: 'list',
+          failed: 'Failed to update task on server',
+        });
+        return reply;
       }
 
       const parsed = parseEntry(result.rawIcs, result.url, result.collectionUrl, session.username, result.etag);
@@ -865,19 +854,12 @@ export async function tasksRoutes(
       try {
         await davDeleteTask(session, existing.object_url, etag);
       } catch (err: unknown) {
-        const e = err as { statusCode?: number };
-        if (e.statusCode === 400) {
-          return reply.status(400).send({ error: 'Invalid request', statusCode: 400 });
-        }
-        if (e.statusCode === 412) {
-          return reply.status(412).send({
-            error: 'conflict',
-            message: 'This task was modified elsewhere. Reload before deleting.',
-            statusCode: 412,
-          });
-        }
-        app.log.error({ err }, 'deleteTask DAV DELETE failed');
-        return reply.status(502).send({ error: 'Failed to delete task on server', statusCode: 502 });
+        await replyDavError(err, req, reply, app.log, db, {
+          item: 'task',
+          collection: 'list',
+          failed: 'Failed to delete task on server',
+        });
+        return reply;
       }
 
       deleteEntryByUid(cacheDb, uid, session.username);

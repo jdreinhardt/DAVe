@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import type { CacheDbInstance } from '../db/cache.js';
+import type { DbInstance } from '../db/index.js';
 import type { Config } from '../config.js';
 import type { SessionData } from '../services/session.js';
 import type {
@@ -30,6 +31,7 @@ import {
   type CategoryRow,
   type RelationRow,
 } from '../lib/routeUtils.js';
+import { replyDavError } from '../lib/davErrorReply.js';
 
 type SqlValue = string | number | null;
 
@@ -118,9 +120,9 @@ function buildNotesQuery(
 
 export async function notesRoutes(
   app: FastifyInstance,
-  opts: { cacheDb: CacheDbInstance; config: Config },
+  opts: { cacheDb: CacheDbInstance; config: Config; db: DbInstance },
 ) {
-  const { cacheDb, config } = opts;
+  const { cacheDb, config, db } = opts;
 
   // ── GET /api/notes ──────────────────────────────────────────────────────────
 
@@ -244,15 +246,12 @@ export async function notesRoutes(
         );
         result = await davCreateJournal(session, target, noteData, config);
       } catch (err: unknown) {
-        const e = err as { statusCode?: number };
-        if (e.statusCode === 400) {
-          return reply.status(400).send({ error: 'Invalid request', statusCode: 400 });
-        }
-        if (e.statusCode === 409) {
-          return reply.status(409).send({ error: 'A note with this UID already exists', statusCode: 409 });
-        }
-        app.log.error({ err }, 'createJournal DAV PUT failed');
-        return reply.status(502).send({ error: 'Failed to create note on server', statusCode: 502 });
+        await replyDavError(err, req, reply, app.log, db, {
+          item: 'note',
+          collection: 'collection',
+          failed: 'Failed to create note on server',
+        });
+        return reply;
       }
 
       const parsed = parseEntry(result.rawIcs, result.url, result.collectionUrl, session.username, result.etag);
@@ -333,19 +332,12 @@ export async function notesRoutes(
           );
         }
       } catch (err: unknown) {
-        const e = err as { statusCode?: number };
-        if (e.statusCode === 400) {
-          return reply.status(400).send({ error: 'Invalid request', statusCode: 400 });
-        }
-        if (e.statusCode === 412) {
-          return reply.status(412).send({
-            error: 'conflict',
-            message: 'This entry was modified elsewhere. Reload to see the latest version.',
-            statusCode: 412,
-          });
-        }
-        app.log.error({ err }, 'updateJournal DAV PUT failed');
-        return reply.status(502).send({ error: 'Failed to update note on server', statusCode: 502 });
+        await replyDavError(err, req, reply, app.log, db, {
+          item: 'note',
+          collection: 'collection',
+          failed: 'Failed to update note on server',
+        });
+        return reply;
       }
 
       if (isMove) {
@@ -397,19 +389,12 @@ export async function notesRoutes(
       try {
         await davDeleteJournal(session, existing.object_url, etag);
       } catch (err: unknown) {
-        const e = err as { statusCode?: number };
-        if (e.statusCode === 400) {
-          return reply.status(400).send({ error: 'Invalid request', statusCode: 400 });
-        }
-        if (e.statusCode === 412) {
-          return reply.status(412).send({
-            error: 'conflict',
-            message: 'This entry was modified elsewhere. Reload before deleting.',
-            statusCode: 412,
-          });
-        }
-        app.log.error({ err }, 'deleteJournal DAV DELETE failed');
-        return reply.status(502).send({ error: 'Failed to delete note on server', statusCode: 502 });
+        await replyDavError(err, req, reply, app.log, db, {
+          item: 'note',
+          collection: 'collection',
+          failed: 'Failed to delete note on server',
+        });
+        return reply;
       }
 
       deleteEntryByUid(cacheDb, uid, session.username);

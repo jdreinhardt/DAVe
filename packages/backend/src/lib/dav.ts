@@ -182,6 +182,61 @@ function davFetch(url: string, init: RequestInit = {}): Promise<Response> {
   return fetch(url, { ...init, redirect: 'error' });
 }
 
+/**
+ * The error for a write of the object at `url` (or the read before one) that `res`
+ * refused, with a status that means the same on every server. Servers disagree on
+ * the status for the same failure (probed against Baikal and Radicale):
+ *
+ * - A new object in a collection that doesn't exist: Baikal 404, Radicale 409.
+ * - A UID another object in the collection has: Radicale 409 with the
+ *   `no-uid-conflict` precondition; Baikal allows it.
+ * - A DELETE with If-Match of an object deleted elsewhere: Baikal 412, Radicale 404.
+ *
+ * So a 404, 410, 409 or 412 asks the server whether the collection is still there:
+ * if it's gone, 404; if not, the object was changed or deleted since the client
+ * loaded it, 412. A `no-uid-conflict` precondition (RFC 4791 §5.3.2.1, RFC 6352
+ * §6.3.2.1) is a 409. Other statuses (401, 403, 5xx…) pass through as they are, so
+ * a refusal stays a 4xx (see `createThen`). The message keeps the server's own status.
+ */
+async function writeFailure(
+  session: SessionData,
+  method: string,
+  url: string,
+  res: Response,
+): Promise<Error & { statusCode: number; body: string }> {
+  const body = await res.text().catch(() => '');
+  let statusCode = res.status;
+  if ((statusCode === 403 || statusCode === 409) && /no-uid-conflict/i.test(body)) {
+    statusCode = 409;
+  } else if ([404, 409, 410, 412].includes(statusCode)) {
+    statusCode = (await collectionExists(session, url)) ? 412 : 404;
+  }
+  return Object.assign(new Error(`${method} failed: ${res.status}`), { statusCode, body });
+}
+
+/**
+ * Whether the collection holding the object at `url` still exists. Only a 404 or
+ * 410 says it doesn't: when the check itself fails, the collection is assumed to
+ * be there, and the caller reports a conflict, which a reload resolves either way.
+ */
+async function collectionExists(session: SessionData, url: string): Promise<boolean> {
+  try {
+    const res = await davFetch(new URL('.', url).href, {
+      method: 'PROPFIND',
+      headers: {
+        ...authHeadersFor(session),
+        'Content-Type': 'application/xml; charset=utf-8',
+        Depth: '0',
+      },
+      body: '<?xml version="1.0" encoding="utf-8"?><D:propfind xmlns:D="DAV:"><D:prop><D:resourcetype/></D:prop></D:propfind>',
+    });
+    await res.body?.cancel().catch(() => undefined);
+    return res.status !== 404 && res.status !== 410;
+  } catch {
+    return true;
+  }
+}
+
 // Coerce a tsdav displayName (can be string or object with a #text key) to string.
 function str(v: unknown, fallback = ''): string {
   if (typeof v === 'string') return v;
@@ -483,10 +538,7 @@ export async function createContact(
     body: vcardStr,
   });
 
-  if (!res.ok) {
-    const body = await res.text().catch(() => '');
-    throw Object.assign(new Error(`PUT failed: ${res.status}`), { statusCode: res.status, body });
-  }
+  if (!res.ok) throw await writeFailure(session, 'PUT', url, res);
 
   const etag = res.headers.get('ETag') ?? `"${uid}"`;
   return { id: uid, url, etag, addressBookId, data: contactData };
@@ -513,10 +565,7 @@ export async function updateContact(
     body: vcardStr,
   });
 
-  if (!res.ok) {
-    const body = await res.text().catch(() => '');
-    throw Object.assign(new Error(`PUT failed: ${res.status}`), { statusCode: res.status, body });
-  }
+  if (!res.ok) throw await writeFailure(session, 'PUT', url, res);
 
   const newEtag = res.headers.get('ETag') ?? etag;
   return { id, url, etag: newEtag, addressBookId, data };
@@ -539,10 +588,7 @@ export async function deleteContact(
     },
   });
 
-  if (!res.ok) {
-    const body = await res.text().catch(() => '');
-    throw Object.assign(new Error(`DELETE failed: ${res.status}`), { statusCode: res.status, body });
-  }
+  if (!res.ok) throw await writeFailure(session, 'DELETE', url, res);
 }
 
 export async function fetchRawContacts(
@@ -671,10 +717,7 @@ async function putNewObject(
     },
     body: ics,
   });
-  if (!res.ok) {
-    const body = await res.text().catch(() => '');
-    throw Object.assign(new Error(`PUT failed: ${res.status}`), { statusCode: res.status, body });
-  }
+  if (!res.ok) throw await writeFailure(session, 'PUT', url, res);
   return res.headers.get('ETag');
 }
 
@@ -780,10 +823,7 @@ export async function updateEvent(
     body: icsStr,
   });
 
-  if (!res.ok) {
-    const body = await res.text().catch(() => '');
-    throw Object.assign(new Error(`PUT failed: ${res.status}`), { statusCode: res.status, body });
-  }
+  if (!res.ok) throw await writeFailure(session, 'PUT', url, res);
 
   const newEtag = res.headers.get('ETag') ?? etag;
   return { id, url, etag: newEtag, calendarId, data: eventData };
@@ -925,10 +965,7 @@ export async function deleteEvent(
     },
   });
 
-  if (!res.ok) {
-    const body = await res.text().catch(() => '');
-    throw Object.assign(new Error(`DELETE failed: ${res.status}`), { statusCode: res.status, body });
-  }
+  if (!res.ok) throw await writeFailure(session, 'DELETE', url, res);
 }
 
 // ── Recurring-aware write helpers ─────────────────────────────────────────────
@@ -942,8 +979,9 @@ async function fetchRawEvent(
   const res = await davFetch(url, { headers: authHeadersFor(session) });
   if (res.status === 404 || res.status === 410) {
     // The event the client loaded is gone, deleted by another client: that is the
-    // same conflict a PUT with its ETag would hit (412), not a server failure.
-    throw Object.assign(new Error('GET failed: event no longer exists'), { statusCode: 412 });
+    // same conflict a PUT with its ETag would hit (412), not a server failure;
+    // unless its whole calendar is gone (404).
+    throw await writeFailure(session, 'GET', url, res);
   }
   if (!res.ok) {
     throw Object.assign(new Error(`GET failed: ${res.status}`), { statusCode: res.status });
@@ -968,10 +1006,7 @@ async function putRawIcs(
     },
     body: ics,
   });
-  if (!res.ok) {
-    const body = await res.text().catch(() => '');
-    throw Object.assign(new Error(`PUT failed: ${res.status}`), { statusCode: res.status, body });
-  }
+  if (!res.ok) throw await writeFailure(session, 'PUT', url, res);
   return res.headers.get('ETag') ?? etag;
 }
 
@@ -1657,10 +1692,7 @@ export async function createTask(
     body: icsStr,
   });
 
-  if (!res.ok) {
-    const body = await res.text().catch(() => '');
-    throw Object.assign(new Error(`PUT failed: ${res.status}`), { statusCode: res.status, body });
-  }
+  if (!res.ok) throw await writeFailure(session, 'PUT', url, res);
 
   const etag = res.headers.get('ETag') ?? `"${uid}"`;
   return { uid, url, etag, collectionUrl, rawIcs: icsStr };
@@ -1686,10 +1718,7 @@ export async function updateTask(
     body: updatedIcs,
   });
 
-  if (!res.ok) {
-    const body = await res.text().catch(() => '');
-    throw Object.assign(new Error(`PUT failed: ${res.status}`), { statusCode: res.status, body });
-  }
+  if (!res.ok) throw await writeFailure(session, 'PUT', objectUrl, res);
 
   const newEtag = res.headers.get('ETag') ?? etag;
   return { uid: data.uid, url: objectUrl, etag: newEtag, collectionUrl, rawIcs: updatedIcs };
@@ -1708,10 +1737,7 @@ export async function deleteTask(
     },
   });
 
-  if (!res.ok) {
-    const body = await res.text().catch(() => '');
-    throw Object.assign(new Error(`DELETE failed: ${res.status}`), { statusCode: res.status, body });
-  }
+  if (!res.ok) throw await writeFailure(session, 'DELETE', objectUrl, res);
 }
 
 // ── DAV archive search ─────────────────────────────────────────────────────
@@ -1861,6 +1887,9 @@ export async function restoreArchivedTask(
 
   // Fetch latest ICS (in case it changed since the search was run)
   const getRes = await davFetch(objectUrl, { headers: authHeaders });
+  if (getRes.status === 404 || getRes.status === 410) {
+    throw await writeFailure(session, 'GET', objectUrl, getRes);
+  }
   if (!getRes.ok) {
     throw Object.assign(new Error(`GET failed: ${getRes.status}`), { statusCode: getRes.status });
   }
@@ -1879,10 +1908,7 @@ export async function restoreArchivedTask(
     body: restoredIcs,
   });
 
-  if (!putRes.ok) {
-    const body = await putRes.text().catch(() => '');
-    throw Object.assign(new Error(`PUT failed: ${putRes.status}`), { statusCode: putRes.status, body });
-  }
+  if (!putRes.ok) throw await writeFailure(session, 'PUT', objectUrl, putRes);
 
   const newEtag = putRes.headers.get('ETag') ?? currentEtag;
 
@@ -1927,10 +1953,7 @@ export async function createJournal(
     body: icsStr,
   });
 
-  if (!res.ok) {
-    const body = await res.text().catch(() => '');
-    throw Object.assign(new Error(`PUT failed: ${res.status}`), { statusCode: res.status, body });
-  }
+  if (!res.ok) throw await writeFailure(session, 'PUT', url, res);
 
   const etag = res.headers.get('ETag') ?? `"${uid}"`;
   return { uid, url, etag, collectionUrl, rawIcs: icsStr };
@@ -1956,10 +1979,7 @@ export async function updateJournal(
     body: updatedIcs,
   });
 
-  if (!res.ok) {
-    const body = await res.text().catch(() => '');
-    throw Object.assign(new Error(`PUT failed: ${res.status}`), { statusCode: res.status, body });
-  }
+  if (!res.ok) throw await writeFailure(session, 'PUT', objectUrl, res);
 
   const newEtag = res.headers.get('ETag') ?? etag;
   return { uid: data.uid, url: objectUrl, etag: newEtag, collectionUrl, rawIcs: updatedIcs };
@@ -1978,10 +1998,7 @@ export async function deleteJournal(
     },
   });
 
-  if (!res.ok) {
-    const body = await res.text().catch(() => '');
-    throw Object.assign(new Error(`DELETE failed: ${res.status}`), { statusCode: res.status, body });
-  }
+  if (!res.ok) throw await writeFailure(session, 'DELETE', objectUrl, res);
 }
 
 // PUT existing raw ICS content into a new collection URL (used for cascade moves).
@@ -2004,10 +2021,7 @@ export async function createTaskRaw(
     body: rawIcs,
   });
 
-  if (!res.ok) {
-    const body = await res.text().catch(() => '');
-    throw Object.assign(new Error(`PUT failed: ${res.status}`), { statusCode: res.status, body });
-  }
+  if (!res.ok) throw await writeFailure(session, 'PUT', url, res);
 
   const etag = res.headers.get('ETag') ?? `"${uid}"`;
   return { url, etag, collectionUrl };

@@ -66,6 +66,10 @@ const data: EventJson = {
 const methods = () =>
   fetchMock.mock.calls.map((c) => String((c[1] as RequestInit | undefined)?.method ?? 'GET'));
 
+/** A calendar that exists: what a failed write's collection check (PROPFIND) gets. */
+const calendarExists = (init?: RequestInit) =>
+  init?.method === 'PROPFIND' ? new Response(null, { status: 207 }) : null;
+
 beforeEach(() => {
   initDavBase(testConfig);
   fetchMock.mockReset();
@@ -75,20 +79,26 @@ describe('event saves against a changed server copy', () => {
   it.each([404, 410])(
     'answers 412 when the event was deleted elsewhere (GET %i)',
     async (status) => {
-      fetchMock.mockImplementation(async () => new Response(null, { status }));
+      fetchMock.mockImplementation(
+        async (_url: string, init?: RequestInit) =>
+          calendarExists(init) ?? new Response(null, { status }),
+      );
       await expect(
         updateEvent(session, data.calendarId, 'e1', data, '"old"', testConfig),
       ).rejects.toMatchObject({ statusCode: 412 });
-      expect(methods()).toEqual(['GET']);
+      expect(methods()).toEqual(['GET', 'PROPFIND']);
     },
   );
 
   it('a move of a deleted event answers 412 and writes nothing', async () => {
-    fetchMock.mockImplementation(async () => new Response(null, { status: 404 }));
+    fetchMock.mockImplementation(
+      async (_url: string, init?: RequestInit) =>
+        calendarExists(init) ?? new Response(null, { status: 404 }),
+    );
     await expect(
       moveEvent(session, 'home', 'e1', data, '"old"', undefined, testConfig),
     ).rejects.toMatchObject({ statusCode: 412 });
-    expect(methods()).toEqual(['GET']);
+    expect(methods()).toEqual(['GET', 'PROPFIND']);
   });
 
   it("writes with the client's ETag, so a copy changed since it loaded is refused", async () => {
@@ -131,6 +141,7 @@ describe('scoped writes and moves against a copy changed elsewhere', () => {
       const h = new Headers(init?.headers);
       const method = init?.method ?? 'GET';
       const current = objects.get(url);
+      if (method === 'PROPFIND') return new Response(null, { status: 207 });
       if (method === 'GET') {
         return current
           ? new Response(SERIES, { status: 200, headers: getEtag ? { ETag: getEtag } : {} })
@@ -150,7 +161,9 @@ describe('scoped writes and moves against a copy changed elsewhere', () => {
   }
   const writes = () =>
     fetchMock.mock.calls
-      .filter((c) => ((c[1] as RequestInit | undefined)?.method ?? 'GET') !== 'GET')
+      .filter(
+        (c) => !['GET', 'PROPFIND'].includes((c[1] as RequestInit | undefined)?.method ?? 'GET'),
+      )
       .map((c) => {
         const init = c[1] as RequestInit;
         return `${init.method} ${c[0]} ${new Headers(init.headers).get('if-match') ?? ''}`.trim();
@@ -317,6 +330,7 @@ describe('a split that fails partway', () => {
     const objects = new Map<string, string>([[OLD_URL, SERIES]]);
     fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
       const method = init?.method ?? 'GET';
+      if (method === 'PROPFIND') return new Response(null, { status: 207 });
       if (method === 'GET') {
         return new Response(objects.get(url) ?? null, {
           status: objects.has(url) ? 200 : 404,
@@ -333,7 +347,9 @@ describe('a split that fails partway', () => {
   }
   const writes = () =>
     fetchMock.mock.calls
-      .filter((c) => ((c[1] as RequestInit | undefined)?.method ?? 'GET') !== 'GET')
+      .filter(
+        (c) => !['GET', 'PROPFIND'].includes((c[1] as RequestInit | undefined)?.method ?? 'GET'),
+      )
       .map((c) => {
         const init = c[1] as RequestInit;
         return `${init.method} ${c[0]} ${new Headers(init.headers).get('if-match') ?? ''}`.trim();
