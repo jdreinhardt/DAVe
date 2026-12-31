@@ -12,6 +12,11 @@
 // this year, so the open-ended part of the VTIMEZONE is never a superseded rule.
 // A zone whose dates aren't weekday-based gets each transition listed as an RDATE
 // for the next few decades.
+//
+// Every VTIMEZONE starts with the offset in force at the start of its first year,
+// so a date before the zone's first change in range has one too (#82). Without it
+// the file has no offset there: ical.js reads UTC+0, other clients take the first
+// change's TZOFFSETFROM, and the two disagree on the time.
 
 const DAY_MS = 86_400_000;
 const WEEKDAYS = ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'];
@@ -215,9 +220,13 @@ function rdateObservances(list: Transition[]): string[] {
   });
 }
 
-/** A constant offset from the start of `year`. */
-function fixedObservance(offset: number, year: number): string[] {
-  return observance('STANDARD', offset, offset, [`DTSTART:${pad(year, 4)}0101T000000`]);
+/**
+ * A constant offset from the start of `year`. DAYLIGHT when it is a zone's summer
+ * time, that is when the change that ends it (`next`) lowers the offset.
+ */
+function fixedObservance(offset: number, year: number, next?: Transition): string[] {
+  const kind = next && next.from === offset && next.to < offset ? 'DAYLIGHT' : 'STANDARD';
+  return observance(kind, offset, offset, [`DTSTART:${pad(year, 4)}0101T000000`]);
 }
 
 function build(tzid: string, fromYear: number): string | null {
@@ -230,7 +239,13 @@ function build(tzid: string, fromYear: number): string | null {
   const scan = (from: number, to: number) =>
     transitions(f, yearStart(from), yearStart(to), 7 * DAY_MS);
   const whole = scan(fromYear, checkEnd);
-  const lines = ['BEGIN:VTIMEZONE', `TZID:${tzid}`];
+  const lines = [
+    'BEGIN:VTIMEZONE',
+    `TZID:${tzid}`,
+    // The offset from the start of the first year to the zone's first change in
+    // range (#82). A zone with no change at all gets just this.
+    ...fixedObservance(offsetAt(f, yearStart(fromYear)), fromYear, whole[0]),
+  ];
 
   const sinceStart = yearlyRules(whole, fromYear, checkEnd);
   const current =
@@ -245,11 +260,7 @@ function build(tzid: string, fromYear: number): string | null {
 
   if (sinceStart) {
     // One set of rules from the start year on (or no transitions at all).
-    lines.push(
-      ...(sinceStart.length
-        ? ruleObservances(sinceStart)
-        : fixedObservance(offsetAt(f, yearStart(fromYear)), fromYear)),
-    );
+    if (sinceStart.length) lines.push(...ruleObservances(sinceStart));
   } else if (current) {
     // The rules changed since the start year: list the past, then today's rules.
     lines.push(...rdateObservances(whole.filter((t) => t.ms < yearStart(nowYear))));
