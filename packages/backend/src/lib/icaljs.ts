@@ -30,6 +30,8 @@ interface ChangeTable {
   local: number[];
   /** The offset from each change on. */
   offset: number[];
+  /** The offset before the first change: its TZOFFSETFROM, or 0 with no changes. */
+  before: number;
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -43,7 +45,13 @@ function changeTable(zone: any, year: number): ChangeTable {
   const changes: any[] = zone.changes;
   const cached = tables.get(zone);
   if (cached && cached.length === changes.length) return cached;
-  const table: ChangeTable = { length: changes.length, utc: [], local: [], offset: [] };
+  const table: ChangeTable = {
+    length: changes.length,
+    utc: [],
+    local: [],
+    offset: [],
+    before: changes[0]?.prevUtcOffset ?? 0,
+  };
   for (const change of changes) {
     const at = seconds(change);
     table.utc.push(at);
@@ -54,8 +62,8 @@ function changeTable(zone: any, year: number): ChangeTable {
   return table;
 }
 
-/** The offset of the last entry in `starts` at or before `at`, or 0 before the first. */
-function offsetFrom(starts: number[], offsets: number[], at: number): number {
+/** The offset of the last entry in `starts` at or before `at`, or `before` before the first. */
+function offsetFrom(starts: number[], offsets: number[], before: number, at: number): number {
   let lo = 0;
   let hi = starts.length - 1;
   let found = -1;
@@ -68,7 +76,7 @@ function offsetFrom(starts: number[], offsets: number[], at: number): number {
       hi = mid - 1;
     }
   }
-  return found < 0 ? 0 : offsets[found]!;
+  return found < 0 ? before : offsets[found]!;
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -78,13 +86,16 @@ function isFixedZero(zone: any): boolean {
 
 /**
  * The UTC offset, in seconds, that `zone` has at the UTC time `utc`: that of the
- * last change at or before it. Before the first change, 0, as ical.js reads it too.
+ * last change at or before it. Before the first change, the offset that change
+ * comes from (its TZOFFSETFROM), as other clients read it (#89). ical.js uses 0
+ * there, so a time earlier than the file's VTIMEZONE was written and read at UTC+0,
+ * hours from where every other client put it.
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function utcOffsetOfUtcTime(zone: any, utc: any): number {
   if (isFixedZero(zone)) return 0;
   const table = changeTable(zone, utc.year);
-  return offsetFrom(table.utc, table.offset, seconds(utc));
+  return offsetFrom(table.utc, table.offset, table.before, seconds(utc));
 }
 
 /**
@@ -97,13 +108,14 @@ export function utcOffsetOfUtcTime(zone: any, utc: any): number {
  *
  * ical.js 2.2.1 reads both the other way: the second occurrence (a TODO at that
  * spot, still on its main), and a gap time with the offset after the gap, which
- * puts it an hour before any time it could mean.
+ * puts it an hour before any time it could mean. Before the first change, the
+ * offset that change comes from, as for `utcOffsetOfUtcTime`.
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function utcOffsetOfLocalTime(zone: any, local: any): number {
   if (isFixedZero(zone)) return 0;
   const table = changeTable(zone, local.year);
-  return offsetFrom(table.local, table.offset, seconds(local));
+  return offsetFrom(table.local, table.offset, table.before, seconds(local));
 }
 
 // Every zoned read goes through Timezone#utcOffset (Time#toJSDate, toUnixTime,
