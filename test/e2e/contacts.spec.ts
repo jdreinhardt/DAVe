@@ -77,6 +77,10 @@ test.describe('Contacts', () => {
       if (first === 'picker') await page.getByRole('menu').getByRole('menuitem').first().click();
     };
     const row = contactRow(page, NAME);
+    const headers = page.locator('[title="Drag to reorder"]');
+    const header = (label: string) => headers.filter({ hasText: label });
+    // Into the left half of a header: the dragged column goes before it.
+    const dropBefore = { targetPosition: { x: 4, y: 4 } };
 
     try {
       await openMenu();
@@ -89,6 +93,11 @@ test.describe('Contacts', () => {
       await expect(row).toBeVisible();
       // Organization is a default column.
       await expect(row).toContainText(ORG);
+
+      // Dragging a header moves its column.
+      await expect(headers).toHaveText(['Email', 'Phone', 'Organization']);
+      await header('Phone').dragTo(header('Email'), dropBefore);
+      await expect(headers).toHaveText(['Phone', 'Email', 'Organization']);
 
       await openMenu();
       await page.getByRole('menuitemcheckbox', { name: 'Organization' }).click();
@@ -111,6 +120,10 @@ test.describe('Contacts', () => {
       const org = page.getByRole('menuitemcheckbox', { name: 'Organization' });
       if ((await org.getAttribute('aria-checked')) === 'false') await org.click();
       await page.keyboard.press('Escape');
+      if ((await headers.first().textContent()) === 'Phone') {
+        await header('Email').dragTo(header('Phone'), dropBefore);
+        await expect(headers).toHaveText(['Email', 'Phone', 'Organization']);
+      }
       if (await row.isVisible()) {
         await row.hover();
         await row.getByRole('button', { name: 'Contact actions' }).click();

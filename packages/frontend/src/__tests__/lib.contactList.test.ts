@@ -5,6 +5,7 @@ import {
   formatBirthday,
   groupContacts,
   groupLabel,
+  moveColumn,
   sortContacts,
 } from '../lib/contactList';
 import { parseContactColumns } from '../contexts/Settings';
@@ -154,5 +155,28 @@ describe('columns', () => {
     const ctx = { locale: 'en-US', addressBookName: () => 'Friends' };
     expect(columnValue(c, 'city', ctx)).toBe('Bergen');
     expect(columnValue(c, 'addressBook', ctx)).toBe('Friends');
+  });
+
+  it('moves a column before another, or to the end', () => {
+    const cols = ['email', 'phone', 'organization', 'birthday'] as const;
+    expect(moveColumn([...cols], 'birthday', 'email')).toEqual([
+      'birthday',
+      'email',
+      'phone',
+      'organization',
+    ]);
+    expect(moveColumn([...cols], 'email', 'organization')).toEqual([
+      'phone',
+      'email',
+      'organization',
+      'birthday',
+    ]);
+    expect(moveColumn([...cols], 'email', null)).toEqual([
+      'phone',
+      'organization',
+      'birthday',
+      'email',
+    ]);
+    expect(moveColumn([...cols], 'phone', 'phone')).toEqual([...cols]);
   });
 });

@@ -71,6 +71,7 @@ import {
   contactField,
   displayName,
   groupContacts,
+  moveColumn,
   sortContacts,
 } from '../lib/contactList';
 import type { ColumnContext } from '../lib/contactList';
@@ -958,6 +959,15 @@ export default function ContactsPage() {
           <div className="flex-1 overflow-y-auto">
             {isLoadingContacts && <LoadingSkeleton />}
 
+            {!isLoadingContacts && filtered.length > 0 && listColumns.length > 0 && (
+              <ColumnHeaders
+                columns={listColumns}
+                onMove={(col, before) =>
+                  updateContactColumns(moveColumn(contactColumns, col, before))
+                }
+              />
+            )}
+
             {!isLoadingContacts && filtered.length === 0 && (
               <div className="flex flex-col items-center justify-center h-full gap-2 text-muted-foreground px-4 text-center">
                 <UserRound className="h-8 w-8 opacity-40" />
@@ -969,7 +979,13 @@ export default function ContactsPage() {
 
             {groups.map(([letter, contacts]) => (
               <div key={letter}>
-                <div className="sticky top-0 z-10 px-3 py-1 text-xs font-semibold text-muted-foreground bg-background/90 backdrop-blur-sm border-b border-border/50">
+                <div
+                  className={cn(
+                    'sticky top-0 z-10 px-3 py-1 text-xs font-semibold text-muted-foreground bg-background/90 backdrop-blur-sm border-b border-border/50',
+                    // Below the column headers, when they show.
+                    listColumns.length > 0 && '@2xl:top-7',
+                  )}
+                >
                   {letter}
                 </div>
                 {contacts.map((c) => (
@@ -1207,11 +1223,13 @@ function ContactListItem({
         </p>
       ))}
 
-      {/* Per-row actions — shown on hover, as on note cards */}
+      {/* Per-row actions — shown on hover, as on note cards. While selecting, an
+          empty cell of the same width keeps the columns under their headers. */}
+      {isMultiSelect && <div className="w-5 shrink-0" />}
       {!isMultiSelect && (
         <div
           className={cn(
-            'relative shrink-0 transition-opacity',
+            'relative w-5 shrink-0 transition-opacity',
             menu === 'closed' && 'opacity-0 group-hover:opacity-100 focus-within:opacity-100',
           )}
         >
@@ -1401,6 +1419,107 @@ function AddressBookMenu({
         </button>
       ))}
     </PopoverMenu>
+  );
+}
+
+/**
+ * Labels over the list's columns. Inside the scrolling list, sticky, so they line up
+ * with the rows whatever width the scrollbar takes; shown from the width at which
+ * the first column appears. Spacers match the row's avatar and actions cells.
+ *
+ * Dragging a label moves its column; the ⋯ menu does the same from the keyboard.
+ */
+function ColumnHeaders({
+  columns,
+  onMove,
+}: {
+  columns: ContactColumn[];
+  onMove: (col: ContactColumn, before: ContactColumn | null) => void;
+}) {
+  const [dragging, setDragging] = useState<ContactColumn | null>(null);
+  // The cell under the pointer and the edge the column would go to.
+  const [over, setOver] = useState<{ index: number; side: 'left' | 'right' } | null>(null);
+
+  const reset = () => {
+    setDragging(null);
+    setOver(null);
+  };
+  // Where a drop would put the column, as an index into `columns`; null if nowhere new.
+  const target = (): number | null => {
+    if (!dragging || !over) return null;
+    const t = over.side === 'left' ? over.index : over.index + 1;
+    const from = columns.indexOf(dragging);
+    return t === from || t === from + 1 ? null : t;
+  };
+  const shown = target() !== null ? over : null;
+
+  // Only our own drags: a contact row dragged across the header is not a column.
+  const dragOver = (e: React.DragEvent, index: number, side: 'left' | 'right') => {
+    if (!dragging) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
+    if (over?.index !== index || over.side !== side) setOver({ index, side });
+  };
+  const drop = (e: React.DragEvent) => {
+    e.preventDefault();
+    const t = target();
+    if (dragging && t !== null) onMove(dragging, columns[t] ?? null);
+    reset();
+  };
+
+  return (
+    <div
+      className="sticky top-0 z-20 hidden @2xl:flex h-7 items-center gap-3 px-3 text-xs font-medium text-muted-foreground bg-background border-b border-border"
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOver(null);
+      }}
+    >
+      <span className="w-8 shrink-0" />
+      {/* Dropping on the name puts the column first. */}
+      <span className="min-w-0 flex-1" onDragOver={(e) => dragOver(e, 0, 'left')} onDrop={drop}>
+        Name
+      </span>
+      {columns.map((col, i) => (
+        <span
+          key={col}
+          draggable
+          title="Drag to reorder"
+          onDragStart={(e) => {
+            e.dataTransfer.effectAllowed = 'move';
+            // A private type, so a drop on a text field doesn't paste the label.
+            e.dataTransfer.setData('application/x-dave-column', col);
+            setDragging(col);
+          }}
+          onDragEnd={reset}
+          onDragOver={(e) => {
+            const box = e.currentTarget.getBoundingClientRect();
+            dragOver(e, i, e.clientX < box.left + box.width / 2 ? 'left' : 'right');
+          }}
+          onDrop={drop}
+          className={cn(
+            'relative shrink-0 cursor-grab active:cursor-grabbing',
+            COLUMN_WIDTHS[col],
+            COLUMN_BREAKPOINTS[i],
+            dragging === col && 'opacity-40',
+          )}
+        >
+          <span className="block truncate">{COLUMN_LABELS[col]}</span>
+          {shown?.index === i && (
+            <span
+              className={cn(
+                'absolute -inset-y-1 w-0.5 rounded bg-primary',
+                shown.side === 'left' ? '-left-2' : '-right-2',
+              )}
+            />
+          )}
+        </span>
+      ))}
+      <span
+        className="w-5 shrink-0"
+        onDragOver={(e) => dragOver(e, columns.length - 1, 'right')}
+        onDrop={drop}
+      />
+    </div>
   );
 }
 

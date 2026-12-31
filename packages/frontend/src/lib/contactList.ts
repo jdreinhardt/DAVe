@@ -175,3 +175,20 @@ export const COLUMN_BREAKPOINTS = [
   'hidden @[88rem]:block',
   'hidden @[96rem]:block',
 ];
+
+/**
+ * `columns` with `col` moved to sit just before `before`, or at the end when it's
+ * null. The columns are the stored list, which may hold one the list leaves out
+ * (the subtitle's); it keeps its place.
+ */
+export function moveColumn(
+  columns: ContactColumn[],
+  col: ContactColumn,
+  before: ContactColumn | null,
+): ContactColumn[] {
+  if (col === before) return columns;
+  const rest = columns.filter((c) => c !== col);
+  const at = before === null ? rest.length : rest.indexOf(before);
+  if (at < 0) return columns;
+  return [...rest.slice(0, at), col, ...rest.slice(at)];
+}
