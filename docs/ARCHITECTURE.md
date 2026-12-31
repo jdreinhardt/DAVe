@@ -137,7 +137,7 @@ DAV server (iCal text)
 
 Saves never rebuild a component from JSON. `serializeIcalEvent`, `serializeIcalTask` and `serializeIcalJournal` take the stored ICS and change only the properties the JSON carries whose values differ; everything else (ATTENDEE, ORGANIZER, X- properties, parameters, EXDATE/RDATE, the VTIMEZONEs) is left as it was. Tasks and journals edit the raw ICS from the cache, so they need no extra GET. A changed date keeps its form: wall time in its TZID, floating, or UTC; `DTEND` vs `DURATION` is kept.
 
-**Time zones.** ical.js resolves a TZID only through a VTIMEZONE in the same file, and RFC 7809 lets servers leave standard zones out. `addMissingTimezones` runs right after every parse (events, tasks, journals, the cache's `parseEntry`) and before every write, adding a VTIMEZONE built by `lib/vtimezone.ts` for each IANA TZID that has none. New zoned events get one the same way. The VTIMEZONE carries the zone's current DST rules, with earlier transitions listed as RDATEs, so a series is right on both sides of a DST change in other clients too.
+**Time zones.** ical.js resolves a TZID only through a VTIMEZONE in the same file, and RFC 7809 lets servers leave standard zones out. `addMissingTimezones` runs right after every parse (events, tasks, journals, the cache's `parseEntry`) and before every write, adding a VTIMEZONE built by `lib/vtimezone.ts` for each IANA TZID that has none. New zoned events get one the same way. The VTIMEZONE carries the zone's current DST rules, with earlier transitions listed as RDATEs, so a series is right on both sides of a DST change in other clients too. It opens with the offset in force on 1 January of its first year, so a date before the zone's first change in range still has its own offset in the file; a zone with no change at all gets only that.
 
 **Alarms.** `parseValarm` gives each VALARM an opaque `key` (`u:<UID>`, or a hash of its text). `applyAlarms`, used by events and tasks, keeps a VALARM the client sends back unchanged exactly as stored, changes only `ACTION`/`TRIGGER`/`DESCRIPTION` on an edited one (dropping `ATTACH`, and EMAIL's `ATTENDEE`/`SUMMARY`, if the action changed), builds new ones fresh and removes missing ones. Other alarm rules:
 - An absolute trigger is returned as a UTC instant. A TZID is read in the item's zone, while a floating time or an unknown TZID is read as UTC.
@@ -150,8 +150,18 @@ Recurring event mutations use helpers in `lib/ical.ts`:
 - `addExdate` — adds an EXDATE to exclude a single occurrence (scope=this delete)
 - `injectException` — inserts or replaces a VEVENT RECURRENCE-ID override; RECURRENCE-ID takes the master DTSTART's form (zone, DATE vs DATE-TIME)
 - `truncateRrule` — rewrites RRULE with an UNTIL before the cut and drops the EXDATEs, RDATEs and exceptions at or after it (scope=following delete/edit)
-- `updateMasterVevent` — edits the master VEVENT in place. When the start moves, `shiftOccurrenceRefs` moves the EXDATEs and exception RECURRENCE-IDs by the same wall-clock shift in the series' zone, so cancelled and edited occurrences stay attached; if the RRULE itself changed, exceptions are dropped. RDATEs aren't shifted.
-- `continuationIcs` — the new series of a "this and following" split: an "edit all" of the original with DTSTART at the split occurrence and a new UID. It carries the exceptions and EXDATEs after the split (shifted like `updateMasterVevent`), and lowers a `COUNT` by the occurrences left in the original.
+- `updateMasterVevent` — edits the master VEVENT in place, then keeps the series' references to its occurrences (EXDATE, RDATE, exception RECURRENCE-IDs, RRULE UNTIL) pointing at the same occurrences, so deleted ones stay deleted and edited ones stay attached. If the RRULE itself changed, exceptions are dropped instead.
+  - Same value type (`rebaseOccurrenceRefs`): each reference is read as wall time in the original DTSTART's zone, moved by the change in DTSTART's wall time, and written in the new DTSTART's form (its TZID, UTC or floating). That's how the RRULE places occurrences, so a zone change that keeps 10:00 still rewrites every reference into the new zone. RDATEs move with the series; a PERIOD moves its start and end, and a duration stays.
+  - All-day ↔ timed (`convertOccurrenceRefs`): RFC 5545 requires every reference to have DTSTART's value type. Each is taken to its day (in the original zone for a timed one), moved by the days DTSTART moved, and written as a DATE or as that day at the series' new time in its zone. A timed series' new start is anchored in wall time, never through the server process's zone.
+  - An exception's own DTSTART/DTEND are the user's edit and stay as written, even in another zone or value type.
+- `continuationIcs` — the new series of a "this and following" split: an "edit all" of the original with DTSTART at the split occurrence and a new UID. It carries the exceptions and EXDATEs after the split (rewritten like `updateMasterVevent`, including a zone or all-day/timed change), and lowers a `COUNT` by the occurrences left in the original.
+
+**RRULE UNTIL.** The recurrence editor sends an end date as a DATE. On a timed series RFC 5545 §3.3.10 requires a DATE-TIME, and ical.js reads a DATE UNTIL as that day's midnight, which drops the last day's occurrences. So:
+- On write, `untilForStart` makes a DATE UNTIL on a timed series 23:59:59 on that day in the series' zone, written in UTC (floating for a floating series). A series in UTC has no zone of its own, so a task's day is taken in the user's zone (`?tz=`) and an event's in UTC. An all-day series keeps a DATE.
+- On read, rules saved before this (a DATE UNTIL on a timed series) are expanded through their last day by `readUntilAsEndOfDay`, for events and for task roll-forward. Only the expansion sees the adjusted rule. The rule sent to the client stays as stored, because a save that sends back a different rule counts as a rule change and drops the series' exceptions.
+- An "edit all" moves UNTIL with the series (above): an end-of-day UNTIL stays at the end of its day, and any other one shifts by the whole change.
+- A task's RRULE is rewritten only when the client changed it, so another client's exact UNTIL survives a save and doesn't move as the task rolls forward.
+- The frontend shows a UTC UNTIL as its day in the display zone (`rruleUntilDate` in `lib/timeZone.ts`).
 
 **Multi-write operations.** CalDAV can't make two writes atomic, so `lib/dav.ts` orders them to fail safe:
 - A "this and following" split (`splitSeries`, for both edits and moves) checks the client's ETag, creates the continuation, then truncates the original with `If-Match`.
@@ -166,6 +176,7 @@ Recurring event mutations use helpers in `lib/ical.ts`:
 - Writers (`timedProperty`, `setDateOrDatetime`, `apiValueToTime`) put an instant into a zone with `instantInZone` instead of `convertToZone`.
 - Both work from the zone's change list in the file's own VTIMEZONE (an ical.js internal; `ical.dst.test.ts` fails if it changes), so non-IANA TZIDs work and the result matches what other clients read.
 - An absolute alarm trigger with a TZID is read in the item's zone the same way.
+- Before a VTIMEZONE's first change both lookups use that change's TZOFFSETFROM, as other clients do; ical.js uses 0. A VTIMEZONE DAVe generates starts a year before the event, and files from other clients may start late too (Apple's US zones start in 2007), so moving an event far back reaches that range. The stored VTIMEZONE isn't extended, so a summer date there, or one in a zone whose offset has since changed, is off from the zone's real history, the same way in DAVe and in other clients.
 
 The write-side bug is fixed upstream (kewisch/ical.js@6c3534089) but not yet released. When an ical.js release has it, `instantInZone` can go back to `convertToZone`; the tests will confirm it. The read-side rule isn't fixed upstream, so that override stays. One trade-off: an instant in the *second* repeated hour can't be written as a TZID wall time, because the RFC gives that wall time to the first.
 
@@ -175,7 +186,7 @@ The write-side bug is fixed upstream (kewisch/ical.js@6c3534089) but not yet rel
 
 The rules for a task's DTSTART and DUE, and where they're enforced:
 
-- **The user's zone.** Every task request sends the display zone as `?tz=`. The backend uses it (via `zoneOrUtc`, UTC when missing or invalid) for the `due` filters, the due it fills in, and roll-forward. The server process's zone never matters.
+- **The user's zone.** Every task request sends the display zone as `?tz=`. The backend uses it (via `zoneOrUtc`, UTC when missing or invalid) for the `due` filters, the due it fills in, roll-forward, and the end of an RRULE's last day (see "RRULE UNTIL"). The server process's zone never matters.
 - **RFC 5545 §3.8.2.3.** DTSTART and DUE have the same value type; the task form has one "All day" switch for both. DUE is later than DTSTART, so DAVe never writes a due equal to the start.
 - **Recurring tasks always have a date.** A save never leaves a recurring task with neither DTSTART nor DUE: create and update fill in today in the user's zone, the form refuses the save, and the gantt won't unschedule one. A DUE is added only when a recurring task has no dates, or when it's created with a start in the past (today, at the start's time of day if it's timed).
 - **The fallback due is display only.** An active recurring task without a DUE gets `Task.fallbackDue` in the API: its start, or today in the user's zone when it has none. `data.due` stays the real DUE, so writes never save the fallback. The list, filters and sorting, detail pane, calendar overlay and gantt show it (`recurringFallbackDue` on the backend, `shownDue` on the frontend). Search shows only the start: "today" next to a search result would read as a real due date. A drag is the user picking a date, so the gantt (`chartedData`) and calendar drops (`taskDropData`) may write it.
@@ -200,9 +211,9 @@ src/
                    MobileHeader, ContactDrag, NoteDrag
   hooks/           useIsMobile, useHotkey, useSyncCollections, useViewNavItems,
                    useDateFormat (week start, clock and time zone settings, resolved)
-  lib/             gantt.ts (pure gantt layout math — unit-tested), calendarLayers.ts
+  lib/             gantt.ts (pure gantt layout math and quick-add helpers — unit-tested), calendarLayers.ts
                    (maps tasks/journals onto FullCalendar event inputs), dateFormat.ts,
-                   timeZone.ts (display zone), calendarViews.ts (the Agenda view),
+                   timeZone.ts (display zone, `rruleUntilDate`), calendarViews.ts (the Agenda view),
                    alarms.ts (reminder drafts, defaults and labels), utils.ts
 ```
 

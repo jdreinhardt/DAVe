@@ -84,7 +84,7 @@ For development setup (hot reload, dev Docker stack), see [docs/CONTRIBUTING.md]
 ### Calendar
 - Month, week, and day views via [FullCalendar](https://fullcalendar.io/)
 - Create, edit, and delete events. An edit changes only what you changed, so what other clients wrote survives it: attendees, organizer, categories, `X-` properties, and alarm details such as sounds and dismissals
-- Recurring events with a full RRULE editor; edit "this / this and following / all instances". Splitting a series ("this and following") keeps the occurrences you edited or deleted after the split, and if the split fails partway, the series is left whole
+- Recurring events with a full RRULE editor; edit "this / this and following / all instances". Splitting a series ("this and following") keeps the occurrences you edited or deleted after the split, and if the split fails partway, the series is left whole. Changing a whole series' time, time zone, or all-day setting keeps its deleted and edited occurrences and its end date with it. A series runs through the end date you pick, including that day's occurrences
 - Drag-to-move and drag-to-resize
 - Multiple `VALARM` reminders per event (written as standards-compliant iCal so other clients fire them); on an all-day event a reminder is set as a time of day, 09:00 on the day by default
 - Timezone handling: events display in your time zone (the browser's, unless you pick another in Settings → General); the original timezone is shown as a secondary line when it differs. A new event in a named zone carries that zone's full daylight-saving rules, so other clients show every occurrence at the right time on both sides of a clock change
@@ -92,11 +92,12 @@ For development setup (hot reload, dev Docker stack), see [docs/CONTRIBUTING.md]
 
 ### Tasks
 - Based on VTODO; requires at least one calendar collection advertising VTODO support
-- Three layouts: list, compact list, kanban by status
+- Four layouts: list, compact list, kanban by status, and gantt
+- Add tasks in a row from the gantt's task list: type a title, press Enter, and the next one is ready. They're created undated, to schedule afterwards by dragging, sweeping a range on the timeline, or in the detail pane
 - Subtask support via `RELATED-TO` with indented tree rendering
 - Start and due dates share one "All day" switch, and a start date is optional ("Specify start"). The form won't save a due date before the start, or a repeating task with no date at all
 - Dates keep their original time zone when a task is edited, moved, or completed
-- Recurring tasks roll forward on completion (advances DTSTART/DUE to the next occurrence that hasn't started yet, resets status — no RECURRENCE-ID overrides). A repeating task with no due date is listed, filtered, and sorted by its start (or today), without that date being written to the server
+- Recurring tasks roll forward on completion (advances DTSTART/DUE to the next occurrence that hasn't started yet, resets status — no RECURRENCE-ID overrides). A repeating task with no due date is listed, filtered, and sorted by its start (or today), without that date being written to the server. A repeat's end date includes that day
 - Reminders count from the due date or the start, your choice per reminder (the due date by default); on an all-day task they're set as a time of day, 09:00 on the day by default
 - Sort by due date, priority, alphabetical, creation/modification date, or category
 - Filter by status, category, calendar, due date range, and priority
@@ -645,7 +646,7 @@ DAVe is tested against Baikal and Radicale, and designed to round-trip cleanly w
 - **DAVx⁵** on Android for CalDAV/CardDAV sync
 - **jtx Board** on Android for tasks, notes, and journals (VTODO + VJOURNAL)
 
-DAVe reads and writes vCard 3.0 and preserves all unknown properties and parameters on round-trip. iCalendar edits work the same way: DAVe changes only the properties you edited and keeps everything else, including alarms and time zone definitions. It adds a time zone definition where a file names a standard zone without one, which RFC 7809 allows servers to leave out.
+DAVe reads and writes vCard 3.0 and preserves all unknown properties and parameters on round-trip. iCalendar edits work the same way: DAVe changes only the properties you edited and keeps everything else, including alarms and time zone definitions. It adds a time zone definition where a file names a standard zone without one, which RFC 7809 allows servers to leave out. A definition DAVe writes also covers dates before the zone's first change. When another client's definition starts after an item's date, DAVe reads that date at the offset the definition starts with, as other clients do.
 
 Times in the repeated or skipped hour of a daylight-saving change are read as RFC 5545 §3.3.5 says: the first of a repeated hour, and the offset from before a skipped one. Clients built on ical.js, including Thunderbird, read those times differently, so for items in those hours they and DAVe show times an hour apart.
 
