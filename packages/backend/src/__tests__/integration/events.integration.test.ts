@@ -301,6 +301,40 @@ describe('events are edited in place on the server', () => {
     await fetch(objectUrl(uid), { method: 'DELETE', headers: davAuth });
   });
 
+  it("a zoned event before the zone's first change in range keeps its offset (#82)", async () => {
+    // Buenos Aires had no change between 2004 and December 2007.
+    const uid = `vtz-gap-${Date.now()}`;
+    const res = await app.inject({
+      method: 'POST',
+      url: `/api/calendars/${calendarId}/events`,
+      headers: { cookie },
+      payload: {
+        data: {
+          ...simpleEvent(uid, 'Before the first change'),
+          start: '2005-06-15T15:00:00.000Z', // 12:00 in Buenos Aires
+          end: '2005-06-15T16:00:00.000Z',
+          tzid: 'America/Argentina/Buenos_Aires',
+        },
+      },
+    });
+    expect(res.statusCode).toBe(201);
+    try {
+      expect(await readRaw(uid)).toContain(
+        'DTSTART;TZID=America/Argentina/Buenos_Aires:20050615T120000',
+      );
+      // The server places it by the VTIMEZONE too: a range around 15:00Z finds it.
+      const found = await app.inject({
+        method: 'GET',
+        url: `/api/calendars/${calendarId}/events?start=2005-06-15T14:30:00Z&end=2005-06-15T15:30:00Z`,
+        headers: { cookie },
+      });
+      const mine = (found.json() as CalendarEvent[]).filter((e) => e.data.uid === uid);
+      expect(mine.map((e) => e.data.start)).toEqual(['2005-06-15T15:00:00.000Z']);
+    } finally {
+      await fetch(objectUrl(uid), { method: 'DELETE', headers: davAuth });
+    }
+  });
+
   it('editing a single event keeps its unknown properties', async () => {
     const uid = `inplace-one-${Date.now()}`;
     const ics = seed(uid)

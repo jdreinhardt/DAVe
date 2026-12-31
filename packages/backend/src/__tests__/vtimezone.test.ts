@@ -16,6 +16,11 @@ describe('vtimezoneFromIntl', () => {
     expect(vtimezoneFromIntl('America/Chicago', 2025)!.split('\r\n')).toEqual([
       'BEGIN:VTIMEZONE',
       'TZID:America/Chicago',
+      'BEGIN:STANDARD',
+      'TZOFFSETFROM:-0600',
+      'TZOFFSETTO:-0600',
+      'DTSTART:20250101T000000',
+      'END:STANDARD',
       'BEGIN:DAYLIGHT',
       'TZOFFSETFROM:-0600',
       'TZOFFSETTO:-0500',
@@ -42,6 +47,18 @@ describe('vtimezoneFromIntl', () => {
     const v = vtimezoneFromIntl('Asia/Tokyo', 2025)!;
     expect(v).toContain('TZOFFSETTO:+0900');
     expect(v).not.toContain('DAYLIGHT');
+  });
+
+  it('starts with the offset in force at the start of its first year (#82)', () => {
+    // Southern summer: Sydney is on daylight time on 1 January.
+    const v = vtimezoneFromIntl('Australia/Sydney', 2025)!.split('\r\n');
+    expect(v.slice(2, 7)).toEqual([
+      'BEGIN:DAYLIGHT',
+      'TZOFFSETFROM:+1100',
+      'TZOFFSETTO:+1100',
+      'DTSTART:20250101T000000',
+      'END:DAYLIGHT',
+    ]);
   });
 
   it('returns null for a zone the runtime does not know', () => {
@@ -148,6 +165,80 @@ describe('vtimezoneFromIntl', () => {
           expect(dtstart).toBe(`DTSTART;TZID=${zone}:${wall(Date.parse(start), zone)}`);
           expect(parseIcalEvents(ics, 'cal')[0]!.start).toBe(start);
         }
+      }
+    },
+  );
+
+  // A date before a zone's first change after the VTIMEZONE's start year had no
+  // offset in the file (#82): DAVe wrote and read it at UTC+0, other clients at the
+  // zone's real offset.
+  const event = (start: string, tzid: string): EventJson => ({
+    uid: 'z',
+    summary: 'z',
+    description: '',
+    location: '',
+    start,
+    end: start,
+    allDay: false,
+    tzid,
+    recurrenceRule: null,
+    recurrenceId: null,
+    alarms: [],
+    attendees: [],
+    calendarId: 'cal',
+    color: null,
+  });
+  const writtenAndRead = (start: string, tzid: string) => {
+    const ics = serializeIcalEvent(event(start, tzid));
+    return {
+      dtstart: ics.split('\r\n').find((l) => l.startsWith('DTSTART;TZID=')),
+      read: parseIcalEvents(ics, 'cal')[0]!.start,
+    };
+  };
+
+  it.each([
+    // DST from December 2007; nothing changed in 2004–2006.
+    ['America/Argentina/Buenos_Aires', '2005-06-15T15:00:00.000Z', '20050615T120000'],
+    // No DST from 2015 until it came back in 2023.
+    ['Africa/Cairo', '2020-01-15T15:30:00.000Z', '20200115T173000'],
+    // Moved from +03 to +02 in 2017; nothing changed before.
+    ['Africa/Khartoum', '2005-07-15T15:30:00.000Z', '20050715T183000'],
+  ])('%s: a date before the first change in range keeps its offset', (tzid, start, local) => {
+    expect(writtenAndRead(start, tzid)).toEqual({
+      dtstart: `DTSTART;TZID=${tzid}:${local}`,
+      read: start,
+    });
+  });
+
+  it('reads a TZID with no VTIMEZONE at its offset before the first change', () => {
+    // A server that leaves VTIMEZONEs out (RFC 7809): DAVe adds one when reading.
+    const ics = [
+      'BEGIN:VCALENDAR',
+      'VERSION:2.0',
+      'PRODID:-//test//EN',
+      'BEGIN:VEVENT',
+      'UID:z',
+      'DTSTAMP:20050101T000000Z',
+      'DTSTART;TZID=America/Argentina/Buenos_Aires:20050615T120000',
+      'SUMMARY:z',
+      'END:VEVENT',
+      'END:VCALENDAR',
+    ].join('\r\n');
+    expect(parseIcalEvents(ics, 'cal')[0]!.start).toBe('2005-06-15T15:00:00.000Z');
+  });
+
+  // Every zone the runtime knows, in 1975: the year where most zones' first change
+  // after the start of the VTIMEZONE came latest (365 of 418 zones failed here
+  // before #82). Each zone's VTIMEZONE from 1974 takes a while to build, so one year.
+  it.each(Intl.supportedValuesOf('timeZone'))(
+    '%s: a date written with it has its wall time and reads back the same',
+    (zone) => {
+      for (const month of [1, 7]) {
+        const start = new Date(Date.UTC(1975, month - 1, 15, 15, 30)).toISOString();
+        expect(writtenAndRead(start, zone)).toEqual({
+          dtstart: `DTSTART;TZID=${zone}:${wall(Date.parse(start), zone)}`,
+          read: start,
+        });
       }
     },
   );
