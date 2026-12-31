@@ -4,8 +4,11 @@ import type { AlarmJson, TaskJson } from '@dave/shared';
 import TaskEditForm from '../components/TaskEditForm';
 import {
   alarmToDraft,
+  dayTimeToTiming,
   defaultTaskAnchor,
+  draftDayTime,
   draftToAlarm,
+  followAllDay,
   formatAlarmTrigger,
   newAlarmDraft,
   visibleAlarms,
@@ -231,7 +234,7 @@ describe('TaskEditForm with a renamed title and a placeholder alarm', () => {
 
 // #42: a task alarm counts from a date the task has. RELATED=START needs a
 // DTSTART and RELATED=END a DUE (RFC 5545 §3.8.6.3), and most tasks only have a
-// due date.
+// due date. Timed dates here; all-day ones get their own editor (#54, below).
 describe('task alarm anchors', () => {
   const task = (over: Partial<TaskJson>): TaskJson => ({
     uid: 't3',
@@ -290,7 +293,9 @@ describe('task alarm anchors', () => {
   });
 
   it('counts a new reminder from the due date', () => {
-    const onSave = renderForm(task({ due: '2026-12-22', dtstart: '2026-12-20' }));
+    const onSave = renderForm(
+      task({ due: '2026-12-22T17:00:00.000Z', dtstart: '2026-12-20T09:00:00.000Z' }),
+    );
     addReminder();
     expect(anchorOptions()).toEqual(['before due', 'before start']);
     save();
@@ -300,7 +305,7 @@ describe('task alarm anchors', () => {
   });
 
   it('counts a new reminder from the start when there is no due date', () => {
-    const onSave = renderForm(task({ dtstart: '2026-12-20' }));
+    const onSave = renderForm(task({ dtstart: '2026-12-20T09:00:00.000Z' }));
     addReminder();
     expect(anchorOptions()).toEqual(['before start']);
     save();
@@ -316,7 +321,9 @@ describe('task alarm anchors', () => {
   });
 
   it("won't save a new reminder whose date was cleared, until it counts from another", () => {
-    const onSave = renderForm(task({ due: '2026-12-22', dtstart: '2026-12-20' }));
+    const onSave = renderForm(
+      task({ due: '2026-12-22T17:00:00.000Z', dtstart: '2026-12-20T09:00:00.000Z' }),
+    );
     addReminder();
     clearDate('Due');
     save();
@@ -338,7 +345,7 @@ describe('task alarm anchors', () => {
       description: 'x',
       related: 'START',
     };
-    const onSave = renderForm(task({ dtstart: '2026-12-20', alarms: [alarm] }));
+    const onSave = renderForm(task({ dtstart: '2026-12-20T09:00:00.000Z', alarms: [alarm] }));
     expect(screen.getByText('90 minutes before start')).toBeTruthy();
     clearDate('Start date');
     save();
@@ -355,7 +362,7 @@ describe('task alarm anchors', () => {
       description: 'x',
       related: 'START',
     };
-    const onSave = renderForm(task({ due: '2026-12-22', alarms: [alarm] }));
+    const onSave = renderForm(task({ due: '2026-12-22T17:00:00.000Z', alarms: [alarm] }));
     expect(
       screen.getByText(
         "Counts from the start date, which this task doesn't have, so other apps may ignore it.",
@@ -370,5 +377,166 @@ describe('task alarm anchors', () => {
     save();
     expect(onSave).toHaveBeenCalledTimes(1);
     expect(screen.getByRole('alert')).toBeTruthy();
+  });
+});
+
+// #54: an all-day date counts from midnight at the start of its day, so the old
+// default ("15 minutes before due") fired at 23:45 the night before.
+describe('reminders on an all-day date', () => {
+  const trigger = (day: number, time: string) =>
+    draftToAlarm({ ...newAlarmDraft('END'), ...dayTimeToTiming(day, time) }, '').trigger;
+
+  it('default to 09:00 on the day, stored relative to the date', () => {
+    expect(draftToAlarm(newAlarmDraft('END', true), '')).toEqual({
+      action: 'DISPLAY',
+      trigger: 'PT9H',
+      description: '',
+      related: 'END',
+    });
+    // Timed dates keep 15 minutes before.
+    expect(draftToAlarm(newAlarmDraft('END'), '').trigger).toBe('-PT15M');
+  });
+
+  it('write a time on a day as a duration from that midnight', () => {
+    expect(trigger(0, '09:00')).toBe('PT9H');
+    expect(trigger(-1, '21:00')).toBe('-PT3H');
+    expect(trigger(-1, '21:30')).toBe('-PT150M');
+    expect(trigger(-1, '00:00')).toBe('-P1D');
+    expect(trigger(-7, '00:00')).toBe('-P1W');
+    expect(trigger(-2, '09:00')).toBe('-PT39H');
+    // Zero is a real trigger, not "at least 1 minute".
+    expect(trigger(0, '00:00')).toBe('PT0M');
+  });
+
+  it('read any editable trigger back as a day and time', () => {
+    const at = (t: string) =>
+      draftDayTime(alarmToDraft({ action: 'DISPLAY', trigger: t, description: '' }));
+    expect(at('PT9H')).toEqual({ day: 0, time: '09:00' });
+    expect(at('-PT3H')).toEqual({ day: -1, time: '21:00' });
+    expect(at('-PT15M')).toEqual({ day: -1, time: '23:45' });
+    expect(at('-P2D')).toEqual({ day: -2, time: '00:00' });
+    expect(at('PT0M')).toEqual({ day: 0, time: '00:00' });
+  });
+
+  it('label a trigger with the time it fires', () => {
+    expect(formatAlarmTrigger('PT9H', fmt, 'END', 'task', true)).toBe('09:00 day of due');
+    expect(formatAlarmTrigger('-PT3H', fmt, 'END', 'task', true)).toBe('21:00 day before due');
+    expect(formatAlarmTrigger('-PT15M', fmt, 'END', 'task', true)).toBe('23:45 day before due');
+    expect(formatAlarmTrigger('-PT1H30M', fmt, 'START', 'task', true)).toBe(
+      '22:30 day before start',
+    );
+    expect(formatAlarmTrigger('-P2D', fmt, 'START', 'task', true)).toBe(
+      '00:00 2 days before start',
+    );
+    expect(formatAlarmTrigger('P1DT9H', fmt, 'END', 'task', true)).toBe('09:00 day after due');
+    const fmt12 = resolveDateFormat('auto', '12h', 'en-US', 'UTC');
+    expect(formatAlarmTrigger('PT9H', fmt12, 'END', 'task', true)).toBe('9:00 AM day of due');
+  });
+
+  it('move a new, untouched reminder to the other default when all-day is switched', () => {
+    const fresh = newAlarmDraft('END', true);
+    expect(draftToAlarm(followAllDay(fresh, false), '').trigger).toBe('-PT15M');
+    expect(draftToAlarm(followAllDay(newAlarmDraft('END'), true), '').trigger).toBe('PT9H');
+    const edited = { ...fresh, ...dayTimeToTiming(-1, '21:00') };
+    expect(followAllDay(edited, false)).toBe(edited);
+    const stored = alarmToDraft({
+      action: 'DISPLAY',
+      trigger: 'PT9H',
+      description: '',
+      related: 'END',
+    });
+    expect(followAllDay(stored, false)).toBe(stored);
+  });
+
+  describe('in the task form', () => {
+    const task = (over: Partial<TaskJson>): TaskJson => ({
+      uid: 't4',
+      summary: 'All day',
+      description: '',
+      status: 'NEEDS-ACTION',
+      priority: null,
+      dtstart: null,
+      due: '2027-01-15',
+      completed: null,
+      percentComplete: null,
+      lastModified: null,
+      categories: [],
+      relations: [],
+      collectionUrl: '/c/',
+      alarms: [],
+      rrule: null,
+      ...over,
+    });
+    const renderForm = (initial: TaskJson) => {
+      const onSave = vi.fn();
+      render(
+        <TaskEditForm
+          initial={initial}
+          calendars={[]}
+          isNew={false}
+          saving={false}
+          onSave={onSave}
+          onCancel={() => {}}
+        />,
+      );
+      const more = screen.queryByRole('button', { name: 'More options' });
+      if (more) fireEvent.click(more);
+      return onSave;
+    };
+    const save = () => fireEvent.click(screen.getByRole('button', { name: /^save/i }));
+    const time = () => screen.getByRole('combobox', { name: 'Reminder time' });
+    const day = () => screen.getByLabelText('Reminder day') as HTMLSelectElement;
+    const savedAlarms = (onSave: ReturnType<typeof vi.fn>) =>
+      (onSave.mock.calls.at(-1)![0] as TaskJson).alarms;
+
+    it('adds a reminder at 09:00 on the due date', () => {
+      const onSave = renderForm(task({ dtstart: '2027-01-10' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Add reminder' }));
+      expect(time()).toHaveProperty('value', '09:00');
+      expect(day().selectedOptions[0]!.textContent).toBe('day of');
+      expect(
+        Array.from(
+          (screen.getByLabelText('Counts from') as HTMLSelectElement).options,
+          (o) => o.textContent,
+        ),
+      ).toEqual(['due', 'start']);
+      save();
+      expect(savedAlarms(onSave)).toEqual([
+        { action: 'DISPLAY', trigger: 'PT9H', description: '', related: 'END' },
+      ]);
+    });
+
+    it('edits the reminder as a time on a day', () => {
+      const onSave = renderForm(task({}));
+      fireEvent.click(screen.getByRole('button', { name: 'Add reminder' }));
+      fireEvent.change(day(), { target: { value: '-1' } });
+      fireEvent.change(time(), { target: { value: '21:00' } });
+      fireEvent.keyDown(time(), { key: 'Enter' });
+      save();
+      expect(savedAlarms(onSave)[0]!.trigger).toBe('-PT3H');
+    });
+
+    it("shows another client's minutes-before reminder as the time it fires, and keeps it", () => {
+      const alarm: AlarmJson = {
+        action: 'DISPLAY',
+        trigger: '-PT15M',
+        description: 'x',
+        related: 'END',
+      };
+      const onSave = renderForm(task({ alarms: [alarm] }));
+      expect(time()).toHaveProperty('value', '23:45');
+      expect(day().selectedOptions[0]!.textContent).toBe('day before');
+      save();
+      expect(savedAlarms(onSave)).toEqual([alarm]);
+    });
+
+    it('moves a new reminder to the timed default when all-day is turned off', () => {
+      const onSave = renderForm(task({}));
+      fireEvent.click(screen.getByRole('button', { name: 'Add reminder' }));
+      fireEvent.click(screen.getByRole('checkbox', { name: 'All day' }));
+      expect(screen.getByDisplayValue('15')).toBeTruthy();
+      save();
+      expect(savedAlarms(onSave)[0]!.trigger).toBe('-PT15M');
+    });
   });
 });

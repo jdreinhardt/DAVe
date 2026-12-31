@@ -843,6 +843,41 @@ function TimeList({
   );
 }
 
+function DesktopTimeInput({
+  value,
+  onChange,
+  className,
+  'aria-label': ariaLabel,
+}: Omit<FieldProps, 'min' | 'required' | 'id'>) {
+  const fmt = useDateFormat();
+  return (
+    <div className={cn(FIELD_CLASS, className)}>
+      <TimePart value={value} onChange={onChange} ariaLabel={ariaLabel} fmt={fmt} />
+    </div>
+  );
+}
+
+/**
+ * A time of day ('HH:mm') on its own: `<input type="time">` on phones, the
+ * settings-aware field elsewhere. Its accessible name is "`aria-label` time".
+ */
+export function TimeInput(props: Omit<FieldProps, 'min' | 'required' | 'id'>) {
+  const isMobile = useIsMobile();
+  if (!isMobile) return <DesktopTimeInput {...props} />;
+  const { value, onChange, className } = props;
+  const label = props['aria-label'];
+  return (
+    <input
+      type="time"
+      aria-label={label ? `${label} time` : 'Time'}
+      value={value}
+      // A cleared native field gives ''; keep the last time instead.
+      onChange={(e) => e.target.value && onChange(e.target.value.slice(0, 5))}
+      className={className}
+    />
+  );
+}
+
 // ── Date-time field ───────────────────────────────────────────────────────────
 
 function DesktopDateTimeInput({

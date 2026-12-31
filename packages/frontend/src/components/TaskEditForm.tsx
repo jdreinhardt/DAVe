@@ -6,13 +6,18 @@ import { useDateFormat } from '../hooks/useDateFormat';
 import { dateOnly } from '../lib/calendarLayers';
 import { todayInZone, wallTimeInZone, wallTimeToIso } from '../lib/timeZone';
 import { RecurrenceEditor } from './RecurrenceEditor.js';
-import { DateInput, DateTimeInput } from './DatePicker';
+import { DateInput, DateTimeInput, TimeInput } from './DatePicker';
 import {
   alarmActionLabel,
   alarmToDraft,
+  allDayDayChoices,
+  allDayDayLabel,
   anchorProblem,
+  dayTimeToTiming,
   defaultTaskAnchor,
+  draftDayTime,
   draftToAlarm,
+  followAllDay,
   formatAlarmTrigger,
   isAbsoluteTrigger,
   isPlaceholderAlarm,
@@ -232,14 +237,13 @@ export default function TaskEditForm({
   // ── Handlers ─────────────────────────────────────────────────────────────
 
   const addAlarm = () => {
-    if (newAlarmAnchor) setAlarms((a) => [...a, newAlarmDraft(newAlarmAnchor)]);
+    if (newAlarmAnchor) setAlarms((a) => [...a, newAlarmDraft(newAlarmAnchor, allDay)]);
   };
 
-  const removeAlarm = (i: number) =>
-    setAlarms((a) => a.filter((_, idx) => idx !== i));
+  const removeAlarm = (i: number) => setAlarms((a) => a.filter((_, idx) => idx !== i));
 
   const updateAlarm = (i: number, patch: Partial<AlarmDraft>) =>
-    setAlarms((a) => a.map((al, idx) => idx === i ? { ...al, ...patch } : al));
+    setAlarms((a) => a.map((al, idx) => (idx === i ? { ...al, ...patch } : al)));
 
   const changeHasStart = (next: boolean) => {
     setHasStart(next);
@@ -251,6 +255,8 @@ export default function TaskEditForm({
     setAllDay(next);
     setStartStr((v) => retypeField(v, next, initial.dtstart, START_TIME));
     setDueStr((v) => retypeField(v, next, initial.due, DUE_TIME));
+    // A reminder just added with the default timing takes the other type's default.
+    setAlarms((a) => a.map((al) => followAllDay(al, next)));
   };
 
   const handleSubmit = () => {
@@ -575,6 +581,7 @@ export default function TaskEditForm({
                   key={i}
                   alarm={alarm}
                   dates={dates}
+                  allDay={allDay}
                   problem={anchorProblem(alarm, dates, loadedDates)}
                   onChange={(patch) => updateAlarm(i, patch)}
                   onRemove={() => removeAlarm(i)}
@@ -627,19 +634,27 @@ export default function TaskEditForm({
 function AlarmRow({
   alarm,
   dates,
+  allDay,
   problem,
   onChange,
   onRemove,
 }: {
   alarm: AlarmDraft;
   dates: TaskDates;
+  allDay: boolean;
   problem: 'block' | 'warn' | null;
   onChange: (patch: Partial<AlarmDraft>) => void;
   onRemove: () => void;
 }) {
   return (
     <div className="mb-2">
-      <AlarmRowFields alarm={alarm} dates={dates} onChange={onChange} onRemove={onRemove} />
+      <AlarmRowFields
+        alarm={alarm}
+        dates={dates}
+        allDay={allDay}
+        onChange={onChange}
+        onRemove={onRemove}
+      />
       {problem && <AnchorProblem alarm={alarm} dates={dates} problem={problem} />}
     </div>
   );
@@ -648,11 +663,13 @@ function AlarmRow({
 function AlarmRowFields({
   alarm,
   dates,
+  allDay,
   onChange,
   onRemove,
 }: {
   alarm: AlarmDraft;
   dates: TaskDates;
+  allDay: boolean;
   onChange: (patch: Partial<AlarmDraft>) => void;
   onRemove: () => void;
 }) {
@@ -666,7 +683,7 @@ function AlarmRowFields({
           {alarm.action === 'DISPLAY' ? '' : `${alarmActionLabel(alarm.action)}: `}
           {isAbsoluteTrigger(trigger)
             ? `At ${formatAlarmTrigger(trigger, fmt)} (fixed time)`
-            : formatAlarmTrigger(trigger, fmt, related, 'task')}
+            : formatAlarmTrigger(trigger, fmt, related, 'task', allDay)}
         </span>
         <button
           type="button"
@@ -680,26 +697,54 @@ function AlarmRowFields({
     );
   }
 
+  // On an all-day date the reminder is a time on a day near it (#54); the
+  // anchor select then names just the date, as the day select says before/after.
+  const { day, time } = draftDayTime(alarm);
   return (
-    <div className="flex items-center gap-2">
-      <input
-        type="number"
-        min={1}
-        max={999}
-        value={alarm.n}
-        onChange={(e) => onChange({ n: Math.max(1, parseInt(e.target.value) || 1) })}
-        className="w-16 rounded-md border border-input px-2 py-1 text-sm bg-background"
-      />
-      <select
-        value={alarm.unit}
-        onChange={(e) => onChange({ unit: e.target.value as TriggerUnit })}
-        className="rounded-md border border-input px-2 py-1 text-sm bg-background"
-      >
-        <option value="minutes">min</option>
-        <option value="hours">hours</option>
-        <option value="days">days</option>
-        <option value="weeks">weeks</option>
-      </select>
+    <div className="flex flex-wrap items-center gap-2">
+      {allDay ? (
+        <>
+          <TimeInput
+            aria-label="Reminder"
+            value={time}
+            onChange={(t) => onChange(dayTimeToTiming(day, t))}
+            className="w-28 rounded-md border border-input px-2 py-1 text-sm bg-background"
+          />
+          <select
+            aria-label="Reminder day"
+            value={day}
+            onChange={(e) => onChange(dayTimeToTiming(Number(e.target.value), time))}
+            className="rounded-md border border-input px-2 py-1 text-sm bg-background"
+          >
+            {allDayDayChoices(day).map((d) => (
+              <option key={d} value={d}>
+                {allDayDayLabel(d)}
+              </option>
+            ))}
+          </select>
+        </>
+      ) : (
+        <>
+          <input
+            type="number"
+            min={1}
+            max={999}
+            value={alarm.n}
+            onChange={(e) => onChange({ n: Math.max(1, parseInt(e.target.value) || 1) })}
+            className="w-16 rounded-md border border-input px-2 py-1 text-sm bg-background"
+          />
+          <select
+            value={alarm.unit}
+            onChange={(e) => onChange({ unit: e.target.value as TriggerUnit })}
+            className="rounded-md border border-input px-2 py-1 text-sm bg-background"
+          >
+            <option value="minutes">min</option>
+            <option value="hours">hours</option>
+            <option value="days">days</option>
+            <option value="weeks">weeks</option>
+          </select>
+        </>
+      )}
       <select
         aria-label="Counts from"
         value={alarm.related}
@@ -708,7 +753,7 @@ function AlarmRowFields({
       >
         {taskAnchorChoices(alarm.related, dates).map((a) => (
           <option key={a} value={a}>
-            {alarm.before ? 'before' : 'after'} {a === 'END' ? 'due' : 'start'}
+            {`${allDay ? '' : alarm.before ? 'before ' : 'after '}${a === 'END' ? 'due' : 'start'}`}
           </option>
         ))}
       </select>
