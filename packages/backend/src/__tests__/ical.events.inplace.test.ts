@@ -319,6 +319,169 @@ describe('recurring events', () => {
     expect(occurrence(out, '2026-08-03').map((e) => e.start)).toEqual(['2026-08-03T15:00:00.000Z']);
   });
 
+  // An RDATE is an extra occurrence of the series: "edit all" moves it too.
+  describe('scope=all and RDATEs', () => {
+    const hour = 3_600_000;
+    const later = (occ: EventJson): EventJson => ({
+      ...occ,
+      start: new Date(Date.parse(occ.start) + hour).toISOString(),
+      end: new Date(Date.parse(occ.end) + hour).toISOString(),
+    });
+
+    it('moving the series an hour moves its RDATE with it', () => {
+      const out = updateMasterVevent(RECURRING, later(jan19()));
+      expect(prop(out, 'RDATE')).toEqual(['RDATE;TZID=America/Chicago:20260108T100000']);
+      expect(occurrence(out, '2026-01-08').map((e) => e.start)).toEqual([
+        '2026-01-08T16:00:00.000Z',
+      ]);
+    });
+
+    it('a zone change keeping the wall time writes the RDATE in the new zone', () => {
+      const occ = jan19();
+      const out = updateMasterVevent(RECURRING, {
+        ...occ,
+        tzid: 'Europe/London',
+        start: '2026-01-19T09:00:00.000Z',
+        end: '2026-01-19T09:30:00.000Z',
+      });
+      expect(prop(out, 'RDATE')).toEqual(['RDATE;TZID=Europe/London:20260108T090000']);
+      expect(occurrence(out, '2026-01-08').map((e) => e.start)).toEqual([
+        '2026-01-08T09:00:00.000Z',
+      ]);
+    });
+
+    it('a PERIOD moves its start, and its end or keeps its duration', () => {
+      for (const [given, moved] of [
+        ['20260108T090000/20260108T093000', '20260108T100000/20260108T103000'],
+        ['20260108T090000/PT45M', '20260108T100000/PT45M'],
+      ]) {
+        const ics = RECURRING.replace(
+          'RDATE;TZID=America/Chicago:20260108T090000',
+          `RDATE;VALUE=PERIOD;TZID=America/Chicago:${given}`,
+        );
+        const occ = occurrence(ics, '2026-01-19')[0]!;
+        // ical.js may reorder the parameters; their order means nothing (RFC 5545 §3.2).
+        const [line] = prop(updateMasterVevent(ics, later(occ)), 'RDATE');
+        const [params, value] = line!.split(':');
+        expect(params!.split(';').sort()).toEqual([
+          'RDATE',
+          'TZID=America/Chicago',
+          'VALUE=PERIOD',
+        ]);
+        expect(value).toBe(moved);
+      }
+    });
+
+    it('an all-day series moved a day moves its DATE RDATE a day', () => {
+      const allDay = cal(
+        'BEGIN:VEVENT',
+        'UID:ad3',
+        'DTSTAMP:20260101T000000Z',
+        'SUMMARY:Bins out',
+        'DTSTART;VALUE=DATE:20260105',
+        'DTEND;VALUE=DATE:20260106',
+        'RRULE:FREQ=WEEKLY',
+        'RDATE;VALUE=DATE:20260108',
+        'END:VEVENT',
+      );
+      const occ = occurrence(allDay, '2026-01-19')[0]!;
+      const out = updateMasterVevent(allDay, { ...occ, start: '2026-01-20', end: '2026-01-21' });
+      expect(prop(out, 'DTSTART')).toEqual(['DTSTART;VALUE=DATE:20260106']);
+      expect(prop(out, 'RDATE')).toEqual(['RDATE;VALUE=DATE:20260109']);
+    });
+  });
+
+  // #81: a zone change that keeps the wall time is no wall-clock shift, so the
+  // references used to stay in the old zone and stop matching.
+  describe('scope=all changing the zone', () => {
+    // The form keeps the wall time when the zone changes: 09:00 Chicago → 09:00 London.
+    const toLondon = (occ: EventJson, hour = 9): EventJson => {
+      const day = occ.start.substring(0, 10);
+      const hh = String(hour).padStart(2, '0');
+      return {
+        ...occ,
+        tzid: 'Europe/London',
+        start: `${day}T${hh}:00:00.000Z`,
+        end: `${day}T${hh}:30:00.000Z`,
+      };
+    };
+
+    it('keeps the deleted occurrence deleted, in the new zone', () => {
+      const out = updateMasterVevent(RECURRING, toLondon(jan19()));
+      expect(prop(out, 'DTSTART', 'VEVENT', 0)).toEqual([
+        'DTSTART;TZID=Europe/London:20260105T090000',
+      ]);
+      expect(prop(out, 'EXDATE')).toEqual(['EXDATE;TZID=Europe/London:20260112T090000']);
+      expect(occurrence(out, '2026-01-12')).toEqual([]);
+      expect(occurrence(out, '2026-01-26').map((e) => e.start)).toEqual([
+        '2026-01-26T09:00:00.000Z',
+      ]);
+    });
+
+    it("moves an edited occurrence's RECURRENCE-ID to the new zone, matching by instant", () => {
+      const out = updateMasterVevent(RECURRING, toLondon(jan19()));
+      expect(prop(out, 'RECURRENCE-ID', 'VEVENT', 1)).toEqual([
+        'RECURRENCE-ID;TZID=Europe/London:20260706T090000',
+      ]);
+      // The edit itself (10:00 CDT) is the user's and stays as it was.
+      expect(prop(out, 'DTSTART', 'VEVENT', 1)).toEqual([
+        'DTSTART;TZID=America/Chicago:20260706T100000',
+      ]);
+      // 09:00 BST, where the series' own 6 July occurrence now is.
+      const july = occurrence(out, '2026-07-06');
+      expect(july.map((e) => [e.start, e.recurrenceId])).toEqual([
+        ['2026-07-06T15:00:00.000Z', '2026-07-06T08:00:00.000Z'],
+      ]);
+    });
+
+    it('with a time change as well, moves the references by it', () => {
+      const out = updateMasterVevent(RECURRING, toLondon(jan19(), 11));
+      expect(prop(out, 'EXDATE')).toEqual(['EXDATE;TZID=Europe/London:20260112T110000']);
+      expect(prop(out, 'RECURRENCE-ID', 'VEVENT', 1)).toEqual([
+        'RECURRENCE-ID;TZID=Europe/London:20260706T110000',
+      ]);
+      expect(occurrence(out, '2026-01-12')).toEqual([]);
+    });
+
+    it('reads an EXDATE written in UTC in the series zone first', () => {
+      // 15:00Z is 09:00 CST, the 12 January occurrence.
+      const ics = RECURRING.replace(
+        'EXDATE;TZID=America/Chicago:20260112T090000',
+        'EXDATE:20260112T150000Z',
+      );
+      expect(occurrence(ics, '2026-01-12')).toEqual([]);
+      const occ = occurrence(ics, '2026-01-19')[0]!;
+      const out = updateMasterVevent(ics, toLondon(occ));
+      expect(prop(out, 'EXDATE')).toEqual(['EXDATE;TZID=Europe/London:20260112T090000']);
+      expect(occurrence(out, '2026-01-12')).toEqual([]);
+    });
+
+    it('moves the references of a floating series into the zone it is given', () => {
+      const floating = cal(
+        'BEGIN:VEVENT',
+        'UID:fl',
+        'DTSTAMP:20260101T000000Z',
+        'SUMMARY:floating',
+        'DTSTART:20260105T090000',
+        'DTEND:20260105T093000',
+        'RRULE:FREQ=WEEKLY;BYDAY=MO',
+        'EXDATE:20260112T090000',
+        'END:VEVENT',
+      );
+      const occ = occurrence(floating, '2026-01-19')[0]!;
+      // 09:00 CST, the same wall time in the chosen zone.
+      const out = updateMasterVevent(floating, {
+        ...occ,
+        tzid: 'America/Chicago',
+        start: '2026-01-19T15:00:00.000Z',
+        end: '2026-01-19T15:30:00.000Z',
+      });
+      expect(prop(out, 'DTSTART')).toEqual(['DTSTART;TZID=America/Chicago:20260105T090000']);
+      expect(prop(out, 'EXDATE')).toEqual(['EXDATE;TZID=America/Chicago:20260112T090000']);
+      expect(occurrence(out, '2026-01-12')).toEqual([]);
+    });
+  });
+
   it("scope=this adds an exception copied from the master, in the master's zone form", () => {
     const occ = occurrence(RECURRING, '2026-02-02')[0]!;
     const out = injectException(RECURRING, {
@@ -440,6 +603,21 @@ describe('splitting a series ("this and following")', () => {
     expect(occurrence(after, '2026-07-06').map((e) => [e.start, e.summary])).toEqual([
       ['2026-07-06T15:00:00.000Z', 'Renamed'],
     ]);
+  });
+
+  it("a split that changes the zone keeps the new series' deleted occurrences deleted", () => {
+    const { after } = split(SERIES, '2026-02-02', (occ) => ({
+      tzid: 'Europe/London',
+      start: '2026-02-02T09:00:00.000Z',
+      end: new Date(
+        Date.parse('2026-02-02T09:00:00.000Z') + Date.parse(occ.end) - Date.parse(occ.start),
+      ).toISOString(),
+    }));
+    expect(prop(after, 'DTSTART', 'VEVENT', 0)).toEqual([
+      'DTSTART;TZID=Europe/London:20260202T090000',
+    ]);
+    expect(prop(after, 'EXDATE')).toEqual(['EXDATE;TZID=Europe/London:20260316T090000']);
+    expect(days(after, '2026-03-16', '2026-03-16')).toEqual([]);
   });
 
   it('a changed rule drops the edited occurrences, as "edit all" does', () => {
