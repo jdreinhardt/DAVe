@@ -220,25 +220,31 @@ test.describe('Contacts', () => {
     }
   });
 
-  test('adds other fields from the Add menu, shows them, and removes one', async ({ page }) => {
+  test('adds other fields, picks their type on the row, and removes one', async ({ page }) => {
     const NAME = 'E2E Other';
     await page.getByRole('button', { name: 'New contact', exact: true }).click();
     await page.getByPlaceholder('First').fill('E2E');
     await page.getByPlaceholder('Last').fill('Other');
-    const add = page.getByRole('combobox', { name: 'Add a field' });
-    await add.selectOption('Gender');
+    // Like the other sections, Add adds a row, and its type is picked on the row.
+    const add = page.getByRole('button', { name: 'Add', exact: true }).last();
+    const lastType = page.getByRole('combobox', { name: 'Field type' }).last();
+    await add.click();
+    await expect(lastType).toHaveValue('gender');
     await page.getByRole('combobox', { name: 'Sex' }).selectOption('Female');
     await page.getByRole('textbox', { name: 'Gender identity' }).fill('she/her');
-    await add.selectOption('Related person');
+    await add.click();
+    await lastType.selectOption('Related person');
     await page.getByRole('combobox', { name: 'Relation' }).selectOption('spouse');
     await page.getByRole('textbox', { name: 'Related person' }).fill('Alex, Jr.');
-    await add.selectOption('Time zone');
+    await add.click();
+    await lastType.selectOption('Time zone');
     const zone = page.getByRole('combobox', { name: 'Time zone' });
     await zone.fill('paris');
     await zone.press('Enter');
     await expect(zone).toHaveValue('Europe/Paris');
     // Left empty, so it isn't saved.
-    await add.selectOption('Role');
+    await add.click();
+    await lastType.selectOption('Role');
     await page.getByRole('button', { name: 'Save' }).click();
     await expect(page.getByRole('heading', { name: NAME })).toBeVisible();
 
@@ -275,9 +281,18 @@ test.describe('Contacts', () => {
       expect(byProp('TZ')[0]?.parameters).toMatchObject({ VALUE: 'text' });
       expect(byProp('GENDER')[0]?.value).toMatch(/^F\\?;she\/her$/);
 
-      // A card has one GENDER, so the menu stops offering it.
+      // A card has one GENDER, so only its own row offers it. A new row starts
+      // as the first type left, and is dropped on save because it's empty.
       await page.getByRole('button', { name: 'Edit', exact: true }).click();
-      await expect(add.locator('option', { hasText: 'Gender' })).toHaveCount(0);
+      await add.click();
+      await expect(lastType.locator('option', { hasText: 'Gender' })).toHaveCount(0);
+      await expect(lastType).toHaveValue('language');
+      await expect(
+        page
+          .getByRole('combobox', { name: 'Field type' })
+          .first()
+          .locator('option', { hasText: 'Gender' }),
+      ).toHaveCount(1);
       const row = page.getByRole('textbox', { name: 'Related person' }).locator('xpath=../..');
       await row.getByRole('button', { name: 'Remove' }).click();
       await page.getByRole('button', { name: 'Save' }).click();

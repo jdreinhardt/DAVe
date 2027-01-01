@@ -153,16 +153,34 @@ export default function ContactEditForm({
 
   // ── Other fields ──────────────────────────────────────────────────────────
 
-  // Each row's editor is fixed when the row appears, not re-derived from its
+  // Each row's kind is what its type select says, not re-derived from its
   // property: typing "LANGUAGE" into a custom row mustn't turn it into a
   // Language row at "LANG".
   const [fieldKinds, setFieldKinds] = useState<OtherFieldKind[]>(() =>
     initial.customFields.map((f) => fieldKind(f.property)));
-  const hasGender = data.customFields.some((f) => fieldKind(f.property) === 'gender');
+  const kindAt = (i: number) => fieldKinds[i] ?? fieldKind(data.customFields[i]!.property);
 
-  const addOtherField = (kind: OtherFieldKind) => {
+  // The kinds row `i` may become: GENDER may appear once on a card (RFC 6350
+  // cardinality *1), so it's offered only to the row that has it, or to any
+  // row while no row has it.
+  const kindsFor = (i: number) => {
+    const genderElsewhere = data.customFields.some((_, j) => j !== i && kindAt(j) === 'gender');
+    return OTHER_FIELDS.filter((d) => !(d.single && genderElsewhere));
+  };
+
+  const addOtherField = () => {
+    const kind = kindsFor(-1)[0]!.kind;
     set('customFields', [...data.customFields, newOtherField(kind, data.version, displayZone())]);
     setFieldKinds((k) => [...k, kind]);
+  };
+
+  // A new type starts a new field: the stored line (and any group label with it)
+  // is removed rather than rewritten under another property.
+  const changeKind = (i: number, kind: OtherFieldKind) => {
+    const field = newOtherField(kind, data.version, displayZone());
+    set('customFields', data.customFields.map((f, idx) => (idx === i ? field : f)));
+    setFieldKinds((k) =>
+      data.customFields.map((f, idx) => (idx === i ? kind : k[idx] ?? fieldKind(f.property))));
   };
 
   const updateCustomField = (i: number, patch: Partial<VCardCustomField>) =>
@@ -557,27 +575,25 @@ export default function ContactEditForm({
           {/* Other fields: standard ones without a section of their own, and custom X- ones */}
           <FormSection
             title="Other fields"
-            action={<AddFieldMenu hasGender={hasGender} onAdd={addOtherField} />}
+            action={<AddRowButton onClick={addOtherField} />}
           >
             {data.customFields.map((cf, i) => {
-              const kind = fieldKinds[i] ?? fieldKind(cf.property);
+              const kind = kindAt(i);
               const label = OTHER_FIELDS.find((d) => d.kind === kind)?.label;
               return (
                 // Index key: stateless controlled rows; no id, may repeat.
                 // eslint-disable-next-line @eslint-react/no-array-index-key
                 <div key={i} className="flex gap-2 items-start">
-                  {kind === 'custom' ? (
-                    <input
-                      type="text"
-                      aria-label="Property"
-                      placeholder="X-PROPERTY"
-                      value={cf.property}
-                      onChange={(e) => updateCustomField(i, { property: e.target.value.toUpperCase() })}
-                      className={cn(inputCls, 'w-28 shrink-0 font-mono text-xs')}
-                    />
-                  ) : (
-                    <span className="w-28 shrink-0 pt-2 text-xs text-muted-foreground">{label}</span>
-                  )}
+                  <OptionSelect
+                    label="Field type"
+                    value={kind}
+                    options={[
+                      ...kindsFor(i).map((d) => ({ value: d.kind, label: d.label })),
+                      { value: 'custom', label: 'Custom' },
+                    ]}
+                    onChange={(v) => changeKind(i, v as OtherFieldKind)}
+                    className="w-36"
+                  />
                   <div className="flex flex-1 min-w-0 flex-wrap gap-2">
                     <OtherFieldInputs
                       field={cf}
@@ -677,38 +693,6 @@ function AddRowButton({ onClick }: { onClick: () => void }) {
     >
       <Plus className="h-3 w-3" /> Add
     </button>
-  );
-}
-
-/**
- * "+ Add" for other fields: it looks like the other sections' Add, but opens a
- * list of fields to pick from (a native select under the label, so it works the
- * same with a keyboard and on phones).
- */
-function AddFieldMenu({
-  hasGender,
-  onAdd,
-}: {
-  hasGender: boolean;
-  onAdd: (kind: OtherFieldKind) => void;
-}) {
-  return (
-    <label className="relative flex items-center gap-1 rounded text-xs text-primary hover:underline has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring">
-      <Plus className="h-3 w-3" /> Add
-      <select
-        aria-label="Add a field"
-        value=""
-        onChange={(e) => { if (e.target.value) onAdd(e.target.value as OtherFieldKind); }}
-        className="absolute inset-0 w-full cursor-pointer opacity-0"
-      >
-        <option value="" disabled>Add a field</option>
-        {/* GENDER may appear once on a card */}
-        {OTHER_FIELDS.filter((d) => !(d.single && hasGender)).map((d) => (
-          <option key={d.kind} value={d.kind}>{d.label}</option>
-        ))}
-        <option value="custom">Custom field…</option>
-      </select>
-    </label>
   );
 }
 
@@ -867,7 +851,19 @@ function OtherFieldInputs({
         </>
       );
     default:
-      return rawInput('Value');
+      return (
+        <>
+          <input
+            type="text"
+            aria-label="Property"
+            placeholder="X-PROPERTY"
+            value={field.property}
+            onChange={(e) => onChange({ property: e.target.value.toUpperCase() })}
+            className={cn(inputCls, 'w-36 shrink-0 font-mono text-xs')}
+          />
+          {rawInput('Value')}
+        </>
+      );
   }
 }
 
@@ -877,11 +873,13 @@ function OptionSelect({
   value,
   options,
   onChange,
+  className,
 }: {
   label: string;
   value: string;
   options: { value: string; label: string }[];
   onChange: (v: string) => void;
+  className?: string;
 }) {
   return (
     <select
@@ -891,6 +889,7 @@ function OptionSelect({
       className={cn(
         'rounded-md border border-input bg-background px-2 py-1.5 text-xs text-foreground',
         'focus:outline-none focus:ring-2 focus:ring-ring shrink-0',
+        className,
       )}
     >
       {!options.some((o) => o.value === value) && <option value={value}>{value}</option>}
