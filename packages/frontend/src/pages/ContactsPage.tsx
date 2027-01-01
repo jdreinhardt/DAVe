@@ -1105,6 +1105,7 @@ export default function ContactsPage() {
                       addressBooks={addressBooks}
                       addressBookColor={addressBookById.get(c.addressBookId)?.color ?? null}
                       onOpen={() => handleSelectContact(c)}
+                      onEdit={() => handleEdit(c)}
                       onToggleSelect={(shift) => toggleSelect(c.id, shift)}
                       onExport={() => exportContact(c)}
                       onMove={(abId) =>
@@ -1219,6 +1220,7 @@ function ContactListItem({
   addressBooks,
   addressBookColor,
   onOpen,
+  onEdit,
   onToggleSelect,
   onExport,
   onMove,
@@ -1239,6 +1241,7 @@ function ContactListItem({
   addressBooks: AddressBook[];
   addressBookColor: string | null;
   onOpen: () => void;
+  onEdit: () => void;
   onToggleSelect: (shift: boolean) => void;
   onExport: () => void;
   onMove: (abId: string) => void;
@@ -1394,6 +1397,14 @@ function ContactListItem({
           )}
           {menu === 'main' && (
             <PopoverMenu anchorRef={actionsRef} onClose={closeMenu}>
+              <MenuItem
+                onClick={() => {
+                  closeMenu();
+                  onEdit();
+                }}
+              >
+                Edit
+              </MenuItem>
               <MenuItem
                 onClick={() => {
                   closeMenu();

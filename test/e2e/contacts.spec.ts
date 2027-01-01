@@ -50,6 +50,16 @@ test.describe('Contacts', () => {
     await expect(contactRow(page, EDITED_FULL)).toBeVisible();
   });
 
+  test("a row's menu opens the contact for editing", async ({ page }) => {
+    const row = contactRow(page, EDITED_FULL);
+    await row.hover();
+    await row.getByRole('button', { name: 'Contact actions' }).click();
+    await page.getByRole('menuitem', { name: 'Edit', exact: true }).click();
+    await expect(page.getByPlaceholder('Last')).toHaveValue(EDITED_LAST);
+    await page.getByRole('button', { name: 'Cancel' }).click();
+    await expect(page.getByPlaceholder('Last')).toHaveCount(0);
+  });
+
   test('the toolbar menu imports, exports, and sets columns and sort', async ({ page }) => {
     const NAME = 'E2E MenuImport';
     const ORG = 'E2E Zeta Org';
