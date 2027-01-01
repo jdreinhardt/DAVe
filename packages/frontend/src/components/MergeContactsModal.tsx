@@ -3,6 +3,7 @@ import { GitMerge } from 'lucide-react';
 import type { Contact, ContactJson } from '@dave/shared';
 import { Avatar } from './ContactDetail';
 import { cn } from '../lib/utils';
+import { otherFieldDef } from '../lib/otherFields';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -91,7 +92,13 @@ export function mergeContactData(
   const mergeCustomFields = () => {
     const all = [...primary.customFields];
     for (const cf of secondary.customFields) {
-      if (!all.some((x) => x.property === cf.property && x.value === cf.value)) all.push(asNew(cf));
+      const property = cf.property.toUpperCase();
+      // A card holds one GENDER (RFC 6350 cardinality *1): the primary's wins.
+      const single = otherFieldDef(property)?.single;
+      const same = (x: (typeof all)[number]) =>
+        x.property.toUpperCase() === property && (single || x.value === cf.value);
+      if (all.some(same)) continue;
+      all.push(asNew(cf));
     }
     return all;
   };

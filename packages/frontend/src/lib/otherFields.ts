@@ -87,7 +87,7 @@ export const GENDER_SEXES: { value: string; label: string }[] = [
   { value: 'M', label: 'Male' },
   { value: 'F', label: 'Female' },
   { value: 'O', label: 'Other' },
-  { value: 'N', label: 'None or not applicable' },
+  { value: 'N', label: 'Not applicable' },
   { value: 'U', label: 'Unknown' },
 ];
 
@@ -126,7 +126,7 @@ export const RELATED_TYPES = [
   'contact',
 ] as const;
 
-const isTextValue = (f: VCardCustomField) => param(f, 'VALUE')?.toLowerCase() === 'text';
+export const isTextValue = (f: VCardCustomField) => param(f, 'VALUE')?.toLowerCase() === 'text';
 
 /** The related person as shown: a name (VALUE=text), else the URI as stored. */
 export function relatedText(field: VCardCustomField): string {
@@ -175,6 +175,48 @@ export const EXPERTISE_LEVELS: { value: string; label: string }[] = [
   { value: 'average', label: 'Average' },
   { value: 'expert', label: 'Expert' },
 ];
+
+// ── Added in the form ────────────────────────────────────────────────────────
+
+/**
+ * A new field of `kind`, with the parameters its value needs. A time zone name is
+ * TZ's default value type in vCard 4.0 but not in 3.0 (a UTC offset there), and a
+ * related person's name isn't RELATED's default (a URI), so both say VALUE=text.
+ */
+export function newOtherField(
+  kind: OtherFieldKind,
+  version: string,
+  zone: string,
+): VCardCustomField {
+  switch (kind) {
+    case 'custom':
+      return { property: 'X-', value: '', parameters: {} };
+    case 'timeZone':
+      return {
+        property: 'TZ',
+        value: zone,
+        parameters: version === '4.0' ? {} : { VALUE: 'text' },
+      };
+    case 'related':
+      return { property: 'RELATED', value: '', parameters: { VALUE: 'text' } };
+    case 'impp':
+      return { property: 'IMPP', value: 'xmpp:', parameters: {} };
+    default:
+      return {
+        property: OTHER_FIELDS.find((d) => d.kind === kind)!.property,
+        value: '',
+        parameters: {},
+      };
+  }
+}
+
+/** A field added in the form and left empty, which isn't worth a line on the card. */
+export function isBlankOtherField(field: VCardCustomField): boolean {
+  const kind = fieldKind(field.property);
+  if (kind === 'custom' && /^(X-?)?$/i.test(field.property.trim())) return true;
+  const value = kind === 'impp' ? parseImpp(field.value).handle : field.value;
+  return value.trim() === '';
+}
 
 // ── Shown in the detail ──────────────────────────────────────────────────────
 

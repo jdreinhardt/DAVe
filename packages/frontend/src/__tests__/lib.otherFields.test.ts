@@ -1,11 +1,15 @@
 import { describe, it, expect } from 'vitest';
 import type { VCardCustomField } from '@dave/shared';
+import { emptyContactJson } from '../components/ContactEditForm';
+import { mergeContactData } from '../components/MergeContactsModal';
 import {
   describeOtherField,
   escapeText,
   fieldKind,
   formatGender,
   formatImpp,
+  isBlankOtherField,
+  newOtherField,
   param,
   parseGender,
   parseImpp,
@@ -120,5 +124,50 @@ describe('other fields', () => {
     expect(fieldKind('gender')).toBe('gender');
     expect(fieldKind('X-SOCIALPROFILE')).toBe('social');
     expect(fieldKind('X-SIGNAL')).toBe('custom');
+  });
+
+  it('starts a new field with the parameters its value needs', () => {
+    // TZ's default value type is a UTC offset in vCard 3.0, text in 4.0.
+    expect(newOtherField('timeZone', '3.0', 'Europe/Paris')).toEqual({
+      property: 'TZ',
+      value: 'Europe/Paris',
+      parameters: { VALUE: 'text' },
+    });
+    expect(newOtherField('timeZone', '4.0', 'Europe/Paris').parameters).toEqual({});
+    // RELATED's default is a URI; the form takes a name.
+    expect(newOtherField('related', '3.0', 'UTC').parameters).toEqual({ VALUE: 'text' });
+    expect(newOtherField('impp', '3.0', 'UTC').value).toBe('xmpp:');
+    expect(newOtherField('gender', '3.0', 'UTC').property).toBe('GENDER');
+    expect(newOtherField('custom', '3.0', 'UTC').property).toBe('X-');
+  });
+
+  it('counts a field left empty as blank', () => {
+    expect(isBlankOtherField(field('GENDER', ''))).toBe(true);
+    expect(isBlankOtherField(field('IMPP', 'xmpp:'))).toBe(true);
+    expect(isBlankOtherField(field('IMPP', 'xmpp:robin@example.org'))).toBe(false);
+    expect(isBlankOtherField(field('X-', 'value'))).toBe(true);
+    expect(isBlankOtherField(field('X-FOO', ' '))).toBe(true);
+    expect(isBlankOtherField(field('X-FOO', 'bar'))).toBe(false);
+    expect(isBlankOtherField(field('ROLE', 'Lead'))).toBe(false);
+  });
+
+  it('keeps one GENDER when merging, and the rest of both', () => {
+    const contact = (...customFields: VCardCustomField[]) => ({
+      ...emptyContactJson(),
+      customFields,
+    });
+    const merged = mergeContactData(
+      [
+        contact(field('GENDER', 'F'), field('LANG', 'en')),
+        contact(field('gender', 'M'), field('LANG', 'en'), field('LANG', 'fr')),
+      ],
+      0,
+      {},
+    );
+    expect(merged.customFields.map((f) => `${f.property}:${f.value}`)).toEqual([
+      'GENDER:F',
+      'LANG:en',
+      'LANG:fr',
+    ]);
   });
 });

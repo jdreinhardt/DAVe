@@ -220,6 +220,80 @@ test.describe('Contacts', () => {
     }
   });
 
+  test('adds other fields from the Add menu, shows them, and removes one', async ({ page }) => {
+    const NAME = 'E2E Other';
+    await page.getByRole('button', { name: 'New contact', exact: true }).click();
+    await page.getByPlaceholder('First').fill('E2E');
+    await page.getByPlaceholder('Last').fill('Other');
+    const add = page.getByRole('combobox', { name: 'Add a field' });
+    await add.selectOption('Gender');
+    await page.getByRole('combobox', { name: 'Sex' }).selectOption('Female');
+    await page.getByRole('textbox', { name: 'Gender identity' }).fill('she/her');
+    await add.selectOption('Related person');
+    await page.getByRole('combobox', { name: 'Relation' }).selectOption('spouse');
+    await page.getByRole('textbox', { name: 'Related person' }).fill('Alex, Jr.');
+    await add.selectOption('Time zone');
+    const zone = page.getByRole('combobox', { name: 'Time zone' });
+    await zone.fill('paris');
+    await zone.press('Enter');
+    await expect(zone).toHaveValue('Europe/Paris');
+    // Left empty, so it isn't saved.
+    await add.selectOption('Role');
+    await page.getByRole('button', { name: 'Save' }).click();
+    await expect(page.getByRole('heading', { name: NAME })).toBeVisible();
+
+    const books = (await (await page.request.get('/api/addressbooks')).json()) as { id: string }[];
+    const bookId = books[0]!.id;
+    const stored = async () => {
+      const contacts = (await (
+        await page.request.get(`/api/addressbooks/${bookId}/contacts`)
+      ).json()) as {
+        id: string;
+        etag: string;
+        data: {
+          fullName: string;
+          customFields: { property: string; value: string; parameters: Record<string, string> }[];
+        };
+      }[];
+      return contacts.find((c) => c.data.fullName === NAME);
+    };
+    try {
+      await expect(page.getByText('Female · she/her')).toBeVisible();
+      await expect(page.getByText('Spouse', { exact: true })).toBeVisible();
+      await expect(page.getByText('Alex, Jr.')).toBeVisible();
+      await expect(page.getByText('Europe/Paris')).toBeVisible();
+      await expect(page.getByText('Role', { exact: true })).not.toBeVisible();
+
+      // Written as vCard wants it: the name escaped and typed as text, the zone
+      // as text (a vCard 3.0 TZ is a UTC offset otherwise).
+      const fields = (await stored())!.data.customFields;
+      const byProp = (p: string) => fields.filter((f) => f.property === p);
+      expect(byProp('ROLE')).toHaveLength(0);
+      const [related] = byProp('RELATED');
+      expect(related?.value).toBe('Alex\\, Jr.');
+      expect(related?.parameters).toMatchObject({ VALUE: 'text', TYPE: 'spouse' });
+      expect(byProp('TZ')[0]?.parameters).toMatchObject({ VALUE: 'text' });
+      expect(byProp('GENDER')[0]?.value).toMatch(/^F\\?;she\/her$/);
+
+      // A card has one GENDER, so the menu stops offering it.
+      await page.getByRole('button', { name: 'Edit', exact: true }).click();
+      await expect(add.locator('option', { hasText: 'Gender' })).toHaveCount(0);
+      const row = page.getByRole('textbox', { name: 'Related person' }).locator('xpath=../..');
+      await row.getByRole('button', { name: 'Remove' }).click();
+      await page.getByRole('button', { name: 'Save' }).click();
+      await expect(page.getByRole('heading', { name: NAME })).toBeVisible();
+      await expect(page.getByText('Alex, Jr.')).not.toBeVisible();
+      await expect(page.getByText('Female · she/her')).toBeVisible();
+    } finally {
+      const c = await stored();
+      if (c) {
+        await page.request.delete(
+          `/api/addressbooks/${bookId}/contacts/${c.id}?etag=${encodeURIComponent(c.etag)}`,
+        );
+      }
+    }
+  });
+
   test('the A–Z rail jumps to a letter', async ({ page }) => {
     // Enough contacts under A and Z, in a short window, that the list scrolls.
     const names = ['Arail', 'Zrail'].flatMap((last) =>

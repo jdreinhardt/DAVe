@@ -12,6 +12,29 @@ import { cn } from '../lib/utils';
 import PhotoCropModal from './PhotoCropModal';
 import { DateInput } from './DatePicker';
 import TagInput from './TagInput';
+import { TimeZonePicker } from './TimeZonePicker';
+import { displayZone, isValidZone } from '../lib/timeZone';
+import {
+  EXPERTISE_LEVELS,
+  GENDER_SEXES,
+  IMPP_SCHEMES,
+  OTHER_FIELDS,
+  RELATED_TYPES,
+  SOCIAL_SERVICES,
+  escapeText,
+  fieldKind,
+  formatGender,
+  formatImpp,
+  isBlankOtherField,
+  isTextValue,
+  newOtherField,
+  param,
+  parseGender,
+  parseImpp,
+  unescapeText,
+  withParam,
+  type OtherFieldKind,
+} from '../lib/otherFields';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -128,16 +151,27 @@ export default function ContactEditForm({
   const removeUrl = (i: number) =>
     set('urls', data.urls.filter((_, idx) => idx !== i));
 
-  // ── Custom fields ─────────────────────────────────────────────────────────
+  // ── Other fields ──────────────────────────────────────────────────────────
 
-  const addCustomField = () =>
-    set('customFields', [...data.customFields, { property: 'X-', value: '', parameters: {} }]);
+  // Each row's editor is fixed when the row appears, not re-derived from its
+  // property: typing "LANGUAGE" into a custom row mustn't turn it into a
+  // Language row at "LANG".
+  const [fieldKinds, setFieldKinds] = useState<OtherFieldKind[]>(() =>
+    initial.customFields.map((f) => fieldKind(f.property)));
+  const hasGender = data.customFields.some((f) => fieldKind(f.property) === 'gender');
+
+  const addOtherField = (kind: OtherFieldKind) => {
+    set('customFields', [...data.customFields, newOtherField(kind, data.version, displayZone())]);
+    setFieldKinds((k) => [...k, kind]);
+  };
 
   const updateCustomField = (i: number, patch: Partial<VCardCustomField>) =>
     set('customFields', data.customFields.map((f, idx) => (idx === i ? { ...f, ...patch } : f)));
 
-  const removeCustomField = (i: number) =>
+  const removeCustomField = (i: number) => {
     set('customFields', data.customFields.filter((_, idx) => idx !== i));
+    setFieldKinds((k) => k.filter((_, idx) => idx !== i));
+  };
 
   // ── Photo ─────────────────────────────────────────────────────────────────
 
@@ -159,7 +193,9 @@ export default function ContactEditForm({
     const fullName = data.fullName.trim() ||
       [data.name.prefix, data.name.given, data.name.middle, data.name.family, data.name.suffix]
         .filter(Boolean).join(' ');
-    onSave({ ...data, fullName });
+    // A field added here and left empty is dropped; a stored one is kept as it is.
+    const customFields = data.customFields.filter((f) => f.key || !isBlankOtherField(f));
+    onSave({ ...data, fullName, customFields });
   };
 
   return (
@@ -518,32 +554,43 @@ export default function ContactEditForm({
             />
           </FormSection>
 
-          {/* Custom fields */}
+          {/* Other fields: standard ones without a section of their own, and custom X- ones */}
           <FormSection
-            title="Custom fields"
-            action={<AddRowButton onClick={addCustomField} />}
+            title="Other fields"
+            action={<AddFieldMenu hasGender={hasGender} onAdd={addOtherField} />}
           >
-            {data.customFields.map((cf, i) => (
-              // Index key: stateless controlled rows; no id, may repeat.
-              // eslint-disable-next-line @eslint-react/no-array-index-key
-              <div key={i} className="flex gap-2 items-start">
-                <input
-                  type="text"
-                  placeholder="X-PROPERTY"
-                  value={cf.property}
-                  onChange={(e) => updateCustomField(i, { property: e.target.value.toUpperCase() })}
-                  className={cn(inputCls, 'w-36 shrink-0 font-mono text-xs')}
-                />
-                <input
-                  type="text"
-                  placeholder="Value"
-                  value={cf.value}
-                  onChange={(e) => updateCustomField(i, { value: e.target.value })}
-                  className={cn(inputCls, 'flex-1')}
-                />
-                <RemoveButton onClick={() => removeCustomField(i)} />
-              </div>
-            ))}
+            {data.customFields.map((cf, i) => {
+              const kind = fieldKinds[i] ?? fieldKind(cf.property);
+              const label = OTHER_FIELDS.find((d) => d.kind === kind)?.label;
+              return (
+                // Index key: stateless controlled rows; no id, may repeat.
+                // eslint-disable-next-line @eslint-react/no-array-index-key
+                <div key={i} className="flex gap-2 items-start">
+                  {kind === 'custom' ? (
+                    <input
+                      type="text"
+                      aria-label="Property"
+                      placeholder="X-PROPERTY"
+                      value={cf.property}
+                      onChange={(e) => updateCustomField(i, { property: e.target.value.toUpperCase() })}
+                      className={cn(inputCls, 'w-28 shrink-0 font-mono text-xs')}
+                    />
+                  ) : (
+                    <span className="w-28 shrink-0 pt-2 text-xs text-muted-foreground">{label}</span>
+                  )}
+                  <div className="flex flex-1 min-w-0 flex-wrap gap-2">
+                    <OtherFieldInputs
+                      field={cf}
+                      kind={kind}
+                      version={data.version}
+                      label={label ?? cf.property}
+                      onChange={(patch) => updateCustomField(i, patch)}
+                    />
+                  </div>
+                  <RemoveButton onClick={() => removeCustomField(i)} />
+                </div>
+              );
+            })}
           </FormSection>
         </div>
 
@@ -633,10 +680,234 @@ function AddRowButton({ onClick }: { onClick: () => void }) {
   );
 }
 
+/**
+ * "+ Add" for other fields: it looks like the other sections' Add, but opens a
+ * list of fields to pick from (a native select under the label, so it works the
+ * same with a keyboard and on phones).
+ */
+function AddFieldMenu({
+  hasGender,
+  onAdd,
+}: {
+  hasGender: boolean;
+  onAdd: (kind: OtherFieldKind) => void;
+}) {
+  return (
+    <label className="relative flex items-center gap-1 rounded text-xs text-primary hover:underline has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring">
+      <Plus className="h-3 w-3" /> Add
+      <select
+        aria-label="Add a field"
+        value=""
+        onChange={(e) => { if (e.target.value) onAdd(e.target.value as OtherFieldKind); }}
+        className="absolute inset-0 w-full cursor-pointer opacity-0"
+      >
+        <option value="" disabled>Add a field</option>
+        {/* GENDER may appear once on a card */}
+        {OTHER_FIELDS.filter((d) => !(d.single && hasGender)).map((d) => (
+          <option key={d.kind} value={d.kind}>{d.label}</option>
+        ))}
+        <option value="custom">Custom field…</option>
+      </select>
+    </label>
+  );
+}
+
+/**
+ * The inputs for one other field. Text values are shown unescaped and written
+ * escaped (RFC 6350 §3.4); a field is only rewritten when it's edited, so one
+ * left alone goes back exactly as stored.
+ */
+function OtherFieldInputs({
+  field,
+  kind,
+  version,
+  label,
+  onChange,
+}: {
+  field: VCardCustomField;
+  kind: OtherFieldKind;
+  version: string;
+  label: string;
+  onChange: (patch: Partial<VCardCustomField>) => void;
+}) {
+  const { value, parameters } = field;
+  const setParam = (name: string, v: string) => onChange({ parameters: withParam(parameters, name, v) });
+  const textInput = (placeholder: string) => (
+    <input
+      type="text"
+      aria-label={label}
+      placeholder={placeholder}
+      value={unescapeText(value)}
+      onChange={(e) => onChange({ value: escapeText(e.target.value) })}
+      className={fieldInputCls}
+    />
+  );
+  const rawInput = (placeholder: string, type = 'text') => (
+    <input
+      type={type}
+      aria-label={label}
+      placeholder={placeholder}
+      value={value}
+      onChange={(e) => onChange({ value: e.target.value })}
+      className={fieldInputCls}
+    />
+  );
+
+  switch (kind) {
+    case 'gender': {
+      const { sex, identity } = parseGender(value);
+      return (
+        <>
+          <OptionSelect
+            label="Sex"
+            value={sex}
+            options={GENDER_SEXES}
+            onChange={(v) => onChange({ value: formatGender(v, identity) })}
+          />
+          <input
+            type="text"
+            aria-label="Gender identity"
+            placeholder="Identity (optional)"
+            value={identity}
+            onChange={(e) => onChange({ value: formatGender(sex, e.target.value) })}
+            className={fieldInputCls}
+          />
+        </>
+      );
+    }
+    case 'language':
+      return rawInput('Language tag, e.g. en or fr-CA');
+    case 'timeZone':
+      // A UTC offset or a non-IANA name can't be shown in the picker; it stays editable as text.
+      if (value && !isValidZone(value)) return rawInput('Time zone');
+      return (
+        <TimeZonePicker
+          ariaLabel={label}
+          value={value}
+          onChange={(zone) => onChange({
+            value: zone,
+            parameters: version === '4.0' ? parameters : withParam(parameters, 'VALUE', 'text'),
+          })}
+          className={fieldInputCls}
+        />
+      );
+    case 'related': {
+      const type = param(field, 'TYPE')?.split(',')[0]?.toLowerCase() ?? '';
+      return (
+        <>
+          <OptionSelect
+            label="Relation"
+            value={type}
+            options={[
+              { value: '', label: 'Related' },
+              ...RELATED_TYPES.map((t) => ({ value: t, label: t.charAt(0).toUpperCase() + t.slice(1) })),
+            ]}
+            onChange={(v) => setParam('TYPE', v)}
+          />
+          {/* A name is text; a reference to another card (a URI) is shown as stored */}
+          {isTextValue(field) ? textInput('Name') : rawInput('URI')}
+        </>
+      );
+    }
+    case 'impp': {
+      const { scheme, handle } = parseImpp(value);
+      const service = param(field, 'X-SERVICE-TYPE');
+      return (
+        <>
+          <OptionSelect
+            label="Service"
+            value={scheme}
+            options={[
+              ...IMPP_SCHEMES,
+              ...(IMPP_SCHEMES.some((s) => s.value === scheme)
+                ? []
+                : [{ value: scheme, label: service ?? (scheme || 'No scheme') }]),
+            ]}
+            // A service name written for the old scheme would mislabel the new one.
+            onChange={(v) => onChange({
+              value: formatImpp(v, handle),
+              parameters: withParam(parameters, 'X-SERVICE-TYPE', ''),
+            })}
+          />
+          <input
+            type="text"
+            aria-label="Handle"
+            placeholder="user@example.org"
+            value={handle}
+            onChange={(e) => onChange({ value: formatImpp(scheme, e.target.value) })}
+            className={fieldInputCls}
+          />
+        </>
+      );
+    }
+    case 'social':
+      return (
+        <>
+          <OptionSelect
+            label="Service"
+            value={param(field, 'TYPE')?.toLowerCase() ?? ''}
+            options={[{ value: '', label: 'Other' }, ...SOCIAL_SERVICES]}
+            onChange={(v) => setParam('TYPE', v)}
+          />
+          {rawInput('https://…', 'url')}
+        </>
+      );
+    case 'role':
+      return textInput('e.g. Project lead');
+    case 'expertise':
+      return (
+        <>
+          {textInput('e.g. Bridges')}
+          <OptionSelect
+            label="Level"
+            value={param(field, 'LEVEL')?.toLowerCase() ?? ''}
+            options={EXPERTISE_LEVELS}
+            onChange={(v) => setParam('LEVEL', v)}
+          />
+        </>
+      );
+    default:
+      return rawInput('Value');
+  }
+}
+
+/** A select of labelled options; a stored value it doesn't list is kept as an option. */
+function OptionSelect({
+  label,
+  value,
+  options,
+  onChange,
+}: {
+  label: string;
+  value: string;
+  options: { value: string; label: string }[];
+  onChange: (v: string) => void;
+}) {
+  return (
+    <select
+      aria-label={label}
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+      className={cn(
+        'rounded-md border border-input bg-background px-2 py-1.5 text-xs text-foreground',
+        'focus:outline-none focus:ring-2 focus:ring-ring shrink-0',
+      )}
+    >
+      {!options.some((o) => o.value === value) && <option value={value}>{value}</option>}
+      {options.map((o) => (
+        <option key={o.value} value={o.value}>
+          {o.label}
+        </option>
+      ))}
+    </select>
+  );
+}
+
 function RemoveButton({ onClick }: { onClick: () => void }) {
   return (
     <button
       type="button"
+      aria-label="Remove"
       onClick={onClick}
       className="mt-1.5 rounded p-1 text-muted-foreground hover:bg-destructive/10 hover:text-destructive shrink-0"
     >
@@ -653,6 +924,9 @@ const inputCls = [
 ].join(' ');
 
 const labelCls = 'block text-xs text-muted-foreground mb-0.5';
+
+/** An other field's input: it takes the row's free width, and wraps under a select when narrow. */
+const fieldInputCls = cn(inputCls, 'flex-1 min-w-32');
 
 const outlineBtnCls = [
   'rounded-md border border-input bg-background px-3 py-1.5 text-sm hover:bg-muted',
