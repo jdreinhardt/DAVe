@@ -296,4 +296,84 @@ describe('contact round-trip fidelity', () => {
       }
     }
   });
+  it('creates and edits other fields (GENDER, IMPP, RELATED, …) on a vCard 3.0 card', async () => {
+    const uid = `other-${Date.now()}`;
+    const field = (property: string, value: string, parameters: Record<string, string> = {}) => ({
+      property,
+      value,
+      parameters,
+    });
+    // A new contact as the form sends one: vCard 3.0, with the 4.0 properties too.
+    const created = await app.inject({
+      method: 'POST',
+      url: `/api/addressbooks/${addressBookId}/contacts`,
+      headers: { cookie },
+      payload: {
+        data: {
+          uid,
+          version: '3.0',
+          name: { prefix: '', given: 'Other', middle: '', family: 'Fields', suffix: '' },
+          fullName: 'Other Fields',
+          nickname: '',
+          organization: '',
+          title: '',
+          phones: [],
+          emails: [],
+          addresses: [],
+          urls: [],
+          birthday: null,
+          anniversary: null,
+          note: '',
+          photo: null,
+          categories: [],
+          customFields: [
+            field('GENDER', 'F;she/her'),
+            field('TZ', 'Europe/London', { VALUE: 'text' }),
+            field('RELATED', 'Alex Fields', { TYPE: 'spouse', VALUE: 'text' }),
+            field('IMPP', 'xmpp:other@example.org'),
+          ],
+        },
+      },
+    });
+    expect(created.statusCode).toBe(201);
+    const contact = (await listed(addressBookId, uid))!;
+    try {
+      const props = contact.data.customFields.map((f) => f.property);
+      expect(props).toEqual(expect.arrayContaining(['GENDER', 'TZ', 'RELATED', 'IMPP']));
+
+      const customFields = [
+        ...contact.data.customFields
+          .filter((f) => f.property !== 'RELATED')
+          .map((f) => (f.property === 'GENDER' ? { ...f, value: 'O;they/them' } : f)),
+        field('ROLE', 'Lead\\, bridges'),
+        field('EXPERTISE', 'Bridges', { LEVEL: 'expert' }),
+      ];
+      const res = await app.inject({
+        method: 'PUT',
+        url: `/api/addressbooks/${addressBookId}/contacts/${contact.id}`,
+        headers: { cookie },
+        payload: { data: { ...contact.data, customFields }, etag: contact.etag },
+      });
+      expect(res.statusCode).toBe(200);
+
+      const raw = await exportRaw(addressBookId, contact.id);
+      // GENDER isn't a vCard 3.0 property, so a server may store it as plain text
+      // with the component separator escaped (Radicale: "O\\;they/them").
+      expect(raw).toMatch(/^GENDER:O\\?;they\/them\r?$/im);
+      expect(raw).toMatch(/^TZ;VALUE=text:Europe\/London\r?$/im);
+      expect(raw).toMatch(/^IMPP:xmpp:other@example\.org\r?$/im);
+      expect(raw).toMatch(/^ROLE:Lead\\, bridges\r?$/im);
+      expect(raw).toMatch(/^EXPERTISE;LEVEL=expert:Bridges\r?$/im);
+      expect(raw).not.toMatch(/RELATED/i);
+    } finally {
+      const now = await listed(addressBookId, uid);
+      if (now) {
+        await app.inject({
+          method: 'DELETE',
+          url: `/api/addressbooks/${addressBookId}/contacts/${now.id}?etag=${encodeURIComponent(now.etag)}`,
+          headers: { cookie },
+        });
+      }
+    }
+  });
 });

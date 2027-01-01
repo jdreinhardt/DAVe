@@ -22,6 +22,17 @@ const STANDARD_PROPS = new Set([
   'ORGDIRECTORY', 'LABEL',
 ]);
 
+// Standard properties the app has no field of its own for, but offers as "other
+// fields": read into customFields alongside the X- properties, each edited on its
+// own line like them. The rest of STANDARD_PROPS stays out of the JSON, kept as
+// stored.
+const OTHER_FIELD_PROPS = new Set(['GENDER', 'LANG', 'TZ', 'RELATED', 'IMPP', 'ROLE', 'EXPERTISE']);
+
+const isOtherField = (property: string) => {
+  const p = property.toUpperCase();
+  return !STANDARD_PROPS.has(p) || OTHER_FIELD_PROPS.has(p);
+};
+
 type Params = Record<string, string | string[]>;
 // `line` is the property as stored (unfolded): an unchanged property is written back
 // as it was, and its hash is the `key` an item read from it carries.
@@ -311,9 +322,9 @@ export function parseVCard(raw: string): ContactJson {
   // Every CATEGORIES line (a card may carry several), each value once.
   const categories = [...new Set(get('CATEGORIES').flatMap((p) => splitCategories(p.value)))];
 
-  // Custom fields: any property not in STANDARD_PROPS
+  // Custom fields: any property not in STANDARD_PROPS, and the other fields
   const customFields: VCardCustomField[] = (parsed.parsedVcard as PropEntry[])
-    .filter((p) => !STANDARD_PROPS.has(p.property.toUpperCase()))
+    .filter((p) => isOtherField(p.property))
     .map((p) => ({
       property: p.property,
       value: p.value,
@@ -751,7 +762,7 @@ function editVCard(stored: string, data: ContactJson): string | null {
     true,
   );
   list(
-    indicesOf((e) => !STANDARD_PROPS.has(e.property)),
+    indicesOf((e) => isOtherField(e.property)),
     old.customFields,
     data.customFields,
     sameCustom,

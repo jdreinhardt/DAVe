@@ -162,9 +162,87 @@ describe('editing a stored vCard in place', () => {
     const data = parseVCard(APPLE);
     const out = serializeVCard(data);
     expect(lines(out)).toContain('FN:Sam Lee');
-    // Only what ContactJson models: the tags, but not an unmodeled IMPP.
+    // Only what ContactJson models: the tags and the IMPP (an other field), but
+    // not an unmodeled PRODID.
     expect(lines(out)).toContain('CATEGORIES:Friends,Climbing');
-    expect(lines(out).some((x) => x.startsWith('IMPP'))).toBe(false);
+    expect(lines(out)).toContain('IMPP;X-SERVICE-TYPE=Signal:signal:+15550100');
+    expect(lines(out).some((x) => x.startsWith('PRODID'))).toBe(false);
+  });
+});
+
+describe('other fields (standard properties without a field of their own)', () => {
+  const STORED = [
+    'BEGIN:VCARD',
+    'VERSION:4.0',
+    'UID:other-1',
+    'FN:Robin Park',
+    'GENDER:F;she/her',
+    'LANG;PREF=1:en-GB',
+    'TZ:Europe/London',
+    'item1.RELATED;TYPE=spouse;VALUE=text:Alex Park',
+    'item1.X-ABLabel:_$!<Spouse>!$_',
+    'IMPP;TYPE=work:xmpp:robin@example.org',
+    'ROLE:Project lead',
+    'EXPERTISE;LEVEL=expert:Bridges',
+    'GEO:geo:51.5,-0.1',
+    'X-SOCIALPROFILE;TYPE=mastodon:https://social.example/@robin',
+    'END:VCARD',
+  ].join('\r\n');
+
+  it('reads them as custom fields, raw, with their parameters', () => {
+    const fields = parseVCard(STORED).customFields.map(({ property, value, parameters }) => ({
+      property,
+      value,
+      parameters,
+    }));
+    expect(fields).toEqual([
+      { property: 'GENDER', value: 'F;she/her', parameters: {} },
+      { property: 'LANG', value: 'en-GB', parameters: { PREF: '1' } },
+      { property: 'TZ', value: 'Europe/London', parameters: {} },
+      { property: 'RELATED', value: 'Alex Park', parameters: { TYPE: 'spouse', VALUE: 'text' } },
+      { property: 'X-ABLABEL', value: '_$!<Spouse>!$_', parameters: {} },
+      { property: 'IMPP', value: 'xmpp:robin@example.org', parameters: { TYPE: 'work' } },
+      { property: 'ROLE', value: 'Project lead', parameters: {} },
+      { property: 'EXPERTISE', value: 'Bridges', parameters: { LEVEL: 'expert' } },
+      {
+        property: 'X-SOCIALPROFILE',
+        value: 'https://social.example/@robin',
+        parameters: { TYPE: 'mastodon' },
+      },
+    ]);
+  });
+
+  it('edits one on its own line and leaves the rest as stored', () => {
+    const data = parseVCard(STORED);
+    const customFields = data.customFields.map((f) =>
+      f.property === 'GENDER' ? { ...f, value: 'O;they/them' } : f,
+    );
+    const out = lines(serializeVCard({ ...data, customFields }, STORED));
+    expect(out).toContain('GENDER:O;they/them');
+    for (const line of lines(STORED).filter((l) => !l.startsWith('GENDER'))) {
+      expect(out).toContain(line);
+    }
+  });
+
+  it("removes one with its group's label, and never touches an unmodeled GEO", () => {
+    const data = parseVCard(STORED);
+    const customFields = data.customFields.filter((f) => f.property !== 'RELATED');
+    const out = lines(serializeVCard({ ...data, customFields }, STORED));
+    expect(out.some((l) => l.includes('RELATED'))).toBe(false);
+    expect(out.some((l) => l.includes('X-ABLabel'))).toBe(false);
+    expect(out).toContain('GEO:geo:51.5,-0.1');
+    expect(out).toContain('IMPP;TYPE=work:xmpp:robin@example.org');
+  });
+
+  it('adds a new one at the end', () => {
+    const data = parseVCard(STORED);
+    const customFields = [
+      ...data.customFields,
+      { property: 'IMPP', value: 'sip:robin@example.org', parameters: {} },
+    ];
+    const out = lines(serializeVCard({ ...data, customFields }, STORED));
+    expect(out).toContain('IMPP:sip:robin@example.org');
+    expect(out).toContain('IMPP;TYPE=work:xmpp:robin@example.org');
   });
 });
 
