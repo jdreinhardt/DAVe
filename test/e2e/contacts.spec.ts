@@ -149,6 +149,41 @@ test.describe('Contacts', () => {
     }
   });
 
+  test('header dividers resize columns, remember it, and reset', async ({ page }) => {
+    const headers = page.locator('[data-column-headers]');
+    await expect(headers).toBeVisible();
+    const name = headers.getByText('Name', { exact: true });
+    const email = headers.getByText('Email', { exact: true });
+    const handle = page.getByRole('separator', { name: 'Resize Name' });
+    const emailX = async () => (await email.boundingBox())!.x;
+    const before = await emailX();
+
+    // Drag the divider after Name to make the name column 200px wide: the
+    // columns move in, and the spare room goes after the last one instead.
+    const grip = (await handle.boundingBox())!;
+    const y = grip.y + grip.height / 2;
+    await page.mouse.move(grip.x + grip.width / 2, y);
+    await page.mouse.down();
+    await page.mouse.move((await name.boundingBox())!.x + 200 + grip.width / 2, y, { steps: 5 });
+    await page.mouse.up();
+    await expect(handle).toHaveAttribute('aria-valuenow', '200');
+    const narrowed = await emailX();
+    expect(narrowed).toBeLessThan(before);
+
+    // Kept on this device.
+    await page.reload();
+    await expect(handle).toHaveAttribute('aria-valuenow', '200');
+    expect(Math.abs((await emailX()) - narrowed)).toBeLessThan(2);
+
+    // The arrow keys resize too; a double-click puts the default back.
+    await handle.focus();
+    await page.keyboard.press('ArrowRight');
+    await expect(handle).toHaveAttribute('aria-valuenow', '216');
+    await handle.dblclick();
+    await expect(handle).not.toHaveAttribute('aria-valuenow');
+    expect(Math.abs((await emailX()) - before)).toBeLessThan(2);
+  });
+
   test('tags a contact, and filters the list by a tag', async ({ page }) => {
     const NAME = 'E2E Tagged';
     const TAG = 'E2E Club';

@@ -1,3 +1,4 @@
+import { CONTACT_COLUMNS } from '@dave/shared';
 import type { Contact, ContactColumn, ContactSubtitleField, SortBy, SortDir } from '@dave/shared';
 
 // Sorting, grouping and column values for the contact list.
@@ -270,6 +271,35 @@ export const COLUMN_WIDTHS: Record<ContactColumn, string> = {
   addressBook: 'w-36',
   categories: 'w-40',
 };
+
+/** Widths set by dragging a header's edge, in px; a missing key keeps the default. */
+export type ColumnWidths = Partial<Record<ContactColumn | 'name', number>>;
+
+export const WIDTH_LIMITS = { name: [120, 640], column: [64, 640] } as const;
+
+export function clampWidth(key: ContactColumn | 'name', px: number): number {
+  const [min, max] = key === 'name' ? WIDTH_LIMITS.name : WIDTH_LIMITS.column;
+  return Math.round(Math.min(max, Math.max(min, px)));
+}
+
+/** Stored widths, keeping only known keys with finite numbers, clamped. */
+export function parseColumnWidths(raw: string | null): ColumnWidths {
+  let parsed: unknown;
+  try {
+    parsed = raw ? JSON.parse(raw) : {};
+  } catch {
+    return {};
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+  const keys = new Set<string>(['name', ...CONTACT_COLUMNS]);
+  const out: ColumnWidths = {};
+  for (const [k, v] of Object.entries(parsed)) {
+    if (keys.has(k) && typeof v === 'number' && Number.isFinite(v)) {
+      out[k as ContactColumn | 'name'] = clampWidth(k as ContactColumn | 'name', v);
+    }
+  }
+  return out;
+}
 
 // Container breakpoints at which the 1st, 2nd, … column appears; later ones need
 // a wider list. Written out in full so Tailwind sees each class.

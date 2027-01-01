@@ -73,19 +73,22 @@ import {
   COLUMN_LABELS,
   COLUMN_WIDTHS,
   callablePhone,
+  clampWidth,
   columnValue,
   contactField,
   displayName,
   groupContacts,
   highlightParts,
   moveColumn,
+  parseColumnWidths,
   preferredValue,
   railEntries,
   searchContact,
   searchTerms,
   sortContacts,
 } from '../lib/contactList';
-import type { ColumnContext, SearchField, SearchHit } from '../lib/contactList';
+import { WIDTH_LIMITS } from '../lib/contactList';
+import type { ColumnContext, ColumnWidths, SearchField, SearchHit } from '../lib/contactList';
 
 // ── localStorage helpers ──────────────────────────────────────────────────────
 
@@ -207,6 +210,24 @@ export default function ContactsPage() {
   useEffect(() => savePref('contacts.detailWidth', detailWidth), [detailWidth]);
   useEffect(() => savePref('contacts.panelWidth', multiWidth), [multiWidth]);
   useEffect(() => savePref('contacts.tags', tagFilter), [tagFilter]);
+  // Column widths set by dragging a header's edge; per device, like the panel widths,
+  // since the right width depends on the screen.
+  const [columnWidths, setColumnWidths] = useState<ColumnWidths>(() => {
+    try {
+      return parseColumnWidths(localStorage.getItem('contacts.columnWidths'));
+    } catch {
+      return {};
+    }
+  });
+  useEffect(() => savePref('contacts.columnWidths', columnWidths), [columnWidths]);
+  const setColumnWidth = useCallback((key: ContactColumn | 'name', px: number | null) => {
+    setColumnWidths((w) => {
+      const next = { ...w };
+      if (px === null) delete next[key];
+      else next[key] = clampWidth(key, px);
+      return next;
+    });
+  }, []);
 
   const startResize = useCallback(
     (e: React.MouseEvent, width: number, setWidth: (w: number) => void) => {
@@ -984,6 +1005,8 @@ export default function ContactsPage() {
                 onTagFilter={setTagFilter}
                 columns={contactColumns}
                 onColumns={updateContactColumns}
+                widthsSet={Object.keys(columnWidths).length > 0}
+                onResetWidths={() => setColumnWidths({})}
                 subtitleField={contactSubtitleField}
                 importBooks={visibleAddressBooks.length ? visibleAddressBooks : addressBooks}
                 exportBooks={visibleAddressBooks}
@@ -1066,6 +1089,8 @@ export default function ContactsPage() {
               {!isLoadingContacts && filtered.length > 0 && listColumns.length > 0 && (
                 <ColumnHeaders
                   columns={listColumns}
+                  widths={columnWidths}
+                  onWidth={setColumnWidth}
                   onMove={(col, before) =>
                     updateContactColumns(moveColumn(contactColumns, col, before))
                   }
@@ -1104,6 +1129,7 @@ export default function ContactsPage() {
                       quickActions={contactQuickActions === 'on'}
                       subtitleField={contactSubtitleField}
                       columns={listColumns}
+                      widths={columnWidths}
                       columnCtx={columnCtx}
                       terms={terms}
                       hit={hits.get(c.id)}
@@ -1219,6 +1245,7 @@ function ContactListItem({
   quickActions,
   subtitleField,
   columns,
+  widths,
   columnCtx,
   terms,
   hit,
@@ -1240,6 +1267,7 @@ function ContactListItem({
   quickActions: boolean;
   subtitleField: ContactSubtitleField;
   columns: ContactColumn[];
+  widths: ColumnWidths;
   columnCtx: ColumnContext;
   terms: string[];
   hit?: SearchHit;
@@ -1328,7 +1356,10 @@ function ContactListItem({
         </label>
       </div>
 
-      <div className="min-w-0 flex-1 flex items-center gap-2">
+      <div
+        className={cn('min-w-0 flex-1 flex items-center gap-2', nameWidthClass(widths))}
+        style={nameWidthStyle(widths)}
+      >
         <div className="min-w-0 flex-1">
           <p
             className={cn(
@@ -1371,9 +1402,10 @@ function ContactListItem({
           key={col}
           className={cn(
             'shrink-0 truncate text-xs text-muted-foreground',
-            COLUMN_WIDTHS[col],
+            !widths[col] && COLUMN_WIDTHS[col],
             COLUMN_BREAKPOINTS[i],
           )}
+          style={widths[col] ? { width: widths[col] } : undefined}
         >
           <ColumnCell
             contact={contact}
@@ -1387,6 +1419,7 @@ function ContactListItem({
 
       {/* Per-row actions — shown on hover, as on note cards. While selecting, an
           empty cell of the same width keeps the columns under their headers. */}
+      {widths.name !== undefined && <div className="hidden @2xl:block flex-1" />}
       {isMultiSelect && <div className="w-5 shrink-0" />}
       {!isMultiSelect && (
         <div
@@ -1786,12 +1819,19 @@ function Highlight({ text, terms }: { text: string; terms: string[] }) {
  */
 function ColumnHeaders({
   columns,
+  widths,
+  onWidth,
   onMove,
 }: {
   columns: ContactColumn[];
+  widths: ColumnWidths;
+  /** A new width for a column or the name, in px; null puts back the default. */
+  onWidth: (key: ContactColumn | 'name', px: number | null) => void;
   onMove: (col: ContactColumn, before: ContactColumn | null) => void;
 }) {
   const [dragging, setDragging] = useState<ContactColumn | null>(null);
+  // A column being resized isn't draggable, so resizing can't start a reorder.
+  const [resizing, setResizing] = useState<ContactColumn | 'name' | null>(null);
   // The cell under the pointer and the edge the column would go to.
   const [over, setOver] = useState<{ index: number; side: 'left' | 'right' } | null>(null);
 
@@ -1825,20 +1865,33 @@ function ColumnHeaders({
   return (
     <div
       data-column-headers
-      className="sticky top-0 z-20 hidden @2xl:flex h-7 items-center gap-3 px-3 text-xs font-medium text-muted-foreground bg-background border-b border-border"
+      className="group/headers sticky top-0 z-20 hidden @2xl:flex h-7 items-center gap-3 px-3 text-xs font-medium text-muted-foreground bg-background border-b border-border"
       onDragLeave={(e) => {
         if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOver(null);
       }}
     >
       <span className="w-8 shrink-0" />
       {/* Dropping on the name puts the column first. */}
-      <span className="min-w-0 flex-1" onDragOver={(e) => dragOver(e, 0, 'left')} onDrop={drop}>
-        Name
+      <span
+        className={cn('relative min-w-0 flex-1', nameWidthClass(widths))}
+        style={nameWidthStyle(widths)}
+        onDragOver={(e) => dragOver(e, 0, 'left')}
+        onDrop={drop}
+      >
+        <span className="block truncate">Name</span>
+        <ResizeHandle
+          label="Name"
+          width={widths.name}
+          limits={WIDTH_LIMITS.name}
+          onResize={(px) => onWidth('name', px)}
+          onReset={() => onWidth('name', null)}
+          onActive={(on) => setResizing(on ? 'name' : null)}
+        />
       </span>
       {columns.map((col, i) => (
         <span
           key={col}
-          draggable
+          draggable={resizing !== col}
           title="Drag to reorder"
           onDragStart={(e) => {
             e.dataTransfer.effectAllowed = 'move';
@@ -1854,12 +1907,21 @@ function ColumnHeaders({
           onDrop={drop}
           className={cn(
             'relative shrink-0 cursor-grab active:cursor-grabbing',
-            COLUMN_WIDTHS[col],
+            !widths[col] && COLUMN_WIDTHS[col],
             COLUMN_BREAKPOINTS[i],
             dragging === col && 'opacity-40',
           )}
+          style={widths[col] ? { width: widths[col] } : undefined}
         >
           <span className="block truncate">{COLUMN_LABELS[col]}</span>
+          <ResizeHandle
+            label={COLUMN_LABELS[col]}
+            width={widths[col]}
+            limits={WIDTH_LIMITS.column}
+            onResize={(px) => onWidth(col, px)}
+            onReset={() => onWidth(col, null)}
+            onActive={(on) => setResizing(on ? col : null)}
+          />
           {shown?.index === i && (
             <span
               className={cn(
@@ -1870,12 +1932,95 @@ function ColumnHeaders({
           )}
         </span>
       ))}
+      {widths.name !== undefined && <span className="hidden @2xl:block flex-1" />}
       <span
         className="w-5 shrink-0"
         onDragOver={(e) => dragOver(e, columns.length - 1, 'right')}
         onDrop={drop}
       />
     </div>
+  );
+}
+
+/**
+ * The name cell takes the spare room until it's given a width. A width applies
+ * only once the columns show (@2xl), and the cell may still shrink below it when
+ * the columns need the room; a spacer before the actions takes what's left.
+ */
+function nameWidthClass(widths: ColumnWidths): string | false {
+  return widths.name !== undefined && '@2xl:grow-0 @2xl:basis-(--name-width)';
+}
+
+function nameWidthStyle(widths: ColumnWidths): React.CSSProperties | undefined {
+  return widths.name !== undefined
+    ? ({ '--name-width': `${widths.name}px` } as React.CSSProperties)
+    : undefined;
+}
+
+/**
+ * The divider in the gap after a header: drag to resize, double-click to reset,
+ * or focus it and use the arrow keys.
+ */
+function ResizeHandle({
+  label,
+  width,
+  limits,
+  onResize,
+  onReset,
+  onActive,
+}: {
+  label: string;
+  width: number | undefined;
+  limits: readonly [number, number];
+  onResize: (px: number) => void;
+  onReset: () => void;
+  onActive: (active: boolean) => void;
+}) {
+  const startRef = useRef<{ x: number; width: number } | null>(null);
+  const rendered = (el: HTMLElement) => el.parentElement?.getBoundingClientRect().width ?? 0;
+  const end = () => {
+    startRef.current = null;
+    onActive(false);
+  };
+  return (
+    <span
+      role="separator"
+      aria-orientation="vertical"
+      aria-label={`Resize ${label}`}
+      aria-valuenow={width}
+      aria-valuemin={limits[0]}
+      aria-valuemax={limits[1]}
+      tabIndex={0}
+      title="Drag to resize, double-click to reset"
+      draggable={false}
+      onPointerDown={(e) => {
+        if (e.button !== 0) return;
+        // Not a drag of the header it sits in, nor a text selection.
+        e.preventDefault();
+        e.stopPropagation();
+        e.currentTarget.setPointerCapture(e.pointerId);
+        // From the rendered width, which may differ from the stored one.
+        startRef.current = { x: e.clientX, width: rendered(e.currentTarget) };
+        onActive(true);
+      }}
+      onPointerMove={(e) => {
+        if (startRef.current) onResize(startRef.current.width + e.clientX - startRef.current.x);
+      }}
+      onPointerUp={(e) => {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+        end();
+      }}
+      onPointerCancel={end}
+      onDoubleClick={onReset}
+      onKeyDown={(e) => {
+        if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+        e.preventDefault();
+        onResize((width ?? rendered(e.currentTarget)) + (e.key === 'ArrowRight' ? 16 : -16));
+      }}
+      className="group/resize absolute -top-1.5 -bottom-1.5 -right-3 z-10 flex w-3 cursor-col-resize touch-none justify-center rounded outline-none focus-visible:ring-2 focus-visible:ring-ring"
+    >
+      <span className="w-px bg-border opacity-0 transition-opacity group-hover/headers:opacity-100 group-hover/resize:bg-primary group-focus-visible/resize:bg-primary group-focus-visible/resize:opacity-100" />
+    </span>
   );
 }
 
@@ -1967,6 +2112,8 @@ function ViewMenu({
   onTagFilter,
   columns,
   onColumns,
+  widthsSet,
+  onResetWidths,
   subtitleField,
   importBooks,
   exportBooks,
@@ -1985,6 +2132,9 @@ function ViewMenu({
   onTagFilter: (tags: string[]) => void;
   columns: ContactColumn[];
   onColumns: (c: ContactColumn[]) => void;
+  /** Whether any column has a width of its own, which Reset puts back. */
+  widthsSet: boolean;
+  onResetWidths: () => void;
   subtitleField: ContactSubtitleField;
   importBooks: AddressBook[];
   exportBooks: AddressBook[];
@@ -2123,6 +2273,7 @@ function ViewMenu({
               </CheckItem>
             </div>
           ))}
+          {widthsSet && <MenuItem onClick={onResetWidths}>Reset column widths</MenuItem>}
           <MenuDivider />
         </>
       )}

@@ -4,6 +4,8 @@ import {
   anniversaryNote,
   birthdayNote,
   callablePhone,
+  clampWidth,
+  parseColumnWidths,
   columnValue,
   formatBirthday,
   groupContacts,
@@ -412,5 +414,27 @@ describe('callablePhone', () => {
     expect(callablePhone(c([phone('1', ['FAX'], true), phone('2', ['WORK'])]))).toBe('2');
     expect(callablePhone(c([phone('1', ['FAX', 'WORK'])]))).toBe('');
     expect(callablePhone(c([]))).toBe('');
+  });
+});
+
+describe('column widths', () => {
+  it('keeps known columns with numbers, clamped to their limits', () => {
+    expect(
+      parseColumnWidths(
+        JSON.stringify({ name: 80, email: 300.4, phone: 9999, shoeSize: 100, title: 'wide' }),
+      ),
+    ).toEqual({ name: 120, email: 300, phone: 640 });
+  });
+
+  it('starts over from anything that is not an object of widths', () => {
+    for (const raw of [null, '', 'not json', '[1,2]', 'null', '42']) {
+      expect(parseColumnWidths(raw), String(raw)).toEqual({});
+    }
+  });
+
+  it('clamps a dragged width', () => {
+    expect(clampWidth('email', 10)).toBe(64);
+    expect(clampWidth('name', 10)).toBe(120);
+    expect(clampWidth('name', 250.6)).toBe(251);
   });
 });
