@@ -6,6 +6,7 @@ import {
   groupContacts,
   groupLabel,
   moveColumn,
+  railEntries,
   sortContacts,
 } from '../lib/contactList';
 import { parseContactColumns } from '../contexts/Settings';
@@ -178,5 +179,53 @@ describe('columns', () => {
       'email',
     ]);
     expect(moveColumn([...cols], 'phone', 'phone')).toEqual([...cols]);
+  });
+});
+
+describe('railEntries', () => {
+  const people = [
+    contact('a', 'Ann', 'Able'),
+    contact('d', 'Dan', 'Dune'),
+    contact('e', 'Eve', 'Élan'),
+    contact('y', 'Yuri', 'Дмитриев'),
+    contact('n', '', '', { fullName: '42 Club' }),
+  ];
+
+  it('lists every Latin letter, other letters in use, then #, and where each jumps', () => {
+    const groups = groupContacts(sortContacts(people, 'last', 'asc'), 'last');
+    const rail = railEntries(groups, 'asc');
+    expect(rail.map((e) => e.letter)).toEqual([...'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'Д', '#']);
+    const at = (l: string) => rail.find((e) => e.letter === l)!;
+    expect(at('A')).toEqual({ letter: 'A', present: true, target: 'A' });
+    // An empty letter jumps to the next one in use.
+    expect(at('B')).toEqual({ letter: 'B', present: false, target: 'D' });
+    expect(at('E').present).toBe(true);
+    expect(at('F').target).toBe('Д');
+    expect(at('#')).toEqual({ letter: '#', present: true, target: '#' });
+  });
+
+  it('runs Z–A when the list does, # still last', () => {
+    const groups = groupContacts(sortContacts(people, 'last', 'desc'), 'last');
+    const rail = railEntries(groups, 'desc');
+    expect(rail.map((e) => e.letter).slice(0, 3)).toEqual(['Д', 'Z', 'Y']);
+    expect(rail.at(-1)!.letter).toBe('#');
+    expect(rail.find((e) => e.letter === 'C')!.target).toBe('A');
+  });
+
+  it('files organizations under their initial, and no organization under #', () => {
+    const cs = [
+      contact('b', 'Bo', 'X', { organization: 'Acme' }),
+      contact('c', 'Cy', 'Y', { organization: 'Apex' }),
+      contact('z', 'Zed', 'Z'),
+    ];
+    const groups = groupContacts(sortContacts(cs, 'organization', 'asc'), 'organization');
+    const rail = railEntries(groups, 'asc');
+    expect(rail.find((e) => e.letter === 'A')).toEqual({
+      letter: 'A',
+      present: true,
+      target: 'Acme',
+    });
+    expect(rail.find((e) => e.letter === 'B')!.target).toBe('No organization');
+    expect(rail.at(-1)).toEqual({ letter: '#', present: true, target: 'No organization' });
   });
 });

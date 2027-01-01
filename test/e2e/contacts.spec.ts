@@ -170,6 +170,64 @@ test.describe('Contacts', () => {
     }
   });
 
+  test('the A–Z rail jumps to a letter', async ({ page }) => {
+    // Enough contacts under A and Z, in a short window, that the list scrolls.
+    const names = ['Arail', 'Zrail'].flatMap((last) =>
+      Array.from({ length: 15 }, (_, i) => [last + String(i + 1).padStart(2, '0'), i] as const),
+    );
+    const vcf = names
+      .map(([last]) =>
+        [
+          'BEGIN:VCARD',
+          'VERSION:3.0',
+          `UID:e2e-rail-${last}`,
+          `FN:E2E ${last}`,
+          `N:${last};E2E;;;`,
+          'END:VCARD',
+        ].join('\r\n'),
+      )
+      .join('\r\n');
+    const books = (await (await page.request.get('/api/addressbooks')).json()) as { id: string }[];
+    const bookId = books[0]!.id;
+    const imported = await page.request.post(`/api/addressbooks/${bookId}/import`, {
+      data: { vcf },
+    });
+    expect(imported.ok()).toBeTruthy();
+
+    try {
+      await page.setViewportSize({ width: 1280, height: 500 });
+      await page.reload();
+      const first = contactRow(page, 'E2E Arail01');
+      const last = contactRow(page, 'E2E Zrail15');
+      await expect(first).toBeVisible();
+      await expect(last).not.toBeInViewport();
+
+      await page.getByRole('button', { name: 'Jump to Z' }).click();
+      await expect(contactRow(page, 'E2E Zrail01')).toBeInViewport();
+      await expect(first).not.toBeInViewport();
+
+      await page.getByRole('button', { name: 'Jump to A' }).click();
+      await expect(first).toBeInViewport();
+      // An empty letter jumps to the next one in use.
+      await page.getByRole('button', { name: 'Jump to X' }).click();
+      await expect(contactRow(page, 'E2E Zrail01')).toBeInViewport();
+      await expect(first).not.toBeInViewport();
+      // From the keyboard: the arrow keys move along the rail and jump.
+      await page.getByRole('button', { name: 'Jump to A' }).focus();
+      await page.keyboard.press('ArrowDown');
+      await expect(page.getByRole('button', { name: 'Jump to B' })).toBeFocused();
+    } finally {
+      const contacts = (await (
+        await page.request.get(`/api/addressbooks/${bookId}/contacts`)
+      ).json()) as { id: string; etag: string; data: { uid: string } }[];
+      for (const c of contacts.filter((x) => x.data.uid.startsWith('e2e-rail-'))) {
+        await page.request.delete(
+          `/api/addressbooks/${bookId}/contacts/${c.id}?etag=${encodeURIComponent(c.etag)}`,
+        );
+      }
+    }
+  });
+
   test('shift-click selects a range, and Esc clears it', async ({ page }) => {
     // Last names that sort next to each other, so nothing else lands inside the range.
     const names = ['E2E RangeA', 'E2E RangeB', 'E2E RangeC'];

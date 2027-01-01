@@ -197,3 +197,52 @@ export function moveColumn(
   if (at < 0) return columns;
   return [...rest.slice(0, at), col, ...rest.slice(at)];
 }
+
+/** The rail letter a group heading files under: its initial, '#' for the catch-alls. */
+function railInitial(label: string): string {
+  if (label === '#' || label === NO_ORGANIZATION) return '#';
+  const ch = [...stripAccents(label)][0] ?? '';
+  return /\p{L}/u.test(ch) ? ch.toLocaleUpperCase() : '#';
+}
+
+const LATIN = [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'];
+
+export interface RailEntry {
+  letter: string;
+  /** Whether a group starts with it. */
+  present: boolean;
+  /** The group heading to jump to: its own first group, else the next letter's. */
+  target: string;
+}
+
+/**
+ * The A–Z rail beside the list, for groups as `groupContacts` returns them: every
+ * Latin letter (so the rail doesn't shift as contacts come and go), any other
+ * letters in use, then '#'. It runs the way the list does, Z–A when sorted
+ * descending, and names by organization file under their initial.
+ */
+export function railEntries(groups: [string, Contact[]][], sortDir: SortDir): RailEntry[] {
+  const firstGroup = new Map<string, string>();
+  for (const [label] of groups) {
+    const initial = railInitial(label);
+    if (!firstGroup.has(initial)) firstGroup.set(initial, label);
+  }
+  const others = [...firstGroup.keys()]
+    .filter((l) => l !== '#' && !LATIN.includes(l))
+    .sort((a, b) => a.localeCompare(b));
+  const letters = [...LATIN, ...others];
+  if (sortDir === 'desc') letters.reverse();
+  letters.push('#');
+
+  // Walk backwards so each absent letter points at the next present one; past the
+  // last group, at the last group.
+  const entries: RailEntry[] = [];
+  let next = groups.at(-1)?.[0] ?? '';
+  for (let i = letters.length - 1; i >= 0; i--) {
+    const letter = letters[i]!;
+    const own = firstGroup.get(letter);
+    if (own) next = own;
+    entries.unshift({ letter, present: !!own, target: next });
+  }
+  return entries;
+}

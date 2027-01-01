@@ -52,6 +52,7 @@ import type {
   Op as BulkEditOp,
 } from '../components/BulkEditModal';
 import MergeContactsModal, { mergeContactData } from '../components/MergeContactsModal';
+import AlphabetRail from '../components/AlphabetRail';
 import TagFilterButton, { NONE_TAG } from '../components/TagFilterButton';
 import { Toast, useToast } from '../components/Toast';
 import {
@@ -73,6 +74,7 @@ import {
   displayName,
   groupContacts,
   moveColumn,
+  railEntries,
   sortContacts,
 } from '../lib/contactList';
 import type { ColumnContext } from '../lib/contactList';
@@ -288,6 +290,34 @@ export default function ContactsPage() {
     () => groupContacts(filtered, contactSort.sortBy),
     [filtered, contactSort.sortBy],
   );
+
+  const rail = useMemo(
+    () => railEntries(groups, contactSort.sortDir),
+    [groups, contactSort.sortDir],
+  );
+  const listScrollRef = useRef<HTMLDivElement>(null);
+  // The rail only helps when the list scrolls; a short one shows everything already.
+  const [listOverflows, setListOverflows] = useState(false);
+  useEffect(() => {
+    const el = listScrollRef.current;
+    if (!el) return;
+    const check = () => setListOverflows(el.scrollHeight > el.clientHeight + 1);
+    check();
+    const ro = new ResizeObserver(check);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [groups, isLoadingContacts]);
+  // Scrolls a group's heading to the top of the list, under the column headers.
+  const jumpToGroup = useCallback((label: string) => {
+    const scroller = listScrollRef.current;
+    if (!scroller) return;
+    const group = [...scroller.querySelectorAll<HTMLElement>('[data-group]')].find(
+      (el) => el.dataset.group === label,
+    );
+    if (!group) return;
+    const headers = scroller.querySelector<HTMLElement>('[data-column-headers]');
+    scroller.scrollTop = group.offsetTop - (headers?.offsetHeight ?? 0);
+  }, []);
 
   // The list in the order it's shown (catch-all groups last), for shift-click ranges.
   const shownOrder = useMemo(() => groups.flatMap(([, cs]) => cs.map((c) => c.id)), [groups]);
@@ -1018,65 +1048,70 @@ export default function ContactsPage() {
               </div>
             ))}
 
-          <div className="flex-1 overflow-y-auto">
-            {isLoadingContacts && <LoadingSkeleton />}
+          <div className="flex flex-1 min-h-0">
+            <div ref={listScrollRef} className="relative flex-1 overflow-y-auto">
+              {isLoadingContacts && <LoadingSkeleton />}
 
-            {!isLoadingContacts && filtered.length > 0 && listColumns.length > 0 && (
-              <ColumnHeaders
-                columns={listColumns}
-                onMove={(col, before) =>
-                  updateContactColumns(moveColumn(contactColumns, col, before))
-                }
-              />
-            )}
+              {!isLoadingContacts && filtered.length > 0 && listColumns.length > 0 && (
+                <ColumnHeaders
+                  columns={listColumns}
+                  onMove={(col, before) =>
+                    updateContactColumns(moveColumn(contactColumns, col, before))
+                  }
+                />
+              )}
 
-            {!isLoadingContacts && filtered.length === 0 && (
-              <div className="flex flex-col items-center justify-center h-full gap-2 text-muted-foreground px-4 text-center">
-                <UserRound className="h-8 w-8 opacity-40" />
-                <p className="text-sm">
-                  {search || tagFilter.length
-                    ? 'No matching contacts.'
-                    : 'No contacts yet. Create your first one.'}
-                </p>
-              </div>
-            )}
-
-            {groups.map(([letter, contacts]) => (
-              <div key={letter}>
-                <div
-                  className={cn(
-                    'sticky top-0 z-10 px-3 py-1 text-xs font-semibold text-muted-foreground bg-background/90 backdrop-blur-sm border-b border-border/50',
-                    // Below the column headers, when they show.
-                    listColumns.length > 0 && '@2xl:top-7',
-                  )}
-                >
-                  {letter}
+              {!isLoadingContacts && filtered.length === 0 && (
+                <div className="flex flex-col items-center justify-center h-full gap-2 text-muted-foreground px-4 text-center">
+                  <UserRound className="h-8 w-8 opacity-40" />
+                  <p className="text-sm">
+                    {search || tagFilter.length
+                      ? 'No matching contacts.'
+                      : 'No contacts yet. Create your first one.'}
+                  </p>
                 </div>
-                {contacts.map((c) => (
-                  <ContactListItem
-                    key={c.id}
-                    contact={c}
-                    selected={c.id === selectedId && showDetailPanel}
-                    isChecked={selectedIds.has(c.id)}
-                    isMultiSelect={isMultiSelect}
-                    subtitleField={contactSubtitleField}
-                    columns={listColumns}
-                    columnCtx={columnCtx}
-                    addressBooks={addressBooks}
-                    addressBookColor={addressBookById.get(c.addressBookId)?.color ?? null}
-                    onOpen={() => handleSelectContact(c)}
-                    onToggleSelect={(shift) => toggleSelect(c.id, shift)}
-                    onExport={() => exportContact(c)}
-                    onMove={(abId) =>
-                      moveMutation.mutate({ contact: c, data: c.data, newAbId: abId })
-                    }
-                    onDelete={() => setDeleteTarget(c)}
-                    onDragStart={() => startContactDrag(c)}
-                    onDragEnd={endDrag}
-                  />
-                ))}
-              </div>
-            ))}
+              )}
+
+              {groups.map(([letter, contacts]) => (
+                <div key={letter} data-group={letter}>
+                  <div
+                    className={cn(
+                      'sticky top-0 z-10 px-3 py-1 text-xs font-semibold text-muted-foreground bg-background/90 backdrop-blur-sm border-b border-border/50',
+                      // Below the column headers, when they show.
+                      listColumns.length > 0 && '@2xl:top-7',
+                    )}
+                  >
+                    {letter}
+                  </div>
+                  {contacts.map((c) => (
+                    <ContactListItem
+                      key={c.id}
+                      contact={c}
+                      selected={c.id === selectedId && showDetailPanel}
+                      isChecked={selectedIds.has(c.id)}
+                      isMultiSelect={isMultiSelect}
+                      subtitleField={contactSubtitleField}
+                      columns={listColumns}
+                      columnCtx={columnCtx}
+                      addressBooks={addressBooks}
+                      addressBookColor={addressBookById.get(c.addressBookId)?.color ?? null}
+                      onOpen={() => handleSelectContact(c)}
+                      onToggleSelect={(shift) => toggleSelect(c.id, shift)}
+                      onExport={() => exportContact(c)}
+                      onMove={(abId) =>
+                        moveMutation.mutate({ contact: c, data: c.data, newAbId: abId })
+                      }
+                      onDelete={() => setDeleteTarget(c)}
+                      onDragStart={() => startContactDrag(c)}
+                      onDragEnd={endDrag}
+                    />
+                  ))}
+                </div>
+              ))}
+            </div>
+            {!isLoadingContacts && groups.length > 1 && listOverflows && (
+              <AlphabetRail entries={rail} onJump={jumpToGroup} />
+            )}
           </div>
         </div>
 
@@ -1534,6 +1569,7 @@ function ColumnHeaders({
 
   return (
     <div
+      data-column-headers
       className="sticky top-0 z-20 hidden @2xl:flex h-7 items-center gap-3 px-3 text-xs font-medium text-muted-foreground bg-background border-b border-border"
       onDragLeave={(e) => {
         if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOver(null);
