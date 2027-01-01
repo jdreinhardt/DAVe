@@ -53,6 +53,7 @@ export const CONTACT_SUBTITLE_FIELDS = ['nickname', 'email', 'phone', 'organizat
 // stay visible longest as the list narrows.
 export const CONTACT_COLUMNS = [
   'email', 'phone', 'organization', 'title', 'nickname', 'city', 'birthday', 'addressBook',
+  'categories',
 ] as const;
 export const DEFAULT_CONTACT_COLUMNS = 'email,phone,organization';
 const CONTACT_COLUMN_ALT = CONTACT_COLUMNS.join('|');
@@ -213,6 +214,8 @@ export interface ContactJson {
   note: string;
   photo: string | null; // base64 data URI or external URL
   customFields: VCardCustomField[];
+  /** CATEGORIES, shown as tags. Stored lines are edited in place on save. */
+  categories: string[];
 }
 
 export interface Contact {

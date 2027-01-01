@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Tag } from 'lucide-react';
 import { cn } from '../lib/utils';
 
@@ -14,6 +14,19 @@ interface TagFilterButtonProps {
 export default function TagFilterButton({ allTags, selected, onChange }: TagFilterButtonProps) {
   const [open, setOpen] = useState(false);
   const allOptions = [NONE_TAG, ...allTags];
+
+  // Esc closes the panel, and only the panel: caught on window ahead of the page's own
+  // Esc, which would otherwise close the pane behind it and leave this open.
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.stopImmediatePropagation();
+      setOpen(false);
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [open]);
 
   function toggle(tag: string) {
     if (selected.includes(tag)) {
@@ -31,6 +44,8 @@ export default function TagFilterButton({ allTags, selected, onChange }: TagFilt
       <button
         onClick={() => setOpen((o) => !o)}
         title="Filter by tag"
+        aria-label="Filter by tag"
+        aria-expanded={open}
         className={cn(
           'flex h-7.75 items-center gap-1.5 text-sm rounded-md border px-2 py-1.5 transition-colors',
           selected.length > 0

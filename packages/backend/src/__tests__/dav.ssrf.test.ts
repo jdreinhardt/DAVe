@@ -57,7 +57,7 @@ const contact: ContactJson = {
   anniversary: null,
   note: '',
   photo: null,
-  customFields: [],
+  customFields: [], categories: [],
 };
 
 const task: TaskJson = {

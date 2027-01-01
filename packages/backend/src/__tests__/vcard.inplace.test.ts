@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import type { ContactJson } from '@dave/shared';
 import { parseVCard, serializeVCard } from '../lib/vcard.js';
 
 // A contact save edits the stored vCard in place: what ContactJson doesn't model
@@ -161,6 +162,82 @@ describe('editing a stored vCard in place', () => {
     const data = parseVCard(APPLE);
     const out = serializeVCard(data);
     expect(lines(out)).toContain('FN:Sam Lee');
-    expect(lines(out).some((x) => x.startsWith('CATEGORIES'))).toBe(false);
+    // Only what ContactJson models: the tags, but not an unmodeled IMPP.
+    expect(lines(out)).toContain('CATEGORIES:Friends,Climbing');
+    expect(lines(out).some((x) => x.startsWith('IMPP'))).toBe(false);
+  });
+});
+
+describe('contact tags (CATEGORIES)', () => {
+  const TAGGED = [
+    'BEGIN:VCARD',
+    'VERSION:4.0',
+    'UID:tags-1',
+    'FN:Tess Tag',
+    'N:Tag;Tess;;;',
+    'CATEGORIES;PID=1.1:Friends, Climbing\\, bouldering ,Friends',
+    'item1.CATEGORIES:Work',
+    'NOTE:hi',
+    'END:VCARD',
+  ].join('\r\n');
+
+  it('reads every CATEGORIES line, unescaped, trimmed and each tag once', () => {
+    expect(parseVCard(TAGGED).categories).toEqual(['Friends', 'Climbing, bouldering', 'Work']);
+    expect(parseVCard(APPLE).categories).toEqual(['Friends', 'Climbing']);
+  });
+
+  it('leaves the lines as stored when the tags are unchanged, in any order', () => {
+    const data = parseVCard(TAGGED);
+    const out = serializeVCard(
+      { ...data, note: 'changed', categories: [...data.categories].reverse() },
+      TAGGED,
+    );
+    const l = lines(out);
+    expect(l).toContain('CATEGORIES;PID=1.1:Friends, Climbing\\, bouldering ,Friends');
+    expect(l).toContain('item1.CATEGORIES:Work');
+  });
+
+  it('rewrites only a line that lost a tag, and drops a line left with none', () => {
+    const data = parseVCard(TAGGED);
+    const out = serializeVCard({ ...data, categories: ['Climbing, bouldering'] }, TAGGED);
+    const l = lines(out);
+    expect(l).toContain('CATEGORIES;PID=1.1:Climbing\\, bouldering');
+    expect(l.some((x) => /CATEGORIES:Work/.test(x))).toBe(false);
+    expect(l).toContain('NOTE:hi');
+  });
+
+  it('adds new tags to the first line kept, or to a new line', () => {
+    const data = parseVCard(TAGGED);
+    const out = serializeVCard({ ...data, categories: ['Work', 'Family'] }, TAGGED);
+    const l = lines(out);
+    expect(l.filter((x) => /CATEGORIES/.test(x))).toEqual(['item1.CATEGORIES:Work,Family']);
+
+    const plain = parseVCard(TAGGED.replace(/^.*CATEGORIES.*\r\n/gm, ''));
+    expect(plain.categories).toEqual([]);
+    const added = serializeVCard(
+      { ...plain, categories: ['A;B', 'C'] },
+      TAGGED.replace(/^.*CATEGORIES.*\r\n/gm, ''),
+    );
+    expect(lines(added)).toContain('CATEGORIES:A\\;B,C');
+  });
+
+  it('removes every line when all tags go', () => {
+    const out = serializeVCard({ ...parseVCard(TAGGED), categories: [] }, TAGGED);
+    expect(out).not.toMatch(/CATEGORIES/);
+  });
+
+  it('keeps the stored tags when a save leaves them out (an older client)', () => {
+    const older: Partial<ContactJson> = { ...parseVCard(TAGGED), note: 'changed' };
+    delete older.categories;
+    const out = serializeVCard(older as ContactJson, TAGGED);
+    expect(lines(out)).toContain('item1.CATEGORIES:Work');
+    expect(parseVCard(out).categories).toEqual(['Friends', 'Climbing, bouldering', 'Work']);
+  });
+
+  it('writes tags on a new contact, escaped', () => {
+    const data = { ...parseVCard(TAGGED), categories: [' Family ', 'A,B', 'Family', ''] };
+    const out = serializeVCard(data);
+    expect(lines(out)).toContain('CATEGORIES:Family,A\\,B');
+    expect(parseVCard(out).categories).toEqual(['Family', 'A,B']);
   });
 });

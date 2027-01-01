@@ -114,6 +114,7 @@ export function mergeContactData(
     addresses: mergeAddresses(),
     urls: mergeUrls(),
     customFields: mergeCustomFields(),
+    categories: [...new Set([...primary.categories, ...secondary.categories])],
   };
 }
 

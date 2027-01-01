@@ -1,13 +1,18 @@
-import { useState } from 'react';
+import { useId, useState } from 'react';
 
 export default function TagInput({
   value,
   onChange,
+  suggestions,
 }: {
   value: string[];
   onChange: (v: string[]) => void;
+  /** Tags already in use elsewhere, offered as the user types. */
+  suggestions?: string[];
 }) {
   const [input, setInput] = useState('');
+  const listId = useId();
+  const offered = suggestions?.filter((s) => !value.includes(s)) ?? [];
 
   const add = (raw: string) => {
     const tag = raw.trim();
@@ -27,6 +32,7 @@ export default function TagInput({
             <button
               type="button"
               onClick={() => onChange(value.filter((t) => t !== tag))}
+              aria-label={`Remove ${tag}`}
               className="hover:text-foreground leading-none"
             >
               ×
@@ -51,8 +57,16 @@ export default function TagInput({
           if (input.trim()) add(input);
         }}
         placeholder="Type and press Enter…"
+        list={offered.length ? listId : undefined}
         className="w-full text-sm bg-transparent outline-none placeholder:text-muted-foreground"
       />
+      {offered.length > 0 && (
+        <datalist id={listId}>
+          {offered.map((s) => (
+            <option key={s} value={s} />
+          ))}
+        </datalist>
+      )}
     </div>
   );
 }

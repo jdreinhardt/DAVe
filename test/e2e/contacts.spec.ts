@@ -134,6 +134,42 @@ test.describe('Contacts', () => {
     }
   });
 
+  test('tags a contact, and filters the list by a tag', async ({ page }) => {
+    const NAME = 'E2E Tagged';
+    const TAG = 'E2E Club';
+    await page.getByRole('button', { name: 'New contact', exact: true }).click();
+    await page.getByPlaceholder('First').fill('E2E');
+    await page.getByPlaceholder('Last').fill('Tagged');
+    const tags = page.getByPlaceholder('Type and press Enter…');
+    await tags.fill(TAG);
+    await tags.press('Enter');
+    await expect(page.getByRole('button', { name: `Remove ${TAG}` })).toBeVisible();
+    await page.getByRole('button', { name: 'Save' }).click();
+    await expect(page.getByRole('heading', { name: NAME })).toBeVisible();
+
+    try {
+      // A tag in the detail filters the list to it, and the count says so.
+      await page.getByTitle(`Show contacts tagged ${TAG}`).click();
+      await expect(page.getByText(`· Tagged ${TAG}`)).toBeVisible();
+      await expect(page.getByText('1 contact', { exact: true })).toBeVisible();
+      await expect(contactRow(page, NAME)).toBeVisible();
+      await page.getByRole('button', { name: 'Clear', exact: true }).click();
+      await expect(page.getByText(`· Tagged ${TAG}`)).not.toBeVisible();
+
+      // Esc closes the tag filter's panel, not the contact behind it.
+      await page.getByRole('button', { name: 'Filter by tag' }).click();
+      await expect(page.getByText('(No tags)')).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(page.getByText('(No tags)')).not.toBeVisible();
+      await expect(page.getByRole('heading', { name: NAME })).toBeVisible();
+    } finally {
+      await page.getByRole('heading', { name: NAME }).waitFor();
+      await page.getByRole('button', { name: 'Delete', exact: true }).first().click();
+      await page.getByRole('button', { name: 'Delete' }).last().click();
+      await expect(contactRow(page, NAME)).not.toBeVisible();
+    }
+  });
+
   test('shift-click selects a range, and Esc clears it', async ({ page }) => {
     // Last names that sort next to each other, so nothing else lands inside the range.
     const names = ['E2E RangeA', 'E2E RangeB', 'E2E RangeC'];

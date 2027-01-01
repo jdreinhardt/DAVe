@@ -136,6 +136,8 @@ export function columnValue(c: Contact, col: ContactColumn, ctx: ColumnContext):
       return c.data.birthday ? formatBirthday(c.data.birthday, ctx.locale) : '';
     case 'addressBook':
       return ctx.addressBookName(c.addressBookId);
+    case 'categories':
+      return c.data.categories.join(', ');
     default:
       return contactField(c, col);
   }
@@ -150,6 +152,7 @@ export const COLUMN_LABELS: Record<ContactColumn, string> = {
   city: 'City',
   birthday: 'Birthday',
   addressBook: 'Address book',
+  categories: 'Tags',
 };
 
 export const COLUMN_WIDTHS: Record<ContactColumn, string> = {
@@ -161,6 +164,7 @@ export const COLUMN_WIDTHS: Record<ContactColumn, string> = {
   city: 'w-32',
   birthday: 'w-28',
   addressBook: 'w-36',
+  categories: 'w-40',
 };
 
 // Container breakpoints at which the 1st, 2nd, … column appears; later ones need
@@ -174,6 +178,7 @@ export const COLUMN_BREAKPOINTS = [
   'hidden @7xl:block',
   'hidden @[88rem]:block',
   'hidden @[96rem]:block',
+  'hidden @[104rem]:block',
 ];
 
 /**

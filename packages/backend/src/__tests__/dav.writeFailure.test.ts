@@ -129,7 +129,7 @@ describe('a failed write', () => {
       anniversary: null,
       note: '',
       photo: null,
-      customFields: [],
+      customFields: [], categories: [],
     };
     await expect(
       updateContact(session, 'friends', 'c1', contact, '"e"', testConfig),

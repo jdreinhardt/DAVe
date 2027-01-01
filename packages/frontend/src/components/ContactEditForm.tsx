@@ -11,6 +11,7 @@ import type {
 import { cn } from '../lib/utils';
 import PhotoCropModal from './PhotoCropModal';
 import { DateInput } from './DatePicker';
+import TagInput from './TagInput';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -22,6 +23,8 @@ interface ContactEditFormProps {
   onSave: (data: ContactJson) => void;
   onCancel: () => void;
   saving: boolean;
+  /** Tags already in use, offered as the user types. */
+  tagSuggestions?: string[];
 }
 
 // ── Defaults ──────────────────────────────────────────────────────────────────
@@ -44,6 +47,7 @@ export function emptyContactJson(): ContactJson {
     note: '',
     photo: null,
     customFields: [],
+    categories: [],
   };
 }
 
@@ -61,6 +65,7 @@ export default function ContactEditForm({
   onSave,
   onCancel,
   saving,
+  tagSuggestions,
 }: ContactEditFormProps) {
   const [data, setData] = useState<ContactJson>(() => ({ ...initial }));
   const [cropSrc, setCropSrc] = useState<string | null>(null);
@@ -309,6 +314,15 @@ export default function ContactEditForm({
                 />
               </div>
             </div>
+          </FormSection>
+
+          {/* Tags (CATEGORIES) */}
+          <FormSection title="Tags">
+            <TagInput
+              value={data.categories}
+              onChange={(v) => set('categories', v)}
+              suggestions={tagSuggestions}
+            />
           </FormSection>
 
           {/* Phones */}

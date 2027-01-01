@@ -19,7 +19,7 @@ function base(): ContactJson {
     anniversary: null,
     note: '',
     photo: null,
-    customFields: [],
+    customFields: [], categories: [],
   };
 }
 

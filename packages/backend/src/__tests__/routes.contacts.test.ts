@@ -59,7 +59,7 @@ const STUB_CONTACT_RESULT = {
     fullName: 'Bob Smith',
     nickname: '', organization: '', title: '',
     phones: [], emails: [], addresses: [], urls: [],
-    birthday: null, anniversary: null, note: '', photo: null, customFields: [],
+    birthday: null, anniversary: null, note: '', photo: null, customFields: [], categories: [],
   },
 };
 

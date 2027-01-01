@@ -28,6 +28,8 @@ interface ContactDetailProps {
   onDelete: () => void;
   onExport: () => void;
   onClose: () => void;
+  /** Filters the list to a tag; without it the tags aren't buttons. */
+  onTagClick?: (tag: string) => void;
 }
 
 export default function ContactDetail({
@@ -37,6 +39,7 @@ export default function ContactDetail({
   onDelete,
   onExport,
   onClose,
+  onTagClick,
 }: ContactDetailProps) {
   const { data } = contact;
   const { mapService } = useSettings();
@@ -86,6 +89,30 @@ export default function ContactDetail({
           {role && <span>{role}</span>}
           {data.nickname && <span className="italic">&ldquo;{data.nickname}&rdquo;</span>}
         </div>
+        {data.categories.length > 0 && (
+          <div className="mt-2 flex flex-wrap gap-1">
+            {data.categories.map((tag) =>
+              onTagClick ? (
+                <button
+                  key={tag}
+                  type="button"
+                  onClick={() => onTagClick(tag)}
+                  title={`Show contacts tagged ${tag}`}
+                  className="px-1.5 py-0.5 rounded text-xs bg-muted text-muted-foreground hover:bg-primary/10 hover:text-primary transition-colors"
+                >
+                  {tag}
+                </button>
+              ) : (
+                <span
+                  key={tag}
+                  className="px-1.5 py-0.5 rounded text-xs bg-muted text-muted-foreground"
+                >
+                  {tag}
+                </span>
+              ),
+            )}
+          </div>
+        )}
       </div>
 
       <div className="flex-1 overflow-y-auto">

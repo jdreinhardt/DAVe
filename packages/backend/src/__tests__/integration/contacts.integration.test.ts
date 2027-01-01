@@ -30,7 +30,7 @@ function minimalContact(uid: string, given: string) {
     fullName: `${given} Test`,
     nickname: '', organization: '', title: '',
     phones: [], emails: [], addresses: [], urls: [],
-    birthday: null, anniversary: null, note: '', photo: null, customFields: [],
+    birthday: null, anniversary: null, note: '', photo: null, customFields: [], categories: [],
   };
 }
 
@@ -241,6 +241,59 @@ describe('contact round-trip fidelity', () => {
         url: `/api/addressbooks/${target.id}`,
         headers: { cookie },
       });
+    }
+  });
+
+  it('edits tags in place: only the line that changed is rewritten', async () => {
+    const uid = `tags-${Date.now()}`;
+    const vcf = [
+      'BEGIN:VCARD',
+      'VERSION:3.0',
+      `UID:${uid}`,
+      'FN:Tag Test',
+      'N:Test;Tag;;;',
+      'CATEGORIES:Friends,Climbing',
+      // Two lines, ungrouped: Radicale (vobject) refuses a grouped CATEGORIES.
+      'CATEGORIES:Work',
+      'X-KEPT:yes',
+      'END:VCARD',
+    ].join('\r\n');
+    const importRes = await app.inject({
+      method: 'POST',
+      url: `/api/addressbooks/${addressBookId}/import`,
+      headers: { cookie },
+      payload: { vcf },
+    });
+    expect(importRes.json().imported).toBe(1);
+    const contact = (await listed(addressBookId, uid))!;
+    try {
+      expect(contact.data.categories).toEqual(['Friends', 'Climbing', 'Work']);
+
+      const res = await app.inject({
+        method: 'PUT',
+        url: `/api/addressbooks/${addressBookId}/contacts/${contact.id}`,
+        headers: { cookie },
+        payload: {
+          data: { ...contact.data, categories: ['Friends', 'Work', 'Family'] },
+          etag: contact.etag,
+        },
+      });
+      expect(res.statusCode).toBe(200);
+      expect((res.json() as Contact).data.categories).toEqual(['Friends', 'Family', 'Work']);
+
+      const raw = await exportRaw(addressBookId, contact.id);
+      expect(raw).toMatch(/^CATEGORIES:Friends,Family\r?$/im);
+      expect(raw).toMatch(/^CATEGORIES:Work\r?$/im);
+      expect(raw).toMatch(/^X-KEPT:yes\r?$/im);
+    } finally {
+      const now = await listed(addressBookId, uid);
+      if (now) {
+        await app.inject({
+          method: 'DELETE',
+          url: `/api/addressbooks/${addressBookId}/contacts/${now.id}?etag=${encodeURIComponent(now.etag)}`,
+          headers: { cookie },
+        });
+      }
     }
   });
 });

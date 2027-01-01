@@ -52,6 +52,7 @@ import type {
   Op as BulkEditOp,
 } from '../components/BulkEditModal';
 import MergeContactsModal, { mergeContactData } from '../components/MergeContactsModal';
+import TagFilterButton, { NONE_TAG } from '../components/TagFilterButton';
 import { Toast, useToast } from '../components/Toast';
 import {
   FLOATING_Z,
@@ -107,7 +108,22 @@ function matchesSearch(c: Contact, term: string): boolean {
     data.organization.toLowerCase().includes(t) ||
     data.emails.some((e) => e.value.toLowerCase().includes(t)) ||
     data.phones.some((p) => p.value.includes(t)) ||
-    data.note.toLowerCase().includes(t)
+    data.note.toLowerCase().includes(t) ||
+    data.categories.some((c) => c.toLowerCase().includes(t))
+  );
+}
+
+/** Whether a contact passes the tag filter: any chosen tag, or none for NONE_TAG. */
+function matchesTags(c: Contact, tags: string[]): boolean {
+  const { categories } = c.data;
+  return tags.some((t) => (t === NONE_TAG ? categories.length === 0 : categories.includes(t)));
+}
+
+/** The tags every contact has, in the first one's order. */
+function sharedTags(contacts: Contact[]): string[] {
+  const [first, ...rest] = contacts;
+  return (first?.data.categories ?? []).filter((t) =>
+    rest.every((c) => c.data.categories.includes(t)),
   );
 }
 
@@ -147,6 +163,11 @@ export default function ContactsPage() {
   // Where a shift-click range starts: the contact last checked or opened.
   const selectionAnchorRef = useRef<string | null>(null);
   const [search, setSearch] = useState('');
+  // Tags to show (any of them); empty shows everything. Kept per device, as in Notes.
+  const [tagFilter, setTagFilter] = useState<string[]>(() => {
+    const v = loadPref<unknown>('contacts.tags', []);
+    return Array.isArray(v) ? v.filter((t): t is string => typeof t === 'string') : [];
+  });
   const [viewMenuOpen, setViewMenuOpen] = useState(false);
   const viewMenuButtonRef = useRef<HTMLButtonElement>(null);
   // The address book picked in the menu, read when the file picker returns.
@@ -189,6 +210,7 @@ export default function ContactsPage() {
   const [multiWidth, setMultiWidth] = useState<number>(() => loadPref('contacts.panelWidth', 440));
   useEffect(() => savePref('contacts.detailWidth', detailWidth), [detailWidth]);
   useEffect(() => savePref('contacts.panelWidth', multiWidth), [multiWidth]);
+  useEffect(() => savePref('contacts.tags', tagFilter), [tagFilter]);
 
   const startResize = useCallback(
     (e: React.MouseEvent, width: number, setWidth: (w: number) => void) => {
@@ -246,11 +268,21 @@ export default function ContactsPage() {
     [contactQueries, contactSort],
   );
 
+  // Every tag in use, for the filter and as suggestions while typing one.
+  const allTags = useMemo(
+    () =>
+      [...new Set(allContacts.flatMap((c) => c.data.categories))].sort((a, b) =>
+        a.localeCompare(b, undefined, { sensitivity: 'base' }),
+      ),
+    [allContacts],
+  );
+
   const filtered = useMemo(() => {
     let result = allContacts.filter((c) => !hiddenAddressBooks.has(c.addressBookId));
+    if (tagFilter.length) result = result.filter((c) => matchesTags(c, tagFilter));
     if (search.trim()) result = result.filter((c) => matchesSearch(c, search.trim()));
     return result;
-  }, [allContacts, search, hiddenAddressBooks]);
+  }, [allContacts, search, tagFilter, hiddenAddressBooks]);
 
   const groups = useMemo(
     () => groupContacts(filtered, contactSort.sortBy),
@@ -576,11 +608,15 @@ export default function ContactsPage() {
   const bulkEditMutation = useMutation({
     mutationFn: ({ contacts, config }: { contacts: Contact[]; config: BulkEditConfig }) =>
       Promise.allSettled(
-        contacts.map((contact) => {
+        contacts.flatMap((contact) => {
           const newData = applyBulkEdit(contact.data, config);
-          return updateContact(contact.addressBookId, contact.id, newData, contact.etag).then(
-            (result) => ({ result, contact }),
-          );
+          // Removing a tag a contact doesn't have, say: nothing to write.
+          if (JSON.stringify(newData) === JSON.stringify(contact.data)) return [];
+          return [
+            updateContact(contact.addressBookId, contact.id, newData, contact.etag).then(
+              (result) => ({ result, contact }),
+            ),
+          ];
         }),
       ),
     onSuccess: (results) => {
@@ -594,7 +630,8 @@ export default function ContactsPage() {
       }
       const ok = results.filter((r) => r.status === 'fulfilled').length;
       setBulkEdit(null);
-      showToast(`Updated ${ok} contact${ok !== 1 ? 's' : ''}${bulkFailureNote(results)}`);
+      if (results.length === 0) showToast('Nothing to change');
+      else showToast(`Updated ${ok} contact${ok !== 1 ? 's' : ''}${bulkFailureNote(results)}`);
     },
     onError: () => {
       setBulkEdit(null);
@@ -745,6 +782,7 @@ export default function ContactsPage() {
               }}
               onCancel={closePanel}
               saving={createMutation.isPending}
+              tagSuggestions={allTags}
             />
           </div>
         </>
@@ -772,6 +810,7 @@ export default function ContactsPage() {
               }}
               onCancel={() => setPanel({ mode: 'detail', contact: panel.contact })}
               saving={updateMutation.isPending || moveMutation.isPending}
+              tagSuggestions={allTags}
             />
           </div>
         </>
@@ -785,6 +824,7 @@ export default function ContactsPage() {
           onDelete={() => setDeleteTarget(selectedContact)}
           onExport={() => exportContact(selectedContact)}
           onClose={closePanel}
+          onTagClick={(tag) => setTagFilter([tag])}
         />
       )}
     </>
@@ -804,6 +844,7 @@ export default function ContactsPage() {
       onMove={(abId) => bulkMoveMutation.mutate({ contacts: selectedContacts, newAbId: abId })}
       onDelete={() => setShowBulkDelete(true)}
       onEdit={(field, op) => setBulkEdit({ field: field ?? 'organization', op })}
+      onTagClick={(tag) => setTagFilter([tag])}
       onClear={(field) =>
         bulkEditMutation.mutate({ contacts: selectedContacts, config: { field, op: 'clear' } })
       }
@@ -874,6 +915,7 @@ export default function ContactsPage() {
               ))}
             </select>
             <SortDirButton sort={contactSort} onChange={updateContactSort} />
+            <TagFilterButton allTags={allTags} selected={tagFilter} onChange={setTagFilter} />
           </div>
 
           <div className="md:ml-auto">
@@ -896,6 +938,9 @@ export default function ContactsPage() {
                 showColumns={!isMobile}
                 sort={contactSort}
                 onSort={updateContactSort}
+                tags={allTags}
+                tagFilter={tagFilter}
+                onTagFilter={setTagFilter}
                 columns={contactColumns}
                 onColumns={updateContactColumns}
                 subtitleField={contactSubtitleField}
@@ -951,8 +996,25 @@ export default function ContactsPage() {
                 </button>
               </div>
             ) : (
-              <div className="px-3 py-1.5 text-xs text-muted-foreground border-b border-border shrink-0">
-                {filtered.length} {filtered.length === 1 ? 'contact' : 'contacts'}
+              <div className="flex items-center gap-2 px-3 py-1.5 text-xs text-muted-foreground border-b border-border shrink-0">
+                <span className="shrink-0">
+                  {filtered.length} {filtered.length === 1 ? 'contact' : 'contacts'}
+                </span>
+                {/* Says why the list is short, wherever the filter was set. */}
+                {tagFilter.length > 0 && (
+                  <>
+                    <span className="truncate">
+                      · Tagged{' '}
+                      {tagFilter.map((t) => (t === NONE_TAG ? '(no tags)' : t)).join(' or ')}
+                    </span>
+                    <button
+                      onClick={() => setTagFilter([])}
+                      className="shrink-0 text-primary hover:underline"
+                    >
+                      Clear
+                    </button>
+                  </>
+                )}
               </div>
             ))}
 
@@ -972,7 +1034,9 @@ export default function ContactsPage() {
               <div className="flex flex-col items-center justify-center h-full gap-2 text-muted-foreground px-4 text-center">
                 <UserRound className="h-8 w-8 opacity-40" />
                 <p className="text-sm">
-                  {search ? 'No matching contacts.' : 'No contacts yet. Create your first one.'}
+                  {search || tagFilter.length
+                    ? 'No matching contacts.'
+                    : 'No contacts yet. Create your first one.'}
                 </p>
               </div>
             )}
@@ -1075,6 +1139,7 @@ export default function ContactsPage() {
           onApply={(config) => bulkEditMutation.mutate({ contacts: selectedContacts, config })}
           onCancel={() => setBulkEdit(null)}
           applying={bulkEditMutation.isPending}
+          tagSuggestions={allTags}
         />
       )}
 
@@ -1606,6 +1671,9 @@ function ViewMenu({
   showColumns,
   sort,
   onSort,
+  tags,
+  tagFilter,
+  onTagFilter,
   columns,
   onColumns,
   subtitleField,
@@ -1621,6 +1689,9 @@ function ViewMenu({
   showColumns: boolean;
   sort: ContactSortSettings;
   onSort: (s: ContactSortSettings) => void;
+  tags: string[];
+  tagFilter: string[];
+  onTagFilter: (tags: string[]) => void;
   columns: ContactColumn[];
   onColumns: (c: ContactColumn[]) => void;
   subtitleField: ContactSubtitleField;
@@ -1692,6 +1763,31 @@ function ViewMenu({
             </CheckItem>
           ))}
           <MenuDivider />
+          {/* The toolbar's tag filter, which has no room on a phone. */}
+          {(tags.length > 0 || tagFilter.length > 0) && (
+            <>
+              <MenuHeading>Show tags</MenuHeading>
+              <div className="max-h-48 overflow-y-auto">
+                {[NONE_TAG, ...tags].map((tag) => {
+                  const on = tagFilter.includes(tag);
+                  return (
+                    <div key={tag} className="flex">
+                      <CheckItem
+                        role="menuitemcheckbox"
+                        checked={on}
+                        onClick={() =>
+                          onTagFilter(on ? tagFilter.filter((t) => t !== tag) : [...tagFilter, tag])
+                        }
+                      >
+                        {tag === NONE_TAG ? <span className="italic">(No tags)</span> : tag}
+                      </CheckItem>
+                    </div>
+                  );
+                })}
+              </div>
+              <MenuDivider />
+            </>
+          )}
         </>
       )}
 
@@ -1875,6 +1971,7 @@ function MultiContactPanel({
   onMerge,
   onClickContact,
   onBack,
+  onTagClick,
 }: {
   contacts: Contact[];
   addressBooks: AddressBook[];
@@ -1890,6 +1987,7 @@ function MultiContactPanel({
   onMerge: () => void;
   onClickContact: (c: Contact) => void;
   onBack: () => void;
+  onTagClick: (tag: string) => void;
 }) {
   const [moveOpen, setMoveOpen] = useState(false);
   const moveButtonRef = useRef<HTMLButtonElement>(null);
@@ -1898,6 +1996,8 @@ function MultiContactPanel({
   const { contactSubtitleField } = useSettings();
   const bookIds = new Set(contacts.map((c) => c.addressBookId));
   const sharedBook = bookIds.size === 1 ? abById.get([...bookIds][0]!) : undefined;
+  const tags = sharedTags(contacts);
+  const anyTags = contacts.some((c) => c.data.categories.length > 0);
 
   return (
     <div className="bg-card flex flex-col overflow-hidden flex-1 min-w-0 border-l border-border">
@@ -2025,6 +2125,49 @@ function MultiContactPanel({
             </SharedRow>
           );
         })}
+        <SharedRow
+          label="Tags"
+          actions={
+            <>
+              <button
+                onClick={() => onEdit('categories', 'add')}
+                disabled={busy}
+                className="text-xs text-primary hover:underline disabled:opacity-50"
+              >
+                Add
+              </button>
+              {anyTags && (
+                <button
+                  onClick={() => onEdit('categories', 'remove')}
+                  disabled={busy}
+                  className="text-xs text-muted-foreground hover:text-foreground disabled:opacity-50"
+                >
+                  Remove
+                </button>
+              )}
+            </>
+          }
+        >
+          {tags.length ? (
+            <span className="flex flex-wrap gap-1 min-w-0">
+              {tags.map((t) => (
+                <button
+                  key={t}
+                  type="button"
+                  onClick={() => onTagClick(t)}
+                  title={`Show contacts tagged ${t}`}
+                  className="px-1.5 py-0.5 rounded text-xs bg-muted text-muted-foreground hover:bg-primary/10 hover:text-primary transition-colors"
+                >
+                  {t}
+                </button>
+              ))}
+            </span>
+          ) : (
+            <span className="text-xs text-muted-foreground/60 italic">
+              {anyTags ? 'None shared' : 'None'}
+            </span>
+          )}
+        </SharedRow>
       </div>
 
       {/* Selected contact cards */}

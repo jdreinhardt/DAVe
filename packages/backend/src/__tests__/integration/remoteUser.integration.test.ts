@@ -56,7 +56,7 @@ function minimalContact(uid: string, given: string) {
     fullName: `${given} Remote`,
     nickname: '', organization: '', title: '',
     phones: [], emails: [], addresses: [], urls: [],
-    birthday: null, anniversary: null, note: '', photo: null, customFields: [],
+    birthday: null, anniversary: null, note: '', photo: null, customFields: [], categories: [],
   };
 }
 

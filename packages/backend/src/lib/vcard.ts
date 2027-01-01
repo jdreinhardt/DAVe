@@ -77,6 +77,24 @@ function splitStructured(value: string): string[] {
   return parts;
 }
 
+/** A CATEGORIES value: its comma-separated text values, unescaped and trimmed. */
+function splitCategories(value: string): string[] {
+  const parts: string[] = [];
+  let cur = '';
+  for (let i = 0; i < value.length; i++) {
+    if (value[i] === '\\' && i + 1 < value.length) {
+      cur += value[i]! + value[++i]!;
+    } else if (value[i] === ',') {
+      parts.push(cur);
+      cur = '';
+    } else {
+      cur += value[i];
+    }
+  }
+  parts.push(cur);
+  return parts.map((p) => unescapeValue(p).trim()).filter(Boolean);
+}
+
 function unescapeValue(s: string): string {
   return s
     .replace(/\\n/gi, '\n')
@@ -153,7 +171,7 @@ function emptyContact(): ContactJson {
     name: { prefix: '', given: '', middle: '', family: '', suffix: '' },
     fullName: '', nickname: '', organization: '', title: '',
     phones: [], emails: [], addresses: [], urls: [],
-    birthday: null, anniversary: null, note: '', photo: null, customFields: [],
+    birthday: null, anniversary: null, note: '', photo: null, customFields: [], categories: [],
   };
 }
 
@@ -279,6 +297,9 @@ export function parseVCard(raw: string): ContactJson {
   const photoProp = get('PHOTO')[0];
   const photo     = photoProp ? parsePhoto(photoProp.value, photoProp.parameters) : null;
 
+  // Every CATEGORIES line (a card may carry several), each value once.
+  const categories = [...new Set(get('CATEGORIES').flatMap((p) => splitCategories(p.value)))];
+
   // Custom fields: any property not in STANDARD_PROPS
   const customFields: VCardCustomField[] = (parsed.parsedVcard as PropEntry[])
     .filter((p) => !STANDARD_PROPS.has(p.property.toUpperCase()))
@@ -294,6 +315,7 @@ export function parseVCard(raw: string): ContactJson {
   return {
     uid, version, name, fullName, nickname, organization, title,
     phones, emails, addresses, urls, birthday, anniversary, note, photo, customFields,
+    categories,
   };
 }
 
@@ -309,6 +331,11 @@ function foldLine(line: string): string {
     i += 74;
   }
   return parts.join('\r\n');
+}
+
+/** Tags as sent: trimmed, without blanks or repeats. */
+function cleanCategories(categories: string[] | undefined): string[] {
+  return [...new Set((categories ?? []).map((c) => c.trim()).filter(Boolean))];
 }
 
 function escapeText(s: string): string {
@@ -416,6 +443,9 @@ export function serializeVCard(data: ContactJson, stored?: string): string {
   if (ann) lines.push(`ANNIVERSARY:${ann}`);
 
   if (data.note) lines.push(`NOTE:${escapeText(data.note)}`);
+
+  const categories = cleanCategories(data.categories);
+  if (categories.length) lines.push(`CATEGORIES:${categories.map(escapeText).join(',')}`);
 
   const photo = data.photo ? photoParts(data.photo, data.version) : null;
   if (photo) lines.push(formatLine('', 'PHOTO', photo.params, photo.value));
@@ -564,6 +594,39 @@ function editVCard(stored: string, data: ContactJson): string | null {
   {
     const photo = data.photo ? photoParts(data.photo, version) : null;
     scalar('PHOTO', data.photo !== old.photo, photo?.value ?? null, photo?.params);
+  }
+  // CATEGORIES may be spread over several lines. Each keeps the tags still wanted and
+  // is rewritten only if it lost some; one left with none goes. New tags join the
+  // first line kept, or a new one. Absent (a client that predates tags) keeps them all.
+  if (data.categories !== undefined) {
+    const want = cleanCategories(data.categories);
+    const wanted = new Set(want);
+    const placed = new Set<string>();
+    const kept: { i: number; values: string[]; changed: boolean }[] = [];
+    for (const i of indicesOf((e) => e.property === 'CATEGORIES')) {
+      const values = splitCategories(entries[i]!.value);
+      const keep = values.filter((v) => wanted.has(v) && !placed.has(v));
+      keep.forEach((v) => placed.add(v));
+      if (keep.length) kept.push({ i, values: keep, changed: keep.length !== values.length });
+      else remove(i);
+    }
+    const added = want.filter((c) => !placed.has(c));
+    if (added.length && kept[0]) {
+      kept[0].values.push(...added);
+      kept[0].changed = true;
+    } else if (added.length) {
+      add('CATEGORIES', formatLine('', 'CATEGORIES', {}, added.map(escapeText).join(',')));
+    }
+    for (const { i, values, changed } of kept) {
+      if (!changed) continue;
+      const e = entries[i]!;
+      slots[i]!.line = formatLine(
+        e.group,
+        'CATEGORIES',
+        without(e.parameters, VALUE_BOUND_PARAMS),
+        values.map(escapeText).join(','),
+      );
+    }
   }
 
   /**

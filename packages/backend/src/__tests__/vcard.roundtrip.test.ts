@@ -24,7 +24,7 @@ describe('vCard round-trip identity', () => {
       anniversary: null,
       note: '',
       photo: null,
-      customFields: [],
+      customFields: [], categories: [],
     };
     const rt = roundtrip(original);
     expect(rt.uid).toBe(original.uid);
@@ -58,7 +58,7 @@ describe('vCard round-trip identity', () => {
       anniversary: '2005-09-15',
       note: 'Works late\nPrefers email',
       photo: null,
-      customFields: [],
+      customFields: [], categories: [],
     };
     const rt = roundtrip(original);
 
@@ -94,7 +94,7 @@ describe('vCard round-trip identity', () => {
       anniversary: null,
       note: '',
       photo: 'data:image/jpeg;base64,/9j/AAAABBBBCCCC',
-      customFields: [],
+      customFields: [], categories: [],
     };
     const rt = roundtrip(original);
     expect(rt.photo).toBe(original.photo);
@@ -121,6 +121,7 @@ describe('vCard round-trip identity', () => {
         { property: 'X-SIGNAL', value: '+15559999', parameters: {} },
         { property: 'X-MASTODON', value: '@uma@mastodon.social', parameters: { TYPE: 'url' } },
       ],
+      categories: [],
     };
     const rt = roundtrip(original);
     const signal = rt.customFields.find((f) => f.property === 'X-SIGNAL');
@@ -140,7 +141,7 @@ describe('vCard round-trip identity', () => {
       phones: [], emails: [], addresses: [], urls: [],
       birthday: '--0315',
       anniversary: null,
-      note: '', photo: null, customFields: [],
+      note: '', photo: null, customFields: [], categories: [],
     };
     expect(roundtrip(original).birthday).toBe('--0315');
   });

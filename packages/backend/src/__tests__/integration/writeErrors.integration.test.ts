@@ -77,7 +77,7 @@ describe('a write into a collection that no longer exists', () => {
           anniversary: null,
           note: '',
           photo: null,
-          customFields: [],
+          customFields: [], categories: [],
         } satisfies ContactJson,
       },
     });
