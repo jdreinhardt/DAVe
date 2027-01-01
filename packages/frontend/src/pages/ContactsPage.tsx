@@ -73,11 +73,14 @@ import {
   contactField,
   displayName,
   groupContacts,
+  highlightParts,
   moveColumn,
   railEntries,
+  searchContact,
+  searchTerms,
   sortContacts,
 } from '../lib/contactList';
-import type { ColumnContext } from '../lib/contactList';
+import type { ColumnContext, SearchField, SearchHit } from '../lib/contactList';
 
 // ── localStorage helpers ──────────────────────────────────────────────────────
 
@@ -99,21 +102,6 @@ function savePref(key: string, value: unknown): void {
 }
 
 // ── Search ────────────────────────────────────────────────────────────────────
-
-function matchesSearch(c: Contact, term: string): boolean {
-  const t = term.toLowerCase();
-  const { data } = c;
-  return (
-    data.fullName.toLowerCase().includes(t) ||
-    data.name.family.toLowerCase().includes(t) ||
-    data.name.given.toLowerCase().includes(t) ||
-    data.organization.toLowerCase().includes(t) ||
-    data.emails.some((e) => e.value.toLowerCase().includes(t)) ||
-    data.phones.some((p) => p.value.includes(t)) ||
-    data.note.toLowerCase().includes(t) ||
-    data.categories.some((c) => c.toLowerCase().includes(t))
-  );
-}
 
 /** Whether a contact passes the tag filter: any chosen tag, or none for NONE_TAG. */
 function matchesTags(c: Contact, tags: string[]): boolean {
@@ -279,12 +267,24 @@ export default function ContactsPage() {
     [allContacts],
   );
 
-  const filtered = useMemo(() => {
+  const terms = useMemo(() => searchTerms(search), [search]);
+  // Search hits by contact: which field matched, for rows where it isn't on show.
+  const { filtered, hits } = useMemo(() => {
     let result = allContacts.filter((c) => !hiddenAddressBooks.has(c.addressBookId));
     if (tagFilter.length) result = result.filter((c) => matchesTags(c, tagFilter));
-    if (search.trim()) result = result.filter((c) => matchesSearch(c, search.trim()));
-    return result;
-  }, [allContacts, search, tagFilter, hiddenAddressBooks]);
+    const hits = new Map<string, SearchHit>();
+    if (terms.length) {
+      // The name, and the subtitle under it, already show their match.
+      const shown = new Set<SearchField>(['name']);
+      if (contactSubtitleField) shown.add(contactSubtitleField);
+      result = result.filter((c) => {
+        const hit = searchContact(c, terms, shown);
+        if (hit) hits.set(c.id, hit);
+        return !!hit;
+      });
+    }
+    return { filtered: result, hits };
+  }, [allContacts, terms, tagFilter, hiddenAddressBooks, contactSubtitleField]);
 
   const groups = useMemo(
     () => groupContacts(filtered, contactSort.sortBy),
@@ -768,13 +768,14 @@ export default function ContactsPage() {
     if (!dialogOpen) handleNewContact();
   });
 
-  // Esc steps back one level: selection → cleared, edit → detail, detail → closed.
-  // An open dialog handles its own Esc.
+  // Esc steps back one level: a search being typed → cleared, selection → cleared,
+  // edit → detail, detail → closed. An open dialog handles its own Esc.
   useHotkey(
     'Escape',
     () => {
       if (dialogOpen) return;
-      if (isMultiSelect) clearSelection();
+      if (search && document.activeElement === searchRef.current) setSearch('');
+      else if (isMultiSelect) clearSelection();
       else if (panel.mode === 'edit') setPanel({ mode: 'detail', contact: panel.contact });
       else if (panel.mode !== 'empty') closePanel();
     },
@@ -1093,6 +1094,8 @@ export default function ContactsPage() {
                       subtitleField={contactSubtitleField}
                       columns={listColumns}
                       columnCtx={columnCtx}
+                      terms={terms}
+                      hit={hits.get(c.id)}
                       addressBooks={addressBooks}
                       addressBookColor={addressBookById.get(c.addressBookId)?.color ?? null}
                       onOpen={() => handleSelectContact(c)}
@@ -1204,6 +1207,8 @@ function ContactListItem({
   subtitleField,
   columns,
   columnCtx,
+  terms,
+  hit,
   addressBooks,
   addressBookColor,
   onOpen,
@@ -1221,6 +1226,8 @@ function ContactListItem({
   subtitleField: ContactSubtitleField;
   columns: ContactColumn[];
   columnCtx: ColumnContext;
+  terms: string[];
+  hit?: SearchHit;
   addressBooks: AddressBook[];
   addressBookColor: string | null;
   onOpen: () => void;
@@ -1234,6 +1241,7 @@ function ContactListItem({
   const [menu, setMenu] = useState<'closed' | 'main' | 'move'>('closed');
   const actionsRef = useRef<HTMLButtonElement>(null);
   const subtitle = contactField(contact, subtitleField);
+  const hitColumn = hit?.field ? columns.indexOf(SEARCH_COLUMN[hit.field] as ContactColumn) : -1;
 
   // Shift-click, or any click while selecting, checks the row, as in Notes and Tasks.
   const activate = (shift: boolean) => {
@@ -1305,9 +1313,26 @@ function ContactListItem({
             selected && !isChecked ? 'text-primary' : 'text-foreground',
           )}
         >
-          {displayName(contact)}
+          <Highlight text={displayName(contact)} terms={terms} />
         </p>
-        {subtitle && <p className="text-xs text-muted-foreground truncate">{subtitle}</p>}
+        {subtitle && (
+          <p className="text-xs text-muted-foreground truncate">
+            <Highlight text={subtitle} terms={terms} />
+          </p>
+        )}
+        {/* Where a search matched, when the row doesn't show that field: hidden
+            from the width at which the field's own column appears. */}
+        {hit?.text && (
+          <p
+            className={cn(
+              'text-xs text-muted-foreground truncate',
+              hitColumn >= 0 && COLUMN_HIDE_FROM[hitColumn],
+            )}
+          >
+            <span className="text-muted-foreground/70">{hit.label}: </span>
+            <Highlight text={hit.text} terms={terms} />
+          </p>
+        )}
       </div>
 
       {columns.map((col, i) => (
@@ -1319,7 +1344,7 @@ function ContactListItem({
             COLUMN_BREAKPOINTS[i],
           )}
         >
-          {columnValue(contact, col, columnCtx)}
+          <Highlight text={columnValue(contact, col, columnCtx)} terms={terms} />
         </p>
       ))}
 
@@ -1519,6 +1544,50 @@ function AddressBookMenu({
         </button>
       ))}
     </PopoverMenu>
+  );
+}
+
+/** The list column that shows a search field, if one does. */
+const SEARCH_COLUMN: Partial<Record<SearchField, ContactColumn>> = {
+  nickname: 'nickname',
+  organization: 'organization',
+  title: 'title',
+  email: 'email',
+  phone: 'phone',
+  tags: 'categories',
+};
+
+// Hides a row's "matched" line from the width at which the nth column appears
+// (COLUMN_BREAKPOINTS), where that column shows the match itself.
+const COLUMN_HIDE_FROM = [
+  '@2xl:hidden',
+  '@3xl:hidden',
+  '@4xl:hidden',
+  '@5xl:hidden',
+  '@6xl:hidden',
+  '@7xl:hidden',
+  '@[88rem]:hidden',
+  '@[96rem]:hidden',
+  '@[104rem]:hidden',
+];
+
+/** `text` with the search's words marked. */
+function Highlight({ text, terms }: { text: string; terms: string[] }) {
+  if (!terms.length || !text) return <>{text}</>;
+  return (
+    <>
+      {highlightParts(text, terms).map((part, i) =>
+        part.match ? (
+          // Index key: the parts are derived from the text and never reorder.
+          // eslint-disable-next-line @eslint-react/no-array-index-key
+          <mark key={i} className="rounded-[2px] bg-amber-200/70 text-inherit dark:bg-amber-400/30">
+            {part.text}
+          </mark>
+        ) : (
+          part.text
+        ),
+      )}
+    </>
   );
 }
 

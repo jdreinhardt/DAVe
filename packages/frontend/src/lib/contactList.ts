@@ -246,3 +246,150 @@ export function railEntries(groups: [string, Contact[]][], sortDir: SortDir): Ra
   }
   return entries;
 }
+
+// ── Search ────────────────────────────────────────────────────────────────────
+
+/** Folded for matching: no case, no accents ("Émile" → "emile"). */
+function fold(s: string): string {
+  return stripAccents(s).toLocaleLowerCase();
+}
+
+const digitsOf = (s: string) => s.replace(/\D/g, '');
+
+/** A field search looks in, with the words shown in the row's "matched" line. */
+export type SearchField =
+  | 'name'
+  | 'nickname'
+  | 'organization'
+  | 'title'
+  | 'email'
+  | 'phone'
+  | 'address'
+  | 'url'
+  | 'tags'
+  | 'note';
+
+const SEARCH_LABELS: Record<SearchField, string> = {
+  name: 'Name',
+  nickname: 'Nickname',
+  organization: 'Organization',
+  title: 'Title',
+  email: 'Email',
+  phone: 'Phone',
+  address: 'Address',
+  url: 'Website',
+  tags: 'Tags',
+  note: 'Note',
+};
+
+function searchValues(c: Contact): [SearchField, string[]][] {
+  const d = c.data;
+  const n = d.name;
+  return [
+    ['name', [d.fullName, n.prefix, n.given, n.middle, n.family, n.suffix]],
+    ['nickname', [d.nickname]],
+    ['organization', [d.organization]],
+    ['title', [d.title]],
+    ['email', d.emails.map((e) => e.value)],
+    ['phone', d.phones.map((p) => p.value)],
+    [
+      'address',
+      d.addresses.map((a) =>
+        [a.street, a.city, a.region, a.postalCode, a.country].filter(Boolean).join(', '),
+      ),
+    ],
+    ['url', d.urls],
+    ['tags', d.categories],
+    ['note', [d.note]],
+  ];
+}
+
+/** The search's words, each folded; empty for a blank query. */
+export function searchTerms(query: string): string[] {
+  return query.trim().split(/\s+/).filter(Boolean).map(fold);
+}
+
+function valueMatches(field: SearchField, value: string, term: string): boolean {
+  if (!value) return false;
+  if (fold(value).includes(term)) return true;
+  // Phone numbers match on their digits, however either side is punctuated.
+  const digits = digitsOf(term);
+  return field === 'phone' && digits.length >= 3 && digits === term.replace(/[\s()+.-]/g, '')
+    ? digitsOf(value).includes(digits)
+    : false;
+}
+
+export interface SearchHit {
+  /** The first field that matched, other than those listed as shown, for the row. */
+  field?: SearchField;
+  label?: string;
+  text?: string;
+}
+
+/**
+ * Whether a contact matches every word of the search, each in any field. On a match,
+ * the first field that matched which the row doesn't already show (`shown`), with the
+ * text to show from it: a note is cut to the part around the match.
+ */
+export function searchContact(
+  c: Contact,
+  terms: string[],
+  shown: ReadonlySet<SearchField> = new Set(),
+): SearchHit | null {
+  const values = searchValues(c);
+  let hit: SearchHit | undefined;
+  for (const term of terms) {
+    let found = false;
+    for (const [field, vals] of values) {
+      const value = vals.find((v) => valueMatches(field, v, term));
+      if (value === undefined) continue;
+      found = true;
+      if (!hit && !shown.has(field)) {
+        hit = { field, label: SEARCH_LABELS[field], text: excerpt(value, term) };
+      }
+    }
+    if (!found) return null;
+  }
+  return hit ?? {};
+}
+
+/** One line of `value` around the first match of `term` (folded), for a long note. */
+function excerpt(value: string, term: string, around = 40): string {
+  const line = value.replace(/\s+/g, ' ').trim();
+  const at = fold(line).indexOf(term);
+  if (at < 0 || line.length <= around * 2) return line;
+  const start = Math.max(0, at - around);
+  const end = Math.min(line.length, at + term.length + around);
+  return `${start > 0 ? '…' : ''}${line.slice(start, end)}${end < line.length ? '…' : ''}`;
+}
+
+/**
+ * `text` cut into plain and matching parts, for highlighting. Matches are found on
+ * the folded text and mapped back, so "emile" marks the "Émile" as written.
+ */
+export function highlightParts(text: string, terms: string[]): { text: string; match: boolean }[] {
+  if (!text || !terms.length) return [{ text, match: false }];
+  // Fold character by character, remembering where each folded one came from.
+  const chars = [...text];
+  let folded = '';
+  const from: number[] = [];
+  chars.forEach((ch, i) => {
+    for (const f of fold(ch)) {
+      folded += f;
+      from.push(i);
+    }
+  });
+  const marked = new Array<boolean>(chars.length).fill(false);
+  for (const term of terms) {
+    for (let i = folded.indexOf(term); i >= 0 && term; i = folded.indexOf(term, i + 1)) {
+      for (let j = i; j < i + term.length; j++) marked[from[j]!] = true;
+    }
+  }
+  const parts: { text: string; match: boolean }[] = [];
+  chars.forEach((ch, i) => {
+    const last = parts.at(-1);
+    if (last && last.match === marked[i]) last.text += ch;
+    else parts.push({ text: ch, match: marked[i]! });
+  });
+  return parts;
+}

@@ -228,6 +228,58 @@ test.describe('Contacts', () => {
     }
   });
 
+  test('search looks in more fields, and shows where it matched', async ({ page }) => {
+    const NAME = 'E2E Séarch';
+    const vcf = [
+      'BEGIN:VCARD',
+      'VERSION:3.0',
+      'UID:e2e-search-1',
+      `FN:${NAME}`,
+      'N:Séarch;E2E;;;',
+      'TEL:+1 (555) 010-4242',
+      'ADR;TYPE=HOME:;;1 Quayside;Zanzibarville;;;',
+      'END:VCARD',
+    ].join('\r\n');
+    const books = (await (await page.request.get('/api/addressbooks')).json()) as { id: string }[];
+    const bookId = books[0]!.id;
+    expect(
+      (await page.request.post(`/api/addressbooks/${bookId}/import`, { data: { vcf } })).ok(),
+    ).toBeTruthy();
+    const search = page.getByPlaceholder('Search contacts…');
+    const row = contactRow(page, NAME);
+
+    try {
+      await page.reload();
+      // The city isn't on the row, so the row says where the match was.
+      await search.fill('zanzibar');
+      await expect(row).toBeVisible();
+      await expect(row).toContainText('Address: 1 Quayside, Zanzibarville');
+      await expect(row.locator('mark')).toHaveText('Zanzibar');
+      // Digits alone find a number however it's written; accents don't matter.
+      await search.fill('5550104242');
+      await expect(row).toBeVisible();
+      await search.fill('e2e search');
+      await expect(row).toBeVisible();
+
+      // Esc in the search box clears it, and leaves an open contact open.
+      await row.click();
+      await expect(page.getByRole('heading', { name: NAME })).toBeVisible();
+      await search.focus();
+      await page.keyboard.press('Escape');
+      await expect(search).toHaveValue('');
+      await expect(page.getByRole('heading', { name: NAME })).toBeVisible();
+    } finally {
+      const contacts = (await (
+        await page.request.get(`/api/addressbooks/${bookId}/contacts`)
+      ).json()) as { id: string; etag: string; data: { uid: string } }[];
+      for (const c of contacts.filter((x) => x.data.uid === 'e2e-search-1')) {
+        await page.request.delete(
+          `/api/addressbooks/${bookId}/contacts/${c.id}?etag=${encodeURIComponent(c.etag)}`,
+        );
+      }
+    }
+  });
+
   test('shift-click selects a range, and Esc clears it', async ({ page }) => {
     // Last names that sort next to each other, so nothing else lands inside the range.
     const names = ['E2E RangeA', 'E2E RangeB', 'E2E RangeC'];

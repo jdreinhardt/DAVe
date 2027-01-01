@@ -5,8 +5,11 @@ import {
   formatBirthday,
   groupContacts,
   groupLabel,
+  highlightParts,
   moveColumn,
   railEntries,
+  searchContact,
+  searchTerms,
   sortContacts,
 } from '../lib/contactList';
 import { parseContactColumns } from '../contexts/Settings';
@@ -39,8 +42,9 @@ function contact(
       note: '',
       photo: null,
       customFields: [],
+      categories: [],
       ...extra,
-    } as Contact['data'],
+    },
   };
 }
 
@@ -227,5 +231,76 @@ describe('railEntries', () => {
     });
     expect(rail.find((e) => e.letter === 'B')!.target).toBe('No organization');
     expect(rail.at(-1)).toEqual({ letter: '#', present: true, target: 'No organization' });
+  });
+});
+
+describe('search', () => {
+  const ada = contact('ada', 'Ada', 'Lovelace', {
+    nickname: 'Enchantress',
+    organization: 'Analytical Engines',
+    title: 'Analyst',
+    phones: [{ value: '+1 (555) 010-0199', types: [], preferred: false }],
+    emails: [{ value: 'ada@engines.test', types: [], preferred: false }],
+    addresses: [
+      {
+        types: [],
+        street: '12 St James Sq',
+        city: 'London',
+        region: '',
+        postalCode: 'SW1',
+        country: 'UK',
+        preferred: false,
+      },
+    ],
+    categories: ['Mathematics'],
+    note: 'Wrote the first published algorithm, intended for the Analytical Engine, in 1843.',
+  });
+  const emile = contact('emile', 'Émile', 'Zola');
+  const find = (q: string, c = ada) => searchContact(c, searchTerms(q));
+
+  it('looks in nickname, title, address, tags and note too', () => {
+    for (const q of ['enchant', 'analyst', 'london', 'sw1', 'mathem', 'algorithm']) {
+      expect(find(q), q).not.toBeNull();
+    }
+  });
+
+  it('needs every word to match, each anywhere', () => {
+    expect(find('ada london')).not.toBeNull();
+    expect(find('ada paris')).toBeNull();
+  });
+
+  it('ignores case and accents', () => {
+    expect(find('emile', emile)).not.toBeNull();
+    expect(find('ÉMILE', emile)).not.toBeNull();
+  });
+
+  it('matches a phone number by its digits, however it is written', () => {
+    expect(find('5550100199')).not.toBeNull();
+    expect(find('555-010')).not.toBeNull();
+    expect(find('999')).toBeNull();
+  });
+
+  it('names the first matching field the row does not show, with a short excerpt', () => {
+    expect(searchContact(ada, searchTerms('london'), new Set(['name']))).toMatchObject({
+      field: 'address',
+      label: 'Address',
+      text: '12 St James Sq, London, SW1, UK',
+    });
+    const note = searchContact(ada, searchTerms('1843'), new Set(['name']))!;
+    expect(note.field).toBe('note');
+    expect(note.text!.startsWith('…')).toBe(true);
+    expect(note.text).toContain('1843');
+    // A match in the name needs no extra line.
+    expect(searchContact(ada, searchTerms('ada'), new Set(['name', 'email']))).toEqual({});
+  });
+
+  it('marks matches as written, accents and all', () => {
+    expect(highlightParts('Émile Zola', searchTerms('emi zo'))).toEqual([
+      { text: 'Émi', match: true },
+      { text: 'le ', match: false },
+      { text: 'Zo', match: true },
+      { text: 'la', match: false },
+    ]);
+    expect(highlightParts('plain', [])).toEqual([{ text: 'plain', match: false }]);
   });
 });
