@@ -139,10 +139,12 @@ export default function AlphabetRail({
           {entry.letter}
         </button>
       ))}
+      {/* Above the list's sticky letter headers (z-20), and clear of its scrollbar,
+          which a phone draws over the list's right edge. */}
       {scrub && (
         <div
           aria-hidden
-          className="pointer-events-none absolute right-7 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full bg-primary text-lg font-semibold text-primary-foreground shadow-lg"
+          className="pointer-events-none absolute right-9 z-30 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full bg-primary text-lg font-semibold text-primary-foreground shadow-lg"
           style={{ top: scrub.y }}
         >
           {scrub.letter}
