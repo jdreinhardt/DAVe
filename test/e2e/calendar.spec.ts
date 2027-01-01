@@ -120,6 +120,11 @@ test.describe('Calendar events', () => {
       },
     });
     expect(created.ok()).toBe(true);
+    // The page loaded its events before the API created this one. Jumping to another
+    // month would fetch them again, but in January 2027 the jump stays in the month
+    // already shown, so reload.
+    await page.reload();
+    await expect(page.locator('.fc-view-harness')).toBeVisible();
 
     await page.getByRole('button', { name: 'Jump to date' }).click();
     const picker = page.getByRole('dialog', { name: 'Jump to date' });
