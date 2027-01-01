@@ -24,7 +24,14 @@ import type { MapService } from '../contexts/Settings';
 import { cn, buildMapUrl, copyText, phoneHref } from '../lib/utils';
 import { useDateFormat } from '../hooks/useDateFormat';
 import { todayInZone } from '../lib/timeZone';
-import { anniversaryNote, birthdayNote, formatBirthday, nextYearly } from '../lib/contactList';
+import { Link } from 'react-router-dom';
+import {
+  anniversaryNote,
+  birthdayNote,
+  formatBirthday,
+  nextYearly,
+  yearlyDateThisYear,
+} from '../lib/contactList';
 
 interface ContactDetailProps {
   contact: Contact;
@@ -486,9 +493,23 @@ function YearlyDate({
   locale: string;
 }) {
   const isToday = nextYearly(value, today)?.daysUntil === 0;
+  const label = formatBirthday(value, locale, 'long');
+  const thisYear = yearlyDateThisYear(value, today);
   return (
     <>
-      <span className="text-foreground">{formatBirthday(value, locale, 'long')}</span>
+      {thisYear ? (
+        // This year's day, open in the Calendar's day view.
+        <Link
+          to="/calendar"
+          state={{ date: thisYear }}
+          title="Show this year's date in the calendar"
+          className="text-primary hover:underline"
+        >
+          {label}
+        </Link>
+      ) : (
+        <span className="text-foreground">{label}</span>
+      )}
       {note && (
         <span
           className={cn(

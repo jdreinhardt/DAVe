@@ -345,6 +345,14 @@ test.describe('Contacts', () => {
       await page.getByRole('button', { name: 'Copy email address' }).click();
       await expect(page.getByText('Copied', { exact: true })).toBeAttached();
       expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('detail@example.com');
+
+      // The birthday opens this year's day in the calendar's day view.
+      const year = await page.evaluate(() => new Date().getFullYear());
+      await page.getByRole('link', { name: /1990/ }).click();
+      await expect(page).toHaveURL(/\/calendar$/);
+      await expect(
+        page.locator(`.fc-timeGridDay-view [data-date="${year}-03-10"]`).first(),
+      ).toBeVisible();
     } finally {
       const contacts = (await (
         await page.request.get(`/api/addressbooks/${bookId}/contacts`)

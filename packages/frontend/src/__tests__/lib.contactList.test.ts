@@ -15,6 +15,7 @@ import {
   searchTerms,
   nextYearly,
   parseYearlyDate,
+  yearlyDateThisYear,
   sortContacts,
 } from '../lib/contactList';
 import { parseContactColumns } from '../contexts/Settings';
@@ -359,6 +360,14 @@ describe('birthdays and anniversaries', () => {
     expect(nextYearly('2000-02-29', '2027-01-01')).toEqual({ daysUntil: 58, years: 27 });
     expect(nextYearly('2000-02-29', '2027-02-28')).toEqual({ daysUntil: 0, years: 27 });
     expect(nextYearly('2000-02-29', '2028-02-28')).toEqual({ daysUntil: 1, years: 28 });
+  });
+
+  it("gives this year's day for the calendar, with 29 February on the 28th", () => {
+    expect(yearlyDateThisYear('1990-03-10', '2026-12-31')).toBe('2026-03-10');
+    expect(yearlyDateThisYear('--12-09', '2026-12-31')).toBe('2026-12-09');
+    expect(yearlyDateThisYear('2000-02-29', '2027-01-01')).toBe('2027-02-28');
+    expect(yearlyDateThisYear('2000-02-29', '2028-01-01')).toBe('2028-02-29');
+    expect(yearlyDateThisYear('circa 1900', '2026-12-31')).toBeNull();
   });
 
   it('has nothing to count for a date still to come, or one that is not a date', () => {
