@@ -595,11 +595,15 @@ test.describe('Contacts', () => {
         const past = now.getMonth() > 2 || (now.getMonth() === 2 && now.getDate() > 10);
         return `${past ? y + 1 : y}-03-10`;
       });
+      // The calendar's own remembered view isn't replaced by the linked day.
+      await page.evaluate(() => localStorage.setItem('calendar.view', 'dayGridMonth'));
       await page.getByRole('link', { name: /1990/ }).click();
       await expect(page).toHaveURL(/\/calendar$/);
       await expect(
         page.locator(`.fc-timeGridDay-view [data-date="${next}"]`).first(),
       ).toBeVisible();
+      await page.reload();
+      await expect(page.locator('.fc-dayGridMonth-view')).toBeVisible();
     } finally {
       const contacts = (await (
         await page.request.get(`/api/addressbooks/${bookId}/contacts`)

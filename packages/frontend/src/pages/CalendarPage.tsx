@@ -212,6 +212,9 @@ export default function CalendarPage() {
     linkedDate ??
       restoredCalendarDate(readLs('calendar.view', calendarDefaultView), readLs('calendar.date', '')),
   );
+  // The linked day isn't where the user was: it isn't remembered as the view and
+  // date to come back to, until they move on from it.
+  const showingLinkedDayRef = useRef(!!linkedDate);
   const [pendingSelectEventId, setPendingSelectEventId] = useState<string | null>(null);
   // Mirrors of FullCalendar's own view state, kept in sync from datesSet. The mobile
   // toolbar is ours rather than FullCalendar's, so it needs these to render.
@@ -624,6 +627,11 @@ export default function CalendarPage() {
     // so a month view doesn't count today showing as a greyed-out trailing day.
     const now = new Date();
     setTodayEnabled(now < arg.view.currentStart || now >= arg.view.currentEnd);
+    if (showingLinkedDayRef.current) {
+      // FullCalendar can report the same view more than once as it settles.
+      if (arg.view.type === 'timeGridDay' && arg.startStr.slice(0, 10) === linkedDate) return;
+      showingLinkedDayRef.current = false;
+    }
     // Remember where the user is so we can restore it after navigating away.
     writeLs('calendar.view', arg.view.type);
     // The calendar's current date rather than the view's first day: a month
