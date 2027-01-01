@@ -2203,7 +2203,8 @@ function CheckItem({
       role={role}
       aria-checked={checked}
       onClick={onClick}
-      className="flex flex-1 min-w-0 items-center gap-2 px-3 py-1.5 text-left hover:bg-muted"
+      // Full width on its own, as the sort items are; in a row, flex-1 sizes it.
+      className="flex w-full flex-1 min-w-0 items-center gap-2 px-3 py-1.5 text-left hover:bg-muted"
     >
       <Check className={cn('h-3.5 w-3.5 shrink-0 text-primary', !checked && 'invisible')} />
       <span className="truncate">{children}</span>
