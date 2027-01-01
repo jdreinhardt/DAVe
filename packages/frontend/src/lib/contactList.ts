@@ -319,15 +319,21 @@ export function nextYearly(
 }
 
 /**
- * A yearly date's day in `today`'s year ('YYYY-MM-DD'), for showing it on the
- * calendar; a 29 February is the 28th in other years. Null for a non-date.
+ * The day a yearly date next falls on ('YYYY-MM-DD'), today included, for showing
+ * it on the calendar: the day `nextYearly` counts to, so a 29 February is the 28th
+ * in other years. A date still to come (most likely a typo) has no next one, so it
+ * gives its day this year. Null for a non-date.
  */
-export function yearlyDateThisYear(value: string, today: string): string | null {
+export function nextYearlyDate(value: string, today: string): string | null {
   const d = parseYearlyDate(value);
   const t = parseYearlyDate(today);
   if (!d || !t || t.year === null) return null;
-  const day = Math.min(d.day, daysInMonth(t.year, d.month));
-  return `${t.year}-${String(d.month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const inYear = (year: number) =>
+    `${year}-${pad(d.month)}-${pad(Math.min(d.day, daysInMonth(year, d.month)))}`;
+  const thisYear = inYear(t.year);
+  if (!nextYearly(value, today)) return thisYear;
+  return thisYear >= `${t.year}-${pad(t.month)}-${pad(t.day)}` ? thisYear : inYear(t.year + 1);
 }
 
 function untilText(days: number): string {

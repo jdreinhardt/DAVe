@@ -533,12 +533,18 @@ test.describe('Contacts', () => {
       await expect(page.getByText('Copied', { exact: true })).toBeAttached();
       expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('detail@example.com');
 
-      // The birthday opens this year's day in the calendar's day view.
-      const year = await page.evaluate(() => new Date().getFullYear());
+      // The birthday opens the next one in the calendar's day view: this year's
+      // until 10 March has passed (today included), then next year's.
+      const next = await page.evaluate(() => {
+        const now = new Date();
+        const y = now.getFullYear();
+        const past = now.getMonth() > 2 || (now.getMonth() === 2 && now.getDate() > 10);
+        return `${past ? y + 1 : y}-03-10`;
+      });
       await page.getByRole('link', { name: /1990/ }).click();
       await expect(page).toHaveURL(/\/calendar$/);
       await expect(
-        page.locator(`.fc-timeGridDay-view [data-date="${year}-03-10"]`).first(),
+        page.locator(`.fc-timeGridDay-view [data-date="${next}"]`).first(),
       ).toBeVisible();
     } finally {
       const contacts = (await (

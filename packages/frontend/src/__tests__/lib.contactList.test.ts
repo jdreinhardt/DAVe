@@ -17,7 +17,7 @@ import {
   searchTerms,
   nextYearly,
   parseYearlyDate,
-  yearlyDateThisYear,
+  nextYearlyDate,
   sortContacts,
   sortHasRail,
 } from '../lib/contactList';
@@ -487,12 +487,27 @@ describe('birthdays and anniversaries', () => {
     expect(nextYearly('2000-02-29', '2028-02-28')).toEqual({ daysUntil: 1, years: 28 });
   });
 
-  it("gives this year's day for the calendar, with 29 February on the 28th", () => {
-    expect(yearlyDateThisYear('1990-03-10', '2026-12-31')).toBe('2026-03-10');
-    expect(yearlyDateThisYear('--12-09', '2026-12-31')).toBe('2026-12-09');
-    expect(yearlyDateThisYear('2000-02-29', '2027-01-01')).toBe('2027-02-28');
-    expect(yearlyDateThisYear('2000-02-29', '2028-01-01')).toBe('2028-02-29');
-    expect(yearlyDateThisYear('circa 1900', '2026-12-31')).toBeNull();
+  it('gives the next day for the calendar, today on the day, 29 February on the 28th', () => {
+    // Passed this year: next year's.
+    expect(nextYearlyDate('1990-03-10', '2026-12-31')).toBe('2027-03-10');
+    expect(nextYearlyDate('--12-09', '2026-12-31')).toBe('2027-12-09');
+    // Still to come this year, or today: this year's.
+    expect(nextYearlyDate('1990-03-10', '2026-03-09')).toBe('2026-03-10');
+    expect(nextYearlyDate('1990-03-10', '2026-03-10')).toBe('2026-03-10');
+    expect(nextYearlyDate('2000-02-29', '2027-01-01')).toBe('2027-02-28');
+    expect(nextYearlyDate('2000-02-29', '2027-03-01')).toBe('2028-02-29');
+    expect(nextYearlyDate('2000-02-29', '2028-03-01')).toBe('2029-02-28');
+    // The same day the note counts to.
+    const today = '2026-12-31';
+    for (const v of ['1990-03-10', '--12-31', '2000-02-29', '1980-01-01']) {
+      const days = nextYearly(v, today)!.daysUntil;
+      expect(nextYearlyDate(v, today)).toBe(
+        new Date(Date.UTC(2026, 11, 31 + days)).toISOString().slice(0, 10),
+      );
+    }
+    // A date still to come has no next one: this year's day.
+    expect(nextYearlyDate('2027-05-01', '2026-12-31')).toBe('2026-05-01');
+    expect(nextYearlyDate('circa 1900', '2026-12-31')).toBeNull();
   });
 
   it('has nothing to count for a date still to come, or one that is not a date', () => {

@@ -31,7 +31,7 @@ import {
   birthdayNote,
   formatBirthday,
   nextYearly,
-  yearlyDateThisYear,
+  nextYearlyDate,
 } from '../lib/contactList';
 
 interface ContactDetailProps {
@@ -510,15 +510,16 @@ function YearlyDate({
 }) {
   const isToday = nextYearly(value, today)?.daysUntil === 0;
   const label = formatBirthday(value, locale, 'long');
-  const thisYear = yearlyDateThisYear(value, today);
+  // The next one (today, on the day), as the note beside it counts to.
+  const next = nextYearlyDate(value, today);
   return (
     <>
-      {thisYear ? (
-        // This year's day, open in the Calendar's day view.
+      {next ? (
+        // Opened in the Calendar's day view.
         <Link
           to="/calendar"
-          state={{ date: thisYear }}
-          title="Show this year's date in the calendar"
+          state={{ date: next }}
+          title="Show the next one in the calendar"
           className="text-primary hover:underline"
         >
           {label}
