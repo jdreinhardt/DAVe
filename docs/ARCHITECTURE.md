@@ -252,6 +252,7 @@ knowing which server it's on:
 | New object with a UID another object in the collection has | 201 (allowed) | 409 with `no-uid-conflict` | `writeFailure` |
 | DELETE with `If-Match` of an object deleted elsewhere | 412 | 404 | `writeFailure` |
 | A TZID whose VTIMEZONE isn't in the file | served as stored | VTIMEZONE added on GET | `addMissingTimezones` |
+| GENDER on a vCard 3.0 card (not a 3.0 property) | stored as sent: `F;she/her` | stored as text: `F\;she/her` | `parseGender` (frontend) reads both |
 | An event PUT into a tasks-only calendar | 403 | 201 (accepted) | — |
 | Time-range REPORT on a series with both RRULE and RDATE | skips the series | returns it | — (server bug; seeds use RRULE + EXDATE) |
 

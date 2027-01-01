@@ -23,6 +23,7 @@ import { useSettings } from '../contexts/Settings';
 import type { MapService } from '../contexts/Settings';
 import { cn, buildMapUrl, copyText, phoneHref } from '../lib/utils';
 import { useDateFormat } from '../hooks/useDateFormat';
+import { describeOtherField } from '../lib/otherFields';
 import { todayInZone } from '../lib/timeZone';
 import { Link } from 'react-router-dom';
 import {
@@ -241,14 +242,29 @@ export default function ContactDetail({
         </Section>
       )}
 
-      {/* Custom fields */}
+      {/* Other fields: standard ones without a section of their own, and X- ones */}
       {data.customFields.length > 0 && (
-        <Section icon={<Tag className="h-4 w-4" />} title="Custom fields">
-          {data.customFields.map((f, i) => (
-            <FieldRow key={i} label={f.property}>
-              <span className="text-sm text-foreground break-all">{f.value}</span>
-            </FieldRow>
-          ))}
+        <Section icon={<Tag className="h-4 w-4" />} title="Other fields">
+          {data.customFields.map((f, i) => {
+            const shown = describeOtherField(f, fmt.locale);
+            return (
+              <FieldRow key={i} label={shown.label}>
+                {shown.href ? (
+                  <a
+                    href={shown.href}
+                    {...(/^https?:/i.test(shown.href)
+                      ? { target: '_blank', rel: 'noopener noreferrer' }
+                      : {})}
+                    className="text-sm text-primary hover:underline break-all"
+                  >
+                    {shown.value}
+                  </a>
+                ) : (
+                  <span className="text-sm text-foreground break-all">{shown.value}</span>
+                )}
+              </FieldRow>
+            );
+          })}
         </Section>
       )}
 
