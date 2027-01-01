@@ -48,8 +48,10 @@ const data = parseVCard(STORED);
  * `getEtag`, null for none). It honours If-Match and If-None-Match like a real one.
  */
 function server(stored: string, getEtag: string | null = stored) {
-  const objects = new Map<string, { etag: string; body: string }>([
-    [OLD_URL, { etag: stored, body: STORED }],
+  // The ETag each object answers a GET with: the original's as given, a written
+  // one's its own.
+  const objects = new Map<string, { etag: string; body: string; getEtag?: string | null }>([
+    [OLD_URL, { etag: stored, body: STORED, getEtag }],
   ]);
   fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
     const h = new Headers(init?.headers);
@@ -58,7 +60,15 @@ function server(stored: string, getEtag: string | null = stored) {
     if (method === 'PROPFIND') return new Response(null, { status: 207 });
     if (method === 'GET') {
       return current
-        ? new Response(current.body, { status: 200, headers: getEtag ? { ETag: getEtag } : {} })
+        ? new Response(current.body, {
+            status: 200,
+            headers:
+              current.getEtag === undefined
+                ? { ETag: current.etag }
+                : current.getEtag
+                  ? { ETag: current.getEtag }
+                  : {},
+          })
         : new Response(null, { status: 404 });
     }
     const ifMatch = h.get('if-match');
@@ -104,8 +114,44 @@ describe('contact saves', () => {
     expect(body).toContain('CATEGORIES:Friends');
     expect(body).toContain('item1.X-ABLabel:_$!<Mobile>!$_');
     expect(body).toContain('TITLE:Countess');
-    // Keys come from what was written, so the next save finds its lines.
+    // Keys come from what was stored, so the next save finds its lines.
     expect(result.data.phones[0]!.key).toBe(parseVCard(body).phones[0]!.key);
+  });
+
+  it('read back what the server stored, so a second save finds its lines', async () => {
+    // A server that rewrites a card as it stores it (as Radicale re-serializes
+    // every one) and leaves the ETag off such a PUT.
+    const objects = server('"cur"');
+    const serve = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (init?.method !== 'PUT') return serve(url, init);
+      await serve(url, init);
+      const o = objects.get(url)!;
+      o.body = o.body.replace(/;type=/g, ';TYPE=');
+      return new Response(null, { status: 204 });
+    });
+    const first = await updateContact(
+      session,
+      'personal',
+      'c1',
+      { ...data, title: 'Countess' },
+      '"cur"',
+      testConfig,
+    );
+    expect(first.etag).toBe('"v2"');
+    const phone = { ...first.data.phones[0]!, value: '+15550111' };
+    await updateContact(
+      session,
+      'personal',
+      'c1',
+      { ...first.data, phones: [phone] },
+      first.etag,
+      testConfig,
+    );
+    // The edited number keeps its line's group, so its Apple label stays.
+    const body = objects.get(OLD_URL)!.body;
+    expect(body).toContain('item1.TEL;TYPE=CELL:+15550111');
+    expect(body).toContain('item1.X-ABLabel:_$!<Mobile>!$_');
   });
 
   it("write with the client's ETag, so a copy changed since it loaded is refused", async () => {

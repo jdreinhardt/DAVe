@@ -537,7 +537,31 @@ export async function createContact(
   const vcardStr = serializeVCard({ ...data, uid }, raw);
   const url = contactUrl(session, addressBookId, uid);
   const etag = await putNewObject(session, url, vcardStr, VCARD_TYPE);
-  return { id: uid, url, etag: etag ?? `"${uid}"`, addressBookId, data: parseVCard(vcardStr) };
+  const stored = await readBack(session, addressBookId, uid, vcardStr, etag);
+  return { id: uid, url, etag: stored.etag ?? `"${uid}"`, addressBookId, data: stored.data };
+}
+
+/**
+ * A contact as the server stored it, read back after a write. Servers may rewrite
+ * a vCard as they store it (Radicale re-serializes every card), so item keys taken
+ * from what was sent wouldn't name the stored lines, and the next save would treat
+ * an edited item as new, losing its group and parameters. A server may also leave
+ * the ETag off a PUT whose body it changed. If the read fails, what was sent and
+ * the PUT's ETag stand in.
+ */
+async function readBack(
+  session: SessionData,
+  addressBookId: string,
+  id: string,
+  sent: string,
+  putEtag: string | null | undefined,
+): Promise<{ data: ContactJson; etag: string | undefined }> {
+  try {
+    const { raw, etag } = await fetchRawContact(session, addressBookId, id);
+    return { data: parseVCard(raw), etag: etag || putEtag || undefined };
+  } catch {
+    return { data: parseVCard(sent), etag: putEtag || undefined };
+  }
 }
 
 /**
@@ -569,8 +593,8 @@ export async function updateContact(
 
   if (!res.ok) throw await writeFailure(session, 'PUT', url, res);
 
-  const newEtag = res.headers.get('ETag') ?? etag;
-  return { id, url, etag: newEtag, addressBookId, data: parseVCard(vcardStr) };
+  const stored = await readBack(session, addressBookId, id, vcardStr, res.headers.get('ETag'));
+  return { id, url, etag: stored.etag ?? etag, addressBookId, data: stored.data };
 }
 
 /**
@@ -596,12 +620,13 @@ export async function moveContact(
   const { etag: newEtag } = await createThen(session, newUrl, vcardStr, VCARD_TYPE, () =>
     deleteContact(session, addressBookId, id, etag, config),
   );
+  const stored = await readBack(session, newAddressBookId, id, vcardStr, newEtag);
   return {
     id,
     url: newUrl,
-    etag: newEtag ?? etag,
+    etag: stored.etag ?? etag,
     addressBookId: newAddressBookId,
-    data: parseVCard(vcardStr),
+    data: stored.data,
   };
 }
 
