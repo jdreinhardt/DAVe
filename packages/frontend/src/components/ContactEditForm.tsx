@@ -11,6 +11,32 @@ import type {
 import { cn } from '../lib/utils';
 import PhotoCropModal from './PhotoCropModal';
 import { DateInput } from './DatePicker';
+import TagInput from './TagInput';
+import { TimeZonePicker } from './TimeZonePicker';
+import { displayZone, isValidZone } from '../lib/timeZone';
+import { formatBirthday } from '../lib/contactList';
+import { useDateFormat } from '../hooks/useDateFormat';
+import {
+  EXPERTISE_LEVELS,
+  GENDER_SEXES,
+  IMPP_SCHEMES,
+  OTHER_FIELDS,
+  RELATED_TYPES,
+  SOCIAL_SERVICES,
+  escapeText,
+  fieldKind,
+  formatGender,
+  formatImpp,
+  isBlankOtherField,
+  isTextValue,
+  newOtherField,
+  param,
+  parseGender,
+  parseImpp,
+  unescapeText,
+  withParam,
+  type OtherFieldKind,
+} from '../lib/otherFields';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -22,6 +48,8 @@ interface ContactEditFormProps {
   onSave: (data: ContactJson) => void;
   onCancel: () => void;
   saving: boolean;
+  /** Tags already in use, offered as the user types. */
+  tagSuggestions?: string[];
 }
 
 // ── Defaults ──────────────────────────────────────────────────────────────────
@@ -44,6 +72,7 @@ export function emptyContactJson(): ContactJson {
     note: '',
     photo: null,
     customFields: [],
+    categories: [],
   };
 }
 
@@ -61,6 +90,7 @@ export default function ContactEditForm({
   onSave,
   onCancel,
   saving,
+  tagSuggestions,
 }: ContactEditFormProps) {
   const [data, setData] = useState<ContactJson>(() => ({ ...initial }));
   const [cropSrc, setCropSrc] = useState<string | null>(null);
@@ -123,16 +153,45 @@ export default function ContactEditForm({
   const removeUrl = (i: number) =>
     set('urls', data.urls.filter((_, idx) => idx !== i));
 
-  // ── Custom fields ─────────────────────────────────────────────────────────
+  // ── Other fields ──────────────────────────────────────────────────────────
 
-  const addCustomField = () =>
-    set('customFields', [...data.customFields, { property: 'X-', value: '', parameters: {} }]);
+  // Each row's kind is what its type select says, not re-derived from its
+  // property: typing "LANGUAGE" into a custom row mustn't turn it into a
+  // Language row at "LANG".
+  const [fieldKinds, setFieldKinds] = useState<OtherFieldKind[]>(() =>
+    initial.customFields.map((f) => fieldKind(f.property)));
+  const kindAt = (i: number) => fieldKinds[i] ?? fieldKind(data.customFields[i]!.property);
+
+  // The kinds row `i` may become: GENDER may appear once on a card (RFC 6350
+  // cardinality *1), so it's offered only to the row that has it, or to any
+  // row while no row has it.
+  const kindsFor = (i: number) => {
+    const genderElsewhere = data.customFields.some((_, j) => j !== i && kindAt(j) === 'gender');
+    return OTHER_FIELDS.filter((d) => !(d.single && genderElsewhere));
+  };
+
+  const addOtherField = () => {
+    const kind = kindsFor(-1)[0]!.kind;
+    set('customFields', [...data.customFields, newOtherField(kind, data.version, displayZone())]);
+    setFieldKinds((k) => [...k, kind]);
+  };
+
+  // A new type starts a new field: the stored line (and any group label with it)
+  // is removed rather than rewritten under another property.
+  const changeKind = (i: number, kind: OtherFieldKind) => {
+    const field = newOtherField(kind, data.version, displayZone());
+    set('customFields', data.customFields.map((f, idx) => (idx === i ? field : f)));
+    setFieldKinds((k) =>
+      data.customFields.map((f, idx) => (idx === i ? kind : k[idx] ?? fieldKind(f.property))));
+  };
 
   const updateCustomField = (i: number, patch: Partial<VCardCustomField>) =>
     set('customFields', data.customFields.map((f, idx) => (idx === i ? { ...f, ...patch } : f)));
 
-  const removeCustomField = (i: number) =>
+  const removeCustomField = (i: number) => {
     set('customFields', data.customFields.filter((_, idx) => idx !== i));
+    setFieldKinds((k) => k.filter((_, idx) => idx !== i));
+  };
 
   // ── Photo ─────────────────────────────────────────────────────────────────
 
@@ -154,7 +213,15 @@ export default function ContactEditForm({
     const fullName = data.fullName.trim() ||
       [data.name.prefix, data.name.given, data.name.middle, data.name.family, data.name.suffix]
         .filter(Boolean).join(' ');
-    onSave({ ...data, fullName });
+    // A field left empty is dropped, whether it was added here or emptied; one
+    // stored empty (by another client) and left alone stays as it is.
+    const storedBlank = new Set(
+      initial.customFields.filter((f) => f.key && isBlankOtherField(f)).map((f) => f.key),
+    );
+    const customFields = data.customFields.filter(
+      (f) => !isBlankOtherField(f) || (f.key && storedBlank.has(f.key)),
+    );
+    onSave({ ...data, fullName, customFields });
   };
 
   return (
@@ -309,6 +376,15 @@ export default function ContactEditForm({
                 />
               </div>
             </div>
+          </FormSection>
+
+          {/* Tags (CATEGORIES) */}
+          <FormSection title="Tags">
+            <TagInput
+              value={data.categories}
+              onChange={(v) => set('categories', v)}
+              suggestions={tagSuggestions}
+            />
           </FormSection>
 
           {/* Phones */}
@@ -474,20 +550,18 @@ export default function ContactEditForm({
             <div className="grid grid-cols-2 gap-2">
               <div>
                 <label className={labelCls}>Birthday</label>
-                <DateInput
-                  aria-label="Birthday"
-                  value={data.birthday ?? ''}
-                  onChange={(v) => set('birthday', v || null)}
-                  className={inputCls}
+                <YearlyDateField
+                  label="Birthday"
+                  value={data.birthday}
+                  onChange={(v) => set('birthday', v)}
                 />
               </div>
               <div>
                 <label className={labelCls}>Anniversary</label>
-                <DateInput
-                  aria-label="Anniversary"
-                  value={data.anniversary ?? ''}
-                  onChange={(v) => set('anniversary', v || null)}
-                  className={inputCls}
+                <YearlyDateField
+                  label="Anniversary"
+                  value={data.anniversary}
+                  onChange={(v) => set('anniversary', v)}
                 />
               </div>
             </div>
@@ -504,32 +578,41 @@ export default function ContactEditForm({
             />
           </FormSection>
 
-          {/* Custom fields */}
+          {/* Other fields: standard ones without a section of their own, and custom X- ones */}
           <FormSection
-            title="Custom fields"
-            action={<AddRowButton onClick={addCustomField} />}
+            title="Other fields"
+            action={<AddRowButton onClick={addOtherField} />}
           >
-            {data.customFields.map((cf, i) => (
-              // Index key: stateless controlled rows; no id, may repeat.
-              // eslint-disable-next-line @eslint-react/no-array-index-key
-              <div key={i} className="flex gap-2 items-start">
-                <input
-                  type="text"
-                  placeholder="X-PROPERTY"
-                  value={cf.property}
-                  onChange={(e) => updateCustomField(i, { property: e.target.value.toUpperCase() })}
-                  className={cn(inputCls, 'w-36 shrink-0 font-mono text-xs')}
-                />
-                <input
-                  type="text"
-                  placeholder="Value"
-                  value={cf.value}
-                  onChange={(e) => updateCustomField(i, { value: e.target.value })}
-                  className={cn(inputCls, 'flex-1')}
-                />
-                <RemoveButton onClick={() => removeCustomField(i)} />
-              </div>
-            ))}
+            {data.customFields.map((cf, i) => {
+              const kind = kindAt(i);
+              const label = OTHER_FIELDS.find((d) => d.kind === kind)?.label;
+              return (
+                // Index key: stateless controlled rows; no id, may repeat.
+                // eslint-disable-next-line @eslint-react/no-array-index-key
+                <div key={i} className="flex gap-2 items-start">
+                  <OptionSelect
+                    label="Field type"
+                    value={kind}
+                    options={[
+                      ...kindsFor(i).map((d) => ({ value: d.kind, label: d.label })),
+                      { value: 'custom', label: 'Custom' },
+                    ]}
+                    onChange={(v) => changeKind(i, v as OtherFieldKind)}
+                    className="w-36"
+                  />
+                  <div className="flex flex-1 min-w-0 flex-wrap gap-2">
+                    <OtherFieldInputs
+                      field={cf}
+                      kind={kind}
+                      version={data.version}
+                      label={label ?? cf.property}
+                      onChange={(patch) => updateCustomField(i, patch)}
+                    />
+                  </div>
+                  <RemoveButton onClick={() => removeCustomField(i)} />
+                </div>
+              );
+            })}
           </FormSection>
         </div>
 
@@ -619,10 +702,262 @@ function AddRowButton({ onClick }: { onClick: () => void }) {
   );
 }
 
-function RemoveButton({ onClick }: { onClick: () => void }) {
+/**
+ * A birthday or anniversary. The date picker takes only a full date, so one stored
+ * without a year (Apple's "no year", or vCard's --MM-DD) or as text another client
+ * wrote is shown as it reads, and stays as stored until it's changed or removed.
+ */
+function YearlyDateField({
+  label,
+  value,
+  onChange,
+}: {
+  label: string;
+  value: string | null;
+  onChange: (v: string | null) => void;
+}) {
+  const { locale } = useDateFormat();
+  const [changing, setChanging] = useState(false);
+  const partial = !!value && !/^\d{4}-\d{2}-\d{2}$/.test(value);
+  if (partial && !changing) {
+    return (
+      <div className="flex items-start gap-2">
+        <div className={cn(inputCls, 'flex-1 min-w-0 truncate')} aria-label={label}>
+          {formatBirthday(value, locale, 'long')}
+        </div>
+        <button
+          type="button"
+          onClick={() => setChanging(true)}
+          className="mt-2 shrink-0 text-xs text-primary hover:underline"
+        >
+          Change
+        </button>
+        <RemoveButton label={`Remove ${label.toLowerCase()}`} onClick={() => onChange(null)} />
+      </div>
+    );
+  }
+  return (
+    <DateInput
+      aria-label={label}
+      // Changing a partial date starts from an empty field; left empty, it stays as stored.
+      value={partial ? '' : (value ?? '')}
+      onChange={(v) => onChange(v || null)}
+      className={inputCls}
+    />
+  );
+}
+
+/**
+ * The inputs for one other field. Text values are shown unescaped and written
+ * escaped (RFC 6350 §3.4); a field is only rewritten when it's edited, so one
+ * left alone goes back exactly as stored.
+ */
+function OtherFieldInputs({
+  field,
+  kind,
+  version,
+  label,
+  onChange,
+}: {
+  field: VCardCustomField;
+  kind: OtherFieldKind;
+  version: string;
+  label: string;
+  onChange: (patch: Partial<VCardCustomField>) => void;
+}) {
+  const { value, parameters } = field;
+  const setParam = (name: string, v: string) => onChange({ parameters: withParam(parameters, name, v) });
+  const textInput = (placeholder: string) => (
+    <input
+      type="text"
+      aria-label={label}
+      placeholder={placeholder}
+      value={unescapeText(value)}
+      onChange={(e) => onChange({ value: escapeText(e.target.value) })}
+      className={fieldInputCls}
+    />
+  );
+  const rawInput = (placeholder: string, type = 'text') => (
+    <input
+      type={type}
+      aria-label={label}
+      placeholder={placeholder}
+      value={value}
+      onChange={(e) => onChange({ value: e.target.value })}
+      className={fieldInputCls}
+    />
+  );
+
+  switch (kind) {
+    case 'gender': {
+      const { sex, identity } = parseGender(value);
+      return (
+        <>
+          <OptionSelect
+            label="Sex"
+            value={sex}
+            options={GENDER_SEXES}
+            onChange={(v) => onChange({ value: formatGender(v, identity) })}
+          />
+          <input
+            type="text"
+            aria-label="Gender identity"
+            placeholder="Identity (optional)"
+            value={identity}
+            onChange={(e) => onChange({ value: formatGender(sex, e.target.value) })}
+            className={fieldInputCls}
+          />
+        </>
+      );
+    }
+    case 'language':
+      return rawInput('Language tag, e.g. en or fr-CA');
+    case 'timeZone':
+      // A UTC offset or a non-IANA name can't be shown in the picker; it stays editable as text.
+      if (value && !isValidZone(value)) return rawInput('Time zone');
+      return (
+        <TimeZonePicker
+          ariaLabel={label}
+          value={value}
+          onChange={(zone) => onChange({
+            value: zone,
+            parameters: version === '4.0' ? parameters : withParam(parameters, 'VALUE', 'text'),
+          })}
+          className={fieldInputCls}
+        />
+      );
+    case 'related': {
+      const type = param(field, 'TYPE')?.split(',')[0]?.toLowerCase() ?? '';
+      return (
+        <>
+          <OptionSelect
+            label="Relation"
+            value={type}
+            options={[
+              { value: '', label: 'Related' },
+              ...RELATED_TYPES.map((t) => ({ value: t, label: t.charAt(0).toUpperCase() + t.slice(1) })),
+            ]}
+            onChange={(v) => setParam('TYPE', v)}
+          />
+          {/* A name is text; a reference to another card (a URI) is shown as stored */}
+          {isTextValue(field) ? textInput('Name') : rawInput('URI')}
+        </>
+      );
+    }
+    case 'impp': {
+      const { scheme, handle } = parseImpp(value);
+      const service = param(field, 'X-SERVICE-TYPE');
+      return (
+        <>
+          <OptionSelect
+            label="Service"
+            value={scheme}
+            options={[
+              ...IMPP_SCHEMES,
+              ...(IMPP_SCHEMES.some((s) => s.value === scheme)
+                ? []
+                : [{ value: scheme, label: service ?? (scheme || 'No scheme') }]),
+            ]}
+            // A service name written for the old scheme would mislabel the new one.
+            onChange={(v) => onChange({
+              value: formatImpp(v, handle),
+              parameters: withParam(parameters, 'X-SERVICE-TYPE', ''),
+            })}
+          />
+          <input
+            type="text"
+            aria-label="Handle"
+            placeholder="user@example.org"
+            value={handle}
+            onChange={(e) => onChange({ value: formatImpp(scheme, e.target.value) })}
+            className={fieldInputCls}
+          />
+        </>
+      );
+    }
+    case 'social':
+      return (
+        <>
+          <OptionSelect
+            label="Service"
+            value={param(field, 'TYPE')?.toLowerCase() ?? ''}
+            options={[{ value: '', label: 'Other' }, ...SOCIAL_SERVICES]}
+            onChange={(v) => setParam('TYPE', v)}
+          />
+          {rawInput('https://…', 'url')}
+        </>
+      );
+    case 'role':
+      return textInput('e.g. Project lead');
+    case 'expertise':
+      return (
+        <>
+          {textInput('e.g. Bridges')}
+          <OptionSelect
+            label="Level"
+            value={param(field, 'LEVEL')?.toLowerCase() ?? ''}
+            options={EXPERTISE_LEVELS}
+            onChange={(v) => setParam('LEVEL', v)}
+          />
+        </>
+      );
+    default:
+      return (
+        <>
+          <input
+            type="text"
+            aria-label="Property"
+            placeholder="X-PROPERTY"
+            value={field.property}
+            onChange={(e) => onChange({ property: e.target.value.toUpperCase() })}
+            className={cn(inputCls, 'w-36 shrink-0 font-mono text-xs')}
+          />
+          {rawInput('Value')}
+        </>
+      );
+  }
+}
+
+/** A select of labelled options; a stored value it doesn't list is kept as an option. */
+function OptionSelect({
+  label,
+  value,
+  options,
+  onChange,
+  className,
+}: {
+  label: string;
+  value: string;
+  options: { value: string; label: string }[];
+  onChange: (v: string) => void;
+  className?: string;
+}) {
+  return (
+    <select
+      aria-label={label}
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+      className={cn(
+        'rounded-md border border-input bg-background px-2 py-1.5 text-xs text-foreground',
+        'focus:outline-none focus:ring-2 focus:ring-ring shrink-0',
+        className,
+      )}
+    >
+      {!options.some((o) => o.value === value) && <option value={value}>{value}</option>}
+      {options.map((o) => (
+        <option key={o.value} value={o.value}>
+          {o.label}
+        </option>
+      ))}
+    </select>
+  );
+}
+
+function RemoveButton({ onClick, label = 'Remove' }: { onClick: () => void; label?: string }) {
   return (
     <button
       type="button"
+      aria-label={label}
       onClick={onClick}
       className="mt-1.5 rounded p-1 text-muted-foreground hover:bg-destructive/10 hover:text-destructive shrink-0"
     >
@@ -639,6 +974,9 @@ const inputCls = [
 ].join(' ');
 
 const labelCls = 'block text-xs text-muted-foreground mb-0.5';
+
+/** An other field's input: it takes the row's free width, and wraps under a select when narrow. */
+const fieldInputCls = cn(inputCls, 'flex-1 min-w-32');
 
 const outlineBtnCls = [
   'rounded-md border border-input bg-background px-3 py-1.5 text-sm hover:bg-muted',

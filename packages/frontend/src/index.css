@@ -1,6 +1,10 @@
 @import "tailwindcss";
 @plugin "@tailwindcss/typography";
 
+/* `dark:` follows the app's theme setting (the .dark class on <html>), not the
+   OS preference, which Tailwind v4 uses by default. */
+@custom-variant dark (&:where(.dark, .dark *));
+
 /* CSS custom properties for theming. Updated by .dark class for dark mode. */
 :root {
   --background: oklch(1 0 0);
@@ -217,4 +221,11 @@ body {
   font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+}
+
+/* Every search box draws its own clear button; hide the browser's, which showed
+   beside it as a second one while the box had focus. */
+input[type='search']::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+  appearance: none;
 }

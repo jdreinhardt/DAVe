@@ -57,7 +57,7 @@ const contact: ContactJson = {
   anniversary: null,
   note: '',
   photo: null,
-  customFields: [],
+  customFields: [], categories: [],
 };
 
 const task: TaskJson = {
@@ -146,7 +146,11 @@ describe('collection/object id path traversal', () => {
 
   it('still builds the expected URL for an ordinary id', async () => {
     await createContact(session, 'default', contact, testConfig);
-    expect(calledUrls()).toEqual(['http://dav.test/dav.php/ab/alice/default/u1.vcf']);
+    // The PUT, then the GET that reads back what was stored.
+    expect(calledUrls()).toEqual([
+      'http://dav.test/dav.php/ab/alice/default/u1.vcf',
+      'http://dav.test/dav.php/ab/alice/default/u1.vcf',
+    ]);
   });
 
   it('percent-encodes an id with URL-significant characters rather than passing it through', async () => {

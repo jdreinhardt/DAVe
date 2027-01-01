@@ -199,10 +199,22 @@ export default function CalendarPage() {
   // Restore the view type + date the user last had, so leaving and returning to
   // the Calendar tab doesn't reset to the current month. Read once on mount.
   // With nothing remembered, fall back to the configured default view.
-  const initialCalViewRef = useRef<string>(readLs('calendar.view', calendarDefaultView));
-  const initialCalDateRef = useRef<string | undefined>(
-    restoredCalendarDate(readLs('calendar.view', calendarDefaultView), readLs('calendar.date', '')),
+  // A link elsewhere in the app (a contact's birthday) can hand over a day to open
+  // instead: { date: 'YYYY-MM-DD' } in the navigation state.
+  const [linkedDate] = useState(() => {
+    const date = (location.state as { date?: unknown } | null)?.date;
+    return typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : undefined;
+  });
+  const initialCalViewRef = useRef<string>(
+    linkedDate ? 'timeGridDay' : readLs('calendar.view', calendarDefaultView),
   );
+  const initialCalDateRef = useRef<string | undefined>(
+    linkedDate ??
+      restoredCalendarDate(readLs('calendar.view', calendarDefaultView), readLs('calendar.date', '')),
+  );
+  // The linked day isn't where the user was: it isn't remembered as the view and
+  // date to come back to, until they move on from it.
+  const showingLinkedDayRef = useRef(!!linkedDate);
   const [pendingSelectEventId, setPendingSelectEventId] = useState<string | null>(null);
   // Mirrors of FullCalendar's own view state, kept in sync from datesSet. The mobile
   // toolbar is ours rather than FullCalendar's, so it needs these to render.
@@ -236,6 +248,12 @@ export default function CalendarPage() {
     pendingData?: EventJson;
     revert?: () => void;
   } | null>(null);
+
+  // The linked day is used once: a reload or Back returns to the remembered view.
+  useEffect(() => {
+    if (linkedDate) navigate(location.pathname + location.search, { replace: true, state: null });
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // Capture event selection from global search; navigate calendar to target date.
   useEffect(() => {
@@ -609,6 +627,11 @@ export default function CalendarPage() {
     // so a month view doesn't count today showing as a greyed-out trailing day.
     const now = new Date();
     setTodayEnabled(now < arg.view.currentStart || now >= arg.view.currentEnd);
+    if (showingLinkedDayRef.current) {
+      // FullCalendar can report the same view more than once as it settles.
+      if (arg.view.type === 'timeGridDay' && arg.startStr.slice(0, 10) === linkedDate) return;
+      showingLinkedDayRef.current = false;
+    }
     // Remember where the user is so we can restore it after navigating away.
     writeLs('calendar.view', arg.view.type);
     // The calendar's current date rather than the view's first day: a month

@@ -76,7 +76,7 @@ describe('POST /api/sync', () => {
           name: { prefix: '', given: 'Sync', middle: '', family: 'Test', suffix: '' },
           fullName: 'Sync Test', nickname: '', organization: '', title: '',
           phones: [], emails: [], addresses: [], urls: [],
-          birthday: null, anniversary: null, note: '', photo: null, customFields: [],
+          birthday: null, anniversary: null, note: '', photo: null, customFields: [], categories: [],
         },
       },
     });
@@ -138,7 +138,7 @@ describe('POST /api/sync', () => {
           name: { prefix: '', given: 'Delete', middle: '', family: 'Sync', suffix: '' },
           fullName: 'Delete Sync', nickname: '', organization: '', title: '',
           phones: [], emails: [], addresses: [], urls: [],
-          birthday: null, anniversary: null, note: '', photo: null, customFields: [],
+          birthday: null, anniversary: null, note: '', photo: null, customFields: [], categories: [],
         },
       },
     });

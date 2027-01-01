@@ -187,6 +187,24 @@ describe('parseVCard – dates', () => {
     expect(parseVCard(raw).birthday).toBe('--0315');
   });
 
+  it("reads Apple's placeholder year (X-APPLE-OMIT-YEAR) as a date without a year", () => {
+    const raw = [
+      'BEGIN:VCARD',
+      'VERSION:3.0',
+      'FN:Iris',
+      'UID:uid-bday-apple',
+      'BDAY;X-APPLE-OMIT-YEAR=1604;VALUE=date:1604-03-15',
+      'X-ANNIVERSARY;X-APPLE-OMIT-YEAR=1604:1604-06-01',
+      'ANNIVERSARY;X-APPLE-OMIT-YEAR=1604:2010-06-01',
+      'END:VCARD',
+    ].join('\r\n');
+
+    const data = parseVCard(raw);
+    expect(data.birthday).toBe('--03-15');
+    // Only the named year is a placeholder.
+    expect(data.anniversary).toBe('2010-06-01');
+  });
+
   it('parses ANNIVERSARY', () => {
     const raw = [
       'BEGIN:VCARD',

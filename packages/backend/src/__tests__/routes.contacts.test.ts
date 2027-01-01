@@ -15,6 +15,7 @@ vi.mock('../lib/dav.js', () => ({
   fetchEvents: vi.fn(),
   createContact: vi.fn(),
   updateContact: vi.fn(),
+  moveContact: vi.fn(),
   deleteContact: vi.fn(),
   createEvent: vi.fn(),
   updateEvent: vi.fn(),
@@ -28,7 +29,14 @@ vi.mock('../lib/dav.js', () => ({
   syncCollection: vi.fn(),
 }));
 
-import { createContact, updateContact, deleteContact, fetchRawContacts, fetchContacts } from '../lib/dav.js';
+import {
+  createContact,
+  updateContact,
+  moveContact,
+  deleteContact,
+  fetchRawContacts,
+  fetchContacts,
+} from '../lib/dav.js';
 
 const SESSION_DATA: SessionData = {
   username: 'alice',
@@ -51,7 +59,7 @@ const STUB_CONTACT_RESULT = {
     fullName: 'Bob Smith',
     nickname: '', organization: '', title: '',
     phones: [], emails: [], addresses: [], urls: [],
-    birthday: null, anniversary: null, note: '', photo: null, customFields: [],
+    birthday: null, anniversary: null, note: '', photo: null, customFields: [], categories: [],
   },
 };
 
@@ -65,6 +73,7 @@ describe('contacts routes', () => {
   beforeEach(async () => {
     vi.mocked(createContact).mockReset();
     vi.mocked(updateContact).mockReset();
+    vi.mocked(moveContact).mockReset();
     vi.mocked(deleteContact).mockReset();
     vi.mocked(fetchRawContacts).mockReset();
     vi.mocked(fetchContacts).mockReset();
@@ -166,6 +175,55 @@ describe('contacts routes', () => {
     });
   });
 
+  describe('PUT with a different addressBookId (a move)', () => {
+    const put = (addressBookId: unknown) =>
+      app.inject({
+        method: 'PUT',
+        url: '/api/addressbooks/contacts/contacts/contact-1',
+        headers: { cookie },
+        payload: { data: MINIMAL_CONTACT_DATA, etag: '"etag-1"', addressBookId },
+      });
+
+    it('moves the contact on the server', async () => {
+      vi.mocked(moveContact).mockResolvedValueOnce({
+        ...STUB_CONTACT_RESULT,
+        addressBookId: 'work',
+      });
+      const res = await put('work');
+      expect(res.statusCode).toBe(200);
+      expect(res.json().addressBookId).toBe('work');
+      expect(vi.mocked(moveContact).mock.calls[0]!.slice(1, 6)).toEqual([
+        'contacts',
+        'contact-1',
+        MINIMAL_CONTACT_DATA,
+        '"etag-1"',
+        'work',
+      ]);
+      expect(updateContact).not.toHaveBeenCalled();
+    });
+
+    it('is an ordinary update when the target is the same address book', async () => {
+      vi.mocked(updateContact).mockResolvedValueOnce(STUB_CONTACT_RESULT);
+      const res = await put('contacts');
+      expect(res.statusCode).toBe(200);
+      expect(moveContact).not.toHaveBeenCalled();
+    });
+
+    it('returns 400 for an addressBookId that is not a name', async () => {
+      const res = await put(42);
+      expect(res.statusCode).toBe(400);
+      expect(moveContact).not.toHaveBeenCalled();
+    });
+
+    it('returns 412 when the move hits a conflict', async () => {
+      vi.mocked(moveContact).mockRejectedValueOnce(
+        Object.assign(new Error('Precondition Failed'), { statusCode: 412 }),
+      );
+      const res = await put('work');
+      expect(res.statusCode).toBe(412);
+    });
+  });
+
   // ── DELETE /api/addressbooks/:id/contacts/:contactId ──────────────────────
 
   describe('DELETE /api/addressbooks/:id/contacts/:contactId', () => {
@@ -238,6 +296,26 @@ describe('contacts routes', () => {
       expect(res.statusCode).toBe(200);
       expect(res.json().imported).toBe(2);
       expect(res.json().failed).toBe(0);
+    });
+
+    it('writes each card as given, so what ContactJson lacks survives', async () => {
+      vi.mocked(createContact).mockResolvedValue(STUB_CONTACT_RESULT);
+      const vcf = [
+        'BEGIN:VCARD',
+        'VERSION:3.0',
+        'FN:Alice',
+        'CATEGORIES:Friends',
+        'END:VCARD',
+      ].join('\r\n');
+      await app.inject({
+        method: 'POST',
+        url: '/api/addressbooks/contacts/import',
+        headers: { cookie },
+        payload: { vcf },
+      });
+      const [, , data, , raw] = vi.mocked(createContact).mock.calls[0]!;
+      expect(raw).toContain('CATEGORIES:Friends');
+      expect(data.uid).toBeTruthy();
     });
   });
 

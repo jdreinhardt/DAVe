@@ -2,6 +2,7 @@ import { useState } from 'react';
 import type { ContactJson, VCardPhone, VCardEmail } from '@dave/shared';
 import { cn } from '../lib/utils';
 import { DateInput } from './DatePicker';
+import TagInput from './TagInput';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -17,7 +18,9 @@ export type BulkEditConfig =
   | { field: 'emails'; op: 'clear' }
   | { field: 'emails'; op: 'add'; value: VCardEmail }
   | { field: 'urls'; op: 'clear' }
-  | { field: 'urls'; op: 'add'; value: string };
+  | { field: 'urls'; op: 'add'; value: string }
+  | { field: 'categories'; op: 'clear' }
+  | { field: 'categories'; op: 'add' | 'remove'; values: string[] };
 
 export function applyBulkEdit(data: ContactJson, config: BulkEditConfig): ContactJson {
   const d = { ...data };
@@ -44,18 +47,23 @@ export function applyBulkEdit(data: ContactJson, config: BulkEditConfig): Contac
     d.emails = config.op === 'clear' ? [] : [...d.emails, config.value];
   } else if (field === 'urls') {
     d.urls = config.op === 'clear' ? [] : [...d.urls, config.value];
+  } else if (field === 'categories') {
+    if (config.op === 'clear') d.categories = [];
+    else if (config.op === 'add')
+      d.categories = [...d.categories, ...config.values.filter((v) => !d.categories.includes(v))];
+    else d.categories = d.categories.filter((c) => !config.values.includes(c));
   }
   return d;
 }
 
 // ── Field metadata ────────────────────────────────────────────────────────────
 
-type FieldId =
+export type FieldId =
   | 'organization' | 'title' | 'nickname' | 'note'
   | 'birthday' | 'anniversary' | 'photo'
-  | 'phones' | 'emails' | 'urls' | 'addresses';
+  | 'phones' | 'emails' | 'urls' | 'addresses' | 'categories';
 
-type Op = 'clear' | 'set' | 'add';
+export type Op = 'clear' | 'set' | 'add' | 'remove';
 
 const FIELD_DEFS: Array<{ id: FieldId; label: string; ops: Op[] }> = [
   { id: 'organization', label: 'Organization', ops: ['clear', 'set'] },
@@ -69,6 +77,7 @@ const FIELD_DEFS: Array<{ id: FieldId; label: string; ops: Op[] }> = [
   { id: 'emails',       label: 'Emails',       ops: ['clear', 'add'] },
   { id: 'urls',         label: 'URLs',         ops: ['clear', 'add'] },
   { id: 'addresses',    label: 'Addresses',    ops: ['clear'] },
+  { id: 'categories',   label: 'Tags',         ops: ['add', 'remove', 'clear'] },
 ];
 
 const PHONE_TYPES = ['CELL', 'VOICE', 'HOME', 'WORK', 'FAX', 'PAGER', 'OTHER'];
@@ -77,6 +86,7 @@ const EMAIL_TYPES = ['INTERNET', 'HOME', 'WORK', 'OTHER'];
 const opLabel = (o: Op) => {
   if (o === 'set') return 'Set to…';
   if (o === 'add') return 'Add new';
+  if (o === 'remove') return 'Remove';
   return 'Clear';
 };
 
@@ -84,19 +94,37 @@ const opLabel = (o: Op) => {
 
 interface Props {
   count: number;
+  /** The field the modal opens on (default: Organization). */
+  initialField?: FieldId;
+  /** The operation it opens on, if that field offers it; else the field's first. */
+  initialOp?: Op;
   onApply: (config: BulkEditConfig) => void;
   onCancel: () => void;
   applying: boolean;
+  /** Tags in use, offered when adding or removing tags. */
+  tagSuggestions?: string[];
 }
 
-export default function BulkEditModal({ count, onApply, onCancel, applying }: Props) {
-  const [fieldId, setFieldId] = useState<FieldId>('organization');
-  const [op, setOp] = useState<Op>('clear');
+export default function BulkEditModal({
+  count,
+  initialField = 'organization',
+  initialOp,
+  onApply,
+  onCancel,
+  applying,
+  tagSuggestions,
+}: Props) {
+  const [fieldId, setFieldId] = useState<FieldId>(initialField);
+  const [op, setOp] = useState<Op>(() => {
+    const ops = FIELD_DEFS.find((f) => f.id === initialField)?.ops ?? [];
+    return initialOp && ops.includes(initialOp) ? initialOp : (ops[0] ?? 'clear');
+  });
   const [textValue, setTextValue] = useState('');
   const [dateValue, setDateValue] = useState('');
   const [phoneValue, setPhoneValue] = useState<VCardPhone>({ value: '', types: ['CELL'], preferred: false });
   const [emailValue, setEmailValue] = useState<VCardEmail>({ value: '', types: ['INTERNET'], preferred: false });
   const [urlValue, setUrlValue] = useState('');
+  const [tagValues, setTagValues] = useState<string[]>([]);
 
   const fieldDef = FIELD_DEFS.find((f) => f.id === fieldId)!;
 
@@ -109,6 +137,7 @@ export default function BulkEditModal({ count, onApply, onCancel, applying }: Pr
     setPhoneValue({ value: '', types: ['CELL'], preferred: false });
     setEmailValue({ value: '', types: ['INTERNET'], preferred: false });
     setUrlValue('');
+    setTagValues([]);
   };
 
   const buildConfig = (): BulkEditConfig | null => {
@@ -134,6 +163,10 @@ export default function BulkEditModal({ count, onApply, onCancel, applying }: Pr
       if (op === 'clear') return { field: 'urls', op: 'clear' };
       if (op === 'add') return { field: 'urls', op: 'add', value: urlValue };
     }
+    if (fieldId === 'categories') {
+      if (op === 'clear') return { field: 'categories', op: 'clear' };
+      if (op === 'add' || op === 'remove') return { field: 'categories', op, values: tagValues };
+    }
     return null;
   };
 
@@ -144,6 +177,7 @@ export default function BulkEditModal({ count, onApply, onCancel, applying }: Pr
     if (fieldId === 'phones') return !phoneValue.value.trim();
     if (fieldId === 'emails') return !emailValue.value.trim();
     if (fieldId === 'urls') return !urlValue.trim();
+    if (fieldId === 'categories') return tagValues.length === 0;
     return false;
   })();
 
@@ -271,6 +305,9 @@ export default function BulkEditModal({ count, onApply, onCancel, applying }: Pr
                       ))}
                     </select>
                   </>
+                )}
+                {fieldId === 'categories' && (
+                  <TagInput value={tagValues} onChange={setTagValues} suggestions={tagSuggestions} />
                 )}
                 {fieldId === 'urls' && (
                   <input

@@ -45,9 +45,24 @@ export interface MeResponse {
 // validation) and the backend (PUT /api/settings JSON-schema enums) consume them,
 // so the two can't drift. Add a new value here once and both sides pick it up.
 
-export const SORT_BY = ['first', 'last'] as const;
+// How the contact list sorts: by a name, or by any list column but tags (a contact
+// can have several, so it has no one place in an order).
+export const SORT_BY = [
+  'first', 'last', 'organization', 'email', 'phone', 'title', 'nickname', 'city', 'birthday',
+  'addressBook',
+] as const;
 export const SORT_DIR = ['asc', 'desc'] as const;
 export const CONTACT_SUBTITLE_FIELDS = ['nickname', 'email', 'phone', 'organization', 'title', ''] as const;
+// Fields the contact list can show as columns. The setting is an ordered,
+// comma-separated list of these (see CONTACT_COLUMNS_PATTERN); the first ones
+// stay visible longest as the list narrows.
+export const CONTACT_COLUMNS = [
+  'email', 'phone', 'organization', 'title', 'nickname', 'city', 'birthday', 'addressBook',
+  'categories',
+] as const;
+export const DEFAULT_CONTACT_COLUMNS = 'email,phone,organization';
+const CONTACT_COLUMN_ALT = CONTACT_COLUMNS.join('|');
+export const CONTACT_COLUMNS_PATTERN = `^(?:(?:${CONTACT_COLUMN_ALT})(?:,(?:${CONTACT_COLUMN_ALT}))*)?$`;
 export const MAP_SERVICES = ['osm', 'google', 'apple'] as const;
 export const DARK_MODES = ['light', 'dark', 'system'] as const;
 export const TASK_LAYOUTS = ['list', 'compact', 'kanban', 'gantt'] as const;
@@ -57,6 +72,8 @@ export const JOURNALS_VIEWS = ['timeline', 'list', 'calendar'] as const;
 export const CALENDAR_TASK_DATES = ['due', 'dtstart', 'span'] as const;
 // Whether the Calendar view shows the tasks / journals overlay layer at all.
 export const CALENDAR_LAYER_TOGGLE = ['on', 'off'] as const;
+// Whether a contact row offers Email and Call on hover.
+export const CONTACT_QUICK_ACTIONS = ['on', 'off'] as const;
 // FullCalendar view names the Calendar page opens in. Must stay in sync with the
 // views CalendarPage registers in its toolbar. 'listAgenda' is a custom view
 // (frontend lib/calendarViews.ts): a two-week list starting today.
@@ -77,6 +94,7 @@ export const HOME_VIEWS = ['contacts', 'calendar', 'tasks', 'notes', 'journals']
 export type SortBy = (typeof SORT_BY)[number];
 export type SortDir = (typeof SORT_DIR)[number];
 export type ContactSubtitleField = (typeof CONTACT_SUBTITLE_FIELDS)[number];
+export type ContactColumn = (typeof CONTACT_COLUMNS)[number];
 export type MapService = (typeof MAP_SERVICES)[number];
 export type DarkMode = (typeof DARK_MODES)[number];
 export type TaskLayout = (typeof TASK_LAYOUTS)[number];
@@ -84,6 +102,7 @@ export type NotesView = (typeof NOTES_VIEWS)[number];
 export type JournalsView = (typeof JOURNALS_VIEWS)[number];
 export type CalendarTaskDate = (typeof CALENDAR_TASK_DATES)[number];
 export type CalendarLayerToggle = (typeof CALENDAR_LAYER_TOGGLE)[number];
+export type ContactQuickActions = (typeof CONTACT_QUICK_ACTIONS)[number];
 export type CalendarDefaultView = (typeof CALENDAR_DEFAULT_VIEWS)[number];
 export type WeekStart = (typeof WEEK_STARTS)[number];
 export type TimeFormat = (typeof TIME_FORMATS)[number];
@@ -147,12 +166,17 @@ export interface VCardPhone {
   value: string;
   types: string[];
   preferred: boolean;
+  // Opaque id of the stored vCard line this was read from (set by the server on
+  // read). Send it back unchanged so a save edits that line in place and keeps what
+  // isn't modeled here (its group, other parameters). Absent on a new item.
+  key?: string;
 }
 
 export interface VCardEmail {
   value: string;
   types: string[];
   preferred: boolean;
+  key?: string; // see VCardPhone.key
 }
 
 export interface VCardAddress {
@@ -163,6 +187,7 @@ export interface VCardAddress {
   postalCode: string;
   country: string;
   preferred: boolean;
+  key?: string; // see VCardPhone.key
 }
 
 export interface VCardName {
@@ -177,6 +202,7 @@ export interface VCardCustomField {
   property: string; // raw property name, e.g. "X-SIGNAL"
   value: string;
   parameters: Record<string, string>;
+  key?: string; // see VCardPhone.key
 }
 
 export interface ContactJson {
@@ -196,6 +222,8 @@ export interface ContactJson {
   note: string;
   photo: string | null; // base64 data URI or external URL
   customFields: VCardCustomField[];
+  /** CATEGORIES, shown as tags. Stored lines are edited in place on save. */
+  categories: string[];
 }
 
 export interface Contact {
@@ -280,6 +308,9 @@ export interface CreateContactRequest {
 export interface UpdateContactRequest {
   data: ContactJson;
   etag: string;
+  // Move the contact to this address book as part of the save. Absent or the
+  // contact's own address book: an ordinary update.
+  addressBookId?: string;
 }
 
 export interface ContactWriteResponse {

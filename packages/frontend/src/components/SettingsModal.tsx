@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import {
-  X, ArrowUpAZ, ArrowDownAZ, Sun, Moon, Monitor, List, LayoutGrid, Columns3, Grid, GanttChartSquare,
+  X, ArrowUpAZ, ArrowDownAZ, ArrowUp10, ArrowDown01, Sun, Moon, Monitor, List, LayoutGrid, Columns3, Grid, GanttChartSquare,
   AlignLeft, CalendarDays, CalendarClock, CalendarRange,
   BookUser, Calendar, CheckSquare, NotebookPen, ScrollText,
   Info, Eye, EyeOff, ChevronLeft, ChevronRight, Scale,
@@ -16,7 +16,8 @@ import Switch from './Switch';
 import { resolveDateFormat, weekStartForDay } from '../lib/dateFormat';
 import { BROWSER_ZONE, zoneLabel } from '../lib/timeZone';
 import { TimeZonePicker } from './TimeZonePicker';
-import type { SortBy, SortDir, ContactSubtitleField, MapService, DarkMode, TaskLayout, NotesView, JournalsView, CalendarTaskDate, CalendarLayerToggle, CalendarDefaultView, WeekStart, TimeFormat, TimeZoneSetting, HomeView } from '../contexts/Settings';
+import { CONTACT_SORT_OPTIONS, sortDirLabels, sortIsNumeric } from '../lib/contactList';
+import type { SortBy, SortDir, ContactSubtitleField, MapService, DarkMode, TaskLayout, NotesView, JournalsView, CalendarTaskDate, CalendarLayerToggle, CalendarDefaultView, WeekStart, TimeFormat, TimeZoneSetting, HomeView, ContactQuickActions } from '../contexts/Settings';
 
 const LAYER_TOGGLE_OPTIONS = [
   { value: 'on'  as CalendarLayerToggle, label: 'On',  icon: <Eye className="h-3.5 w-3.5" /> },
@@ -74,7 +75,7 @@ const SELECT_CLASS =
   'flex-1 rounded-md border border-input bg-background px-2 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-ring';
 
 export default function SettingsModal({ onClose }: SettingsModalProps) {
-  const { contactSort, updateContactSort, contactSubtitleField, updateContactSubtitleField, mapService, updateMapService, darkMode, updateDarkMode, taskDefaultLayout, updateTaskDefaultLayout, notesDefaultView, updateNotesDefaultView, journalsDefaultView, updateJournalsDefaultView, calendarTaskDate, updateCalendarTaskDate, calendarShowTasks, updateCalendarShowTasks, calendarShowJournals, updateCalendarShowJournals, calendarDefaultView, updateCalendarDefaultView, weekStart, updateWeekStart, timeFormat, updateTimeFormat, timeZone, updateTimeZone, homeView, updateHomeView } =
+  const { contactSort, updateContactSort, contactSubtitleField, updateContactSubtitleField, mapService, updateMapService, darkMode, updateDarkMode, taskDefaultLayout, updateTaskDefaultLayout, notesDefaultView, updateNotesDefaultView, journalsDefaultView, updateJournalsDefaultView, calendarTaskDate, updateCalendarTaskDate, calendarShowTasks, updateCalendarShowTasks, calendarShowJournals, updateCalendarShowJournals, calendarDefaultView, updateCalendarDefaultView, weekStart, updateWeekStart, timeFormat, updateTimeFormat, timeZone, updateTimeZone, homeView, updateHomeView, contactQuickActions, updateContactQuickActions } =
     useSettings();
   const isMobile = useIsMobile();
   const caps = useViewCapabilities();
@@ -103,6 +104,7 @@ export default function SettingsModal({ onClose }: SettingsModalProps) {
   const [timeFmt, setTimeFmt] = useState<TimeFormat>(timeFormat);
   const [tz, setTz] = useState<TimeZoneSetting>(timeZone);
   const [home, setHome] = useState<HomeView>(homeView);
+  const [quickActions, setQuickActions] = useState<ContactQuickActions>(contactQuickActions);
 
   // Only offer views the account can actually reach. The saved value stays in the
   // list even if its collections went away, so the select never renders blank.
@@ -126,6 +128,7 @@ export default function SettingsModal({ onClose }: SettingsModalProps) {
     updateTimeFormat(timeFmt);
     updateTimeZone(tz);
     updateHomeView(home);
+    updateContactQuickActions(quickActions);
     onClose();
   };
 
@@ -145,7 +148,8 @@ export default function SettingsModal({ onClose }: SettingsModalProps) {
     weekStartDay !== weekStart ||
     timeFmt !== timeFormat ||
     tz !== timeZone ||
-    home !== homeView;
+    home !== homeView ||
+    quickActions !== contactQuickActions;
 
   const panes = (
     <>
@@ -158,12 +162,13 @@ export default function SettingsModal({ onClose }: SettingsModalProps) {
                     onChange={(e) => setSortBy(e.target.value as SortBy)}
                     className={SELECT_CLASS}
                   >
-                    <option value="last">Last name</option>
-                    <option value="first">First name</option>
+                    {CONTACT_SORT_OPTIONS.map(([value, label]) => (
+                      <option key={value} value={value}>{label}</option>
+                    ))}
                   </select>
                   <button
                     onClick={() => setSortDir('asc')}
-                    title="Ascending (A → Z)"
+                    title={`Ascending (${sortDirLabels(sortBy).asc})`}
                     aria-label="Sort ascending"
                     className={cn(
                       'rounded-md border p-1.5 transition-colors',
@@ -172,11 +177,11 @@ export default function SettingsModal({ onClose }: SettingsModalProps) {
                         : 'border-input bg-background text-muted-foreground hover:bg-muted hover:text-foreground',
                     )}
                   >
-                    <ArrowDownAZ className="h-4 w-4" />
+                    {sortIsNumeric(sortBy) ? <ArrowDown01 className="h-4 w-4" /> : <ArrowDownAZ className="h-4 w-4" />}
                   </button>
                   <button
                     onClick={() => setSortDir('desc')}
-                    title="Descending (Z → A)"
+                    title={`Descending (${sortDirLabels(sortBy).desc})`}
                     aria-label="Sort descending"
                     className={cn(
                       'rounded-md border p-1.5 transition-colors',
@@ -185,7 +190,7 @@ export default function SettingsModal({ onClose }: SettingsModalProps) {
                         : 'border-input bg-background text-muted-foreground hover:bg-muted hover:text-foreground',
                     )}
                   >
-                    <ArrowUpAZ className="h-4 w-4" />
+                    {sortIsNumeric(sortBy) ? <ArrowUp10 className="h-4 w-4" /> : <ArrowUpAZ className="h-4 w-4" />}
                   </button>
                 </SettingRow>
 
@@ -204,6 +209,20 @@ export default function SettingsModal({ onClose }: SettingsModalProps) {
                     <option value="title">Title</option>
                   </select>
                 </SettingRow>
+
+                <SettingRow label="Quick actions">
+                  <SegmentedControl<ContactQuickActions>
+                    value={quickActions}
+                    onChange={setQuickActions}
+                    options={[
+                      { value: 'on',  label: 'On',  icon: <Eye className="h-3.5 w-3.5" /> },
+                      { value: 'off', label: 'Off', icon: <EyeOff className="h-3.5 w-3.5" /> },
+                    ]}
+                  />
+                </SettingRow>
+                <p className="-mt-2 text-xs text-muted-foreground">
+                  Email and Call buttons on a contact row when you point at it.
+                </p>
               </>
             )}
 

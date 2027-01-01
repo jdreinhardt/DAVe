@@ -115,11 +115,16 @@ DAV server (vCard text)
         │
         │  edit in UI
         ▼
-  serializeVCard()     → vCard text    (round-trips unknown fields)
+  serializeVCard(data, stored) → vCard text  (the stored vCard, edited in place)
   └─ PUT to the DAV server
+  └─ GET it back → parseVCard() → ContactJson + ETag returned to the client
 ```
 
-The parser handles vCard 3.0 and 4.0, line unfolding, escaped characters, grouped properties, and ENCODING=b (base64) photos. Unknown properties are preserved in `customFields` and written back verbatim.
+The parser handles vCard 3.0 and 4.0, line unfolding, escaped characters, grouped properties, and ENCODING=b (base64) photos. Non-standard properties (`X-…`) are exposed as `customFields`, and so are the standard ones offered as "other fields" (`OTHER_FIELD_PROPS`: GENDER, LANG, TZ, RELATED, IMPP, ROLE, EXPERTISE), each as its raw value and parameters; the frontend gives each a form of its own. Other standard properties the app doesn't model (GEO, KIND, MEMBER, …) aren't exposed at all. CATEGORIES is exposed as `categories` (shown as tags), merged from every CATEGORIES line the card has.
+
+A save never rebuilds the vCard from `ContactJson`. `updateContact` fetches the stored copy, and `serializeVCard` changes only the fields `ContactJson` models that actually changed; every other line, its group (Apple's `item1.` labels) and its parameters are written back as stored. List items (phones, emails, addresses, custom fields) carry a `key`, a hash of the stored line they were read from, so an edited item replaces its own line and keeps that line's group and other parameters; items sent without one are matched by content. A removed item takes the `X-` lines of its group with it; removing only an Apple label (`X-ABLabel`) keeps the item it labels. Tags are edited line by line too: a CATEGORIES line keeps the tags still wanted and is rewritten only if it lost one, a line left with none is removed, and new tags join the first line kept; a save without `categories` (an older client) leaves them alone. A move (`moveContact`, a PUT carrying another `addressBookId`) writes the edited stored copy to the new address book and then deletes the original through `createThen`, and an import writes each card as given. Only a contact created in the app is built from `ContactJson`.
+
+Every create, save and move then reads the card back from the server, and that copy, not the one sent, goes back to the client with its ETag. A server may rewrite a card as it stores it (Radicale re-serializes every one, changing parameter case and line order), and the list item keys must be hashes of the lines as stored, or the next save can't find its lines and edits them as new items, dropping their groups and labels. Not every server returns an ETag on PUT either, so the read-back is also where the ETag for the next `If-Match` comes from. It costs one GET per write. If the read fails, the response falls back to the card as sent.
 
 ## iCalendar pipeline
 
@@ -250,6 +255,7 @@ knowing which server it's on:
 | New object with a UID another object in the collection has | 201 (allowed) | 409 with `no-uid-conflict` | `writeFailure` |
 | DELETE with `If-Match` of an object deleted elsewhere | 412 | 404 | `writeFailure` |
 | A TZID whose VTIMEZONE isn't in the file | served as stored | VTIMEZONE added on GET | `addMissingTimezones` |
+| GENDER on a vCard 3.0 card (not a 3.0 property) | stored as sent: `F;she/her` | stored as text: `F\;she/her` | `parseGender` (frontend) reads both |
 | An event PUT into a tasks-only calendar | 403 | 201 (accepted) | — |
 | Time-range REPORT on a series with both RRULE and RDATE | skips the series | returns it | — (server bug; seeds use RRULE + EXDATE) |
 

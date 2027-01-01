@@ -213,13 +213,21 @@ describe('DateInput', () => {
   });
 
   it('does not offer days before min', () => {
-    const onChange = vi.fn();
-    render(<DateInput aria-label="Start" value="" min="2026-12-10" onChange={onChange} />);
-    const dialog = openPicker();
-    const early = within(dialog).getByRole('button', { name: 'Wednesday, December 9, 2026' });
-    expect(early).toHaveAttribute('aria-disabled', 'true');
-    fireEvent.click(early);
-    expect(onChange).not.toHaveBeenCalled();
+    // An empty field opens on today's month (or min's, if later), so today is pinned
+    // to December 2026: from January on, 9 December wasn't on the grid.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-15T12:00:00Z'));
+    try {
+      const onChange = vi.fn();
+      render(<DateInput aria-label="Start" value="" min="2026-12-10" onChange={onChange} />);
+      const dialog = openPicker();
+      const early = within(dialog).getByRole('button', { name: 'Wednesday, December 9, 2026' });
+      expect(early).toHaveAttribute('aria-disabled', 'true');
+      fireEvent.click(early);
+      expect(onChange).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('is the native input on phones', () => {
