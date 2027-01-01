@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import {
-  X, ArrowUpAZ, ArrowDownAZ, Sun, Moon, Monitor, List, LayoutGrid, Columns3, Grid, GanttChartSquare,
+  X, ArrowUpAZ, ArrowDownAZ, ArrowUp10, ArrowDown01, Sun, Moon, Monitor, List, LayoutGrid, Columns3, Grid, GanttChartSquare,
   AlignLeft, CalendarDays, CalendarClock, CalendarRange,
   BookUser, Calendar, CheckSquare, NotebookPen, ScrollText,
   Info, Eye, EyeOff, ChevronLeft, ChevronRight, Scale,
@@ -16,6 +16,7 @@ import Switch from './Switch';
 import { resolveDateFormat, weekStartForDay } from '../lib/dateFormat';
 import { BROWSER_ZONE, zoneLabel } from '../lib/timeZone';
 import { TimeZonePicker } from './TimeZonePicker';
+import { CONTACT_SORT_OPTIONS, sortDirLabels, sortIsNumeric } from '../lib/contactList';
 import type { SortBy, SortDir, ContactSubtitleField, MapService, DarkMode, TaskLayout, NotesView, JournalsView, CalendarTaskDate, CalendarLayerToggle, CalendarDefaultView, WeekStart, TimeFormat, TimeZoneSetting, HomeView, ContactQuickActions } from '../contexts/Settings';
 
 const LAYER_TOGGLE_OPTIONS = [
@@ -161,13 +162,13 @@ export default function SettingsModal({ onClose }: SettingsModalProps) {
                     onChange={(e) => setSortBy(e.target.value as SortBy)}
                     className={SELECT_CLASS}
                   >
-                    <option value="last">Last name</option>
-                    <option value="first">First name</option>
-                    <option value="organization">Organization</option>
+                    {CONTACT_SORT_OPTIONS.map(([value, label]) => (
+                      <option key={value} value={value}>{label}</option>
+                    ))}
                   </select>
                   <button
                     onClick={() => setSortDir('asc')}
-                    title="Ascending (A → Z)"
+                    title={`Ascending (${sortDirLabels(sortBy).asc})`}
                     aria-label="Sort ascending"
                     className={cn(
                       'rounded-md border p-1.5 transition-colors',
@@ -176,11 +177,11 @@ export default function SettingsModal({ onClose }: SettingsModalProps) {
                         : 'border-input bg-background text-muted-foreground hover:bg-muted hover:text-foreground',
                     )}
                   >
-                    <ArrowDownAZ className="h-4 w-4" />
+                    {sortIsNumeric(sortBy) ? <ArrowDown01 className="h-4 w-4" /> : <ArrowDownAZ className="h-4 w-4" />}
                   </button>
                   <button
                     onClick={() => setSortDir('desc')}
-                    title="Descending (Z → A)"
+                    title={`Descending (${sortDirLabels(sortBy).desc})`}
                     aria-label="Sort descending"
                     className={cn(
                       'rounded-md border p-1.5 transition-colors',
@@ -189,7 +190,7 @@ export default function SettingsModal({ onClose }: SettingsModalProps) {
                         : 'border-input bg-background text-muted-foreground hover:bg-muted hover:text-foreground',
                     )}
                   >
-                    <ArrowUpAZ className="h-4 w-4" />
+                    {sortIsNumeric(sortBy) ? <ArrowUp10 className="h-4 w-4" /> : <ArrowUpAZ className="h-4 w-4" />}
                   </button>
                 </SettingRow>
 

@@ -77,7 +77,10 @@ const EMPTY_LABELS: Record<Exclude<SortBy, 'first' | 'last'>, string> = {
   birthday: 'No birthday',
   addressBook: 'No address book',
 };
-const CATCH_ALLS = new Set<string>(['#', ...Object.values(EMPTY_LABELS)]);
+/** By birthday, those that aren't a date the list can place: after December. */
+const OTHER_MONTH = 13;
+const OTHER_DATES = 'Other dates';
+const CATCH_ALLS = new Set<string>(['#', OTHER_DATES, ...Object.values(EMPTY_LABELS)]);
 
 /** Whether a sort's headings make sense as letters on the A–Z rail. */
 export function sortHasRail(sortBy: SortBy): boolean {
@@ -117,9 +120,11 @@ function fieldParts(
       return digits ? [digits] : null;
     }
     case 'birthday': {
-      // Month and day: the calendar order of the year, whoever is older.
-      const date = c.data.birthday ? parseYearlyDate(c.data.birthday) : null;
-      return date ? [date.month, date.day] : null;
+      // Month and day: the calendar order of the year, whoever is older. One that
+      // isn't a date (text another client wrote, or only a month) goes after December.
+      if (!c.data.birthday) return null;
+      const date = parseYearlyDate(c.data.birthday);
+      return date ? [date.month, date.day] : [OTHER_MONTH, c.data.birthday];
     }
     default: {
       const value = columnValue(c, sortBy, ctx).trim();
@@ -172,7 +177,7 @@ export function groupLabel(c: Contact, sortBy: SortBy, ctx: ColumnContext = NO_C
     case 'initial':
       return initialOf(String(parts[0]));
     case 'month':
-      return monthName(Number(parts[0]), ctx.locale);
+      return parts[0] === OTHER_MONTH ? OTHER_DATES : monthName(Number(parts[0]), ctx.locale);
     case 'none':
       return '';
     default:
@@ -419,6 +424,35 @@ export const COLUMN_WIDTHS: Record<ContactColumn, string> = {
   addressBook: 'w-36',
   categories: 'w-40',
 };
+
+// Every column but tags can be sorted by, whether or not it's shown: on a phone
+// there are no columns, and a sort shouldn't change when its column is hidden.
+export const CONTACT_SORT_OPTIONS: [SortBy, string][] = [
+  ['last', 'Last name'],
+  ['first', 'First name'],
+  ...(
+    [
+      'organization',
+      'email',
+      'phone',
+      'title',
+      'nickname',
+      'city',
+      'birthday',
+      'addressBook',
+    ] as const
+  ).map((col): [SortBy, string] => [col, COLUMN_LABELS[col]]),
+];
+
+/** The two directions, as the list runs: A → Z for text, Jan → Dec or 0 → 9 for numbers. */
+export function sortDirLabels(sortBy: SortBy): { asc: string; desc: string } {
+  if (sortBy === 'birthday') return { asc: 'Jan → Dec', desc: 'Dec → Jan' };
+  if (sortIsNumeric(sortBy)) return { asc: '0 → 9', desc: '9 → 0' };
+  return { asc: 'A → Z', desc: 'Z → A' };
+}
+
+/** A direction label as words, for a screen reader: "A to Z". */
+export const spokenDir = (label: string) => label.replace(' → ', ' to ');
 
 /** Widths set by dragging a header's edge, in px; a missing key keeps the default. */
 export type ColumnWidths = Partial<Record<ContactColumn | 'name', number>>;

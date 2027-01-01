@@ -160,14 +160,18 @@ describe('sorting by a column', () => {
       contact('jan', 'J', 'J', { birthday: '2001-01-20' }),
       contact('jan0', 'K', 'K', { birthday: '1950-01-05' }),
       contact('none', 'N', 'N'),
+      // Not a date the list can place: not filed as missing.
+      contact('text', 'T', 'T', { birthday: '1985-04' }),
     ];
     expect(labels(cs, 'birthday')).toEqual([
       ['January', ['jan0', 'jan']],
       ['March', ['mar']],
       ['December', ['dec']],
+      ['Other dates', ['text']],
       ['No birthday', ['none']],
     ]);
     expect(ids(sortContacts(cs, 'birthday', 'desc', ctx))).toEqual([
+      'text',
       'dec',
       'mar',
       'jan',

@@ -87,8 +87,11 @@ import {
   parseColumnWidths,
   preferredValue,
   railEntries,
+  CONTACT_SORT_OPTIONS,
+  sortDirLabels,
   sortHasRail,
   sortIsNumeric,
+  spokenDir,
   searchContact,
   searchTerms,
   sortContacts,
@@ -979,7 +982,7 @@ export default function ContactsPage() {
               aria-label="Sort by"
               className="text-sm rounded-md border border-input bg-background px-2 py-1.5 focus:outline-none focus:ring-2 focus:ring-primary/50"
             >
-              {SORT_OPTIONS.map(([value, label]) => (
+              {CONTACT_SORT_OPTIONS.map(([value, label]) => (
                 <option key={value} value={value}>
                   {label}
                 </option>
@@ -2010,7 +2013,7 @@ function HeaderLabel({
         e.preventDefault();
         onSort();
       }}
-      aria-label={active ? `${label}, sorted ${spoken(dir)}` : `Sort by ${label}`}
+      aria-label={active ? `${label}, sorted ${spokenDir(dir)}` : `Sort by ${label}`}
       title={active ? `${dir} — click to reverse${drag}` : `Click to sort by ${label}${drag}`}
       className={cn(
         'flex max-w-full items-center gap-1 rounded cursor-pointer outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring',
@@ -2107,37 +2110,8 @@ function ResizeHandle({
 
 // ── Toolbar: sort and the options menu ───────────────────────────────────────
 
-// Every column but tags can be sorted by, whether or not it's shown: on a phone
-// there are no columns, and a sort shouldn't change when its column is hidden.
-const SORT_OPTIONS: [SortBy, string][] = [
-  ['last', 'Last name'],
-  ['first', 'First name'],
-  ...(
-    [
-      'organization',
-      'email',
-      'phone',
-      'title',
-      'nickname',
-      'city',
-      'birthday',
-      'addressBook',
-    ] as const
-  ).map((col): [SortBy, string] => [col, COLUMN_LABELS[col]]),
-];
-
 const isSortable = (col: ContactColumn): col is ContactColumn & SortBy =>
   (SORT_BY as readonly string[]).includes(col);
-
-/** The two directions, as the list runs: A → Z for text, Jan → Dec or 0 → 9 for numbers. */
-function sortDirLabels(sortBy: SortBy): { asc: string; desc: string } {
-  if (sortBy === 'birthday') return { asc: 'Jan → Dec', desc: 'Dec → Jan' };
-  if (sortIsNumeric(sortBy)) return { asc: '0 → 9', desc: '9 → 0' };
-  return { asc: 'A → Z', desc: 'Z → A' };
-}
-
-/** A direction label as words, for a screen reader: "A to Z". */
-const spoken = (label: string) => label.replace(' → ', ' to ');
 
 /**
  * What a header click does: sort by that field, or reverse the sort if it's the
@@ -2165,7 +2139,7 @@ function SortDirButton({
     <button
       type="button"
       onClick={() => onChange({ ...sort, sortDir: asc ? 'desc' : 'asc' })}
-      aria-label={`Sorted ${spoken(label)}, reverse`}
+      aria-label={`Sorted ${spokenDir(label)}, reverse`}
       title={`${label} — click to reverse`}
       className="flex h-7.75 items-center justify-center rounded-md border border-input bg-background px-2 text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
     >
@@ -2303,7 +2277,7 @@ function ViewMenu({
       {showSort && (
         <>
           <MenuHeading>Sort by</MenuHeading>
-          {SORT_OPTIONS.map(([value, label]) => (
+          {CONTACT_SORT_OPTIONS.map(([value, label]) => (
             <CheckItem
               key={value}
               role="menuitemradio"
