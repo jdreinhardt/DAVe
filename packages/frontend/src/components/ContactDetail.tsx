@@ -26,6 +26,7 @@ import { useDateFormat } from '../hooks/useDateFormat';
 import { describeOtherField } from '../lib/otherFields';
 import { todayInZone } from '../lib/timeZone';
 import { Link } from 'react-router-dom';
+import AccentBar from './AccentBar';
 import {
   anniversaryNote,
   birthdayNote,
@@ -275,13 +276,6 @@ export default function ContactDetail({
       </div>
       </div>
     </div>
-  );
-}
-
-/** The address book's colour across the top of a contact pane, as on task details. */
-export function AccentBar({ color }: { color: string | null }) {
-  return (
-    <div className="h-1.5 w-full shrink-0" style={{ backgroundColor: color || '#6C757D' }} />
   );
 }
 

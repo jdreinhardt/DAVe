@@ -4,6 +4,7 @@ import remarkGfm from 'remark-gfm';
 import { Edit2, Calendar, Tag, Trash2, X } from 'lucide-react';
 import type { Note, NoteJson, Calendar as CalendarType } from '@dave/shared';
 import VJournalEditForm from './VJournalEditForm.js';
+import AccentBar from './AccentBar';
 import { formatDate, formatDateMaybeTime } from '../lib/dateFormat';
 import { useDateFormat } from '../hooks/useDateFormat';
 
@@ -97,6 +98,7 @@ export default function VJournalDetail({
         />
       ) : (
     <div className="flex flex-col h-full min-h-0 overflow-y-auto">
+      <AccentBar color={calendars.find((c) => c.url === note.collectionUrl)?.color} />
       {/* Header */}
       <div className="px-4 pt-3 pb-3 shrink-0 border-b border-border">
         <div className="flex items-center gap-2 mb-2">

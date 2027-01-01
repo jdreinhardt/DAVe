@@ -7,6 +7,7 @@ import { cn } from '../lib/utils';
 import { applyNewDate, dateOnly } from '../lib/calendarLayers';
 import { todayInZone } from '../lib/timeZone';
 import { DateInput } from './DatePicker';
+import AccentBar from './AccentBar';
 
 interface VJournalEditFormProps {
   initial: NoteJson;
@@ -135,6 +136,8 @@ export default function VJournalEditForm({
 
   return (
     <form onSubmit={handleSubmit} className="flex flex-col h-full min-h-0">
+      {/* Follows the collection picker, as the contact form's does. */}
+      <AccentBar color={calendars.find((c) => c.url === collectionUrl)?.color} />
 
       {/* ── Top header area ── */}
       <div className="px-4 pt-4 pb-3 border-b border-border shrink-0 space-y-2">
