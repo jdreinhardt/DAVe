@@ -17,6 +17,11 @@ export function preferredValue<T extends { value: string; preferred: boolean }>(
   return (items.find((i) => i.preferred) ?? items[0])?.value ?? '';
 }
 
+/** The number a Call button dials: the preferred one that isn't a fax, else the first such. */
+export function callablePhone(c: Contact): string {
+  return preferredValue(c.data.phones.filter((p) => !p.types.includes('FAX')));
+}
+
 // Base sensitivity: case and accents don't separate names ("émile" sits with "emile"),
 // and numbers compare as numbers.
 const collator = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });

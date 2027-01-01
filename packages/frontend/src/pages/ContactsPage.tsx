@@ -21,6 +21,8 @@ import {
   ArrowUpAZ,
   Check,
   ChevronUp,
+  Mail,
+  Phone,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { ToolbarPrimaryEnd } from '../components/ToolbarFilters';
@@ -40,7 +42,7 @@ import { useCollectionVisibility } from '../contexts/CollectionVisibility';
 import { useContactDrag } from '../contexts/ContactDrag';
 import { useSettings } from '../contexts/Settings';
 import type { ContactSubtitleField, ContactSortSettings, SortBy } from '../contexts/Settings';
-import { cn } from '../lib/utils';
+import { cn, phoneHref } from '../lib/utils';
 import ContactDetail, { Avatar } from '../components/ContactDetail';
 import ContactEditForm, { emptyContactJson } from '../components/ContactEditForm';
 import DeleteContactDialog from '../components/DeleteContactDialog';
@@ -69,12 +71,14 @@ import {
   COLUMN_BREAKPOINTS,
   COLUMN_LABELS,
   COLUMN_WIDTHS,
+  callablePhone,
   columnValue,
   contactField,
   displayName,
   groupContacts,
   highlightParts,
   moveColumn,
+  preferredValue,
   railEntries,
   searchContact,
   searchTerms,
@@ -1306,33 +1310,36 @@ function ContactListItem({
         </label>
       </div>
 
-      <div className="min-w-0 flex-1">
-        <p
-          className={cn(
-            'text-sm font-medium truncate',
-            selected && !isChecked ? 'text-primary' : 'text-foreground',
-          )}
-        >
-          <Highlight text={displayName(contact)} terms={terms} />
-        </p>
-        {subtitle && (
-          <p className="text-xs text-muted-foreground truncate">
-            <Highlight text={subtitle} terms={terms} />
-          </p>
-        )}
-        {/* Where a search matched, when the row doesn't show that field: hidden
-            from the width at which the field's own column appears. */}
-        {hit?.text && (
+      <div className="min-w-0 flex-1 flex items-center gap-2">
+        <div className="min-w-0 flex-1">
           <p
             className={cn(
-              'text-xs text-muted-foreground truncate',
-              hitColumn >= 0 && COLUMN_HIDE_FROM[hitColumn],
+              'text-sm font-medium truncate',
+              selected && !isChecked ? 'text-primary' : 'text-foreground',
             )}
           >
-            <span className="text-muted-foreground/70">{hit.label}: </span>
-            <Highlight text={hit.text} terms={terms} />
+            <Highlight text={displayName(contact)} terms={terms} />
           </p>
-        )}
+          {subtitle && (
+            <p className="text-xs text-muted-foreground truncate">
+              <Highlight text={subtitle} terms={terms} />
+            </p>
+          )}
+          {/* Where a search matched, when the row doesn't show that field: hidden
+            from the width at which the field's own column appears. */}
+          {hit?.text && (
+            <p
+              className={cn(
+                'text-xs text-muted-foreground truncate',
+                hitColumn >= 0 && COLUMN_HIDE_FROM[hitColumn],
+              )}
+            >
+              <span className="text-muted-foreground/70">{hit.label}: </span>
+              <Highlight text={hit.text} terms={terms} />
+            </p>
+          )}
+        </div>
+        {!isMultiSelect && <QuickActions contact={contact} />}
       </div>
 
       {columns.map((col, i) => (
@@ -1415,6 +1422,50 @@ function ContactListItem({
             </PopoverMenu>
           )}
         </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Email and Call for a row, at the end of its name cell so the columns stay put.
+ * Shown on hover, or while the row has keyboard focus so Tab can reach them; never
+ * on a touch screen, where a tap opens the contact and its detail has both.
+ */
+function QuickActions({ contact }: { contact: Contact }) {
+  const email = preferredValue(contact.data.emails);
+  const phone = callablePhone(contact);
+  if (!email && !phone) return null;
+  const name = displayName(contact);
+  const button =
+    'rounded p-1 text-muted-foreground hover:text-foreground hover:bg-background transition-colors';
+  return (
+    // The clicks are the links'; they mustn't also open the row.
+    <div
+      className="hidden shrink-0 items-center gap-0.5 group-hover:flex group-focus-within:flex pointer-coarse:hidden!"
+      onClick={(e) => e.stopPropagation()}
+    >
+      {email && (
+        <a
+          href={`mailto:${email}`}
+          draggable={false}
+          title={`Email ${email}`}
+          aria-label={`Email ${name}`}
+          className={button}
+        >
+          <Mail className="h-3.5 w-3.5" />
+        </a>
+      )}
+      {phone && (
+        <a
+          href={phoneHref('tel', phone)}
+          draggable={false}
+          title={`Call ${phone}`}
+          aria-label={`Call ${name}`}
+          className={button}
+        >
+          <Phone className="h-3.5 w-3.5" />
+        </a>
       )}
     </div>
   );

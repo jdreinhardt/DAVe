@@ -342,6 +342,60 @@ test.describe('Contacts', () => {
     }
   });
 
+  test('a row offers Email and Call on hover and to the keyboard', async ({ page }) => {
+    const NAME = 'E2E Quick';
+    const vcf = [
+      'BEGIN:VCARD',
+      'VERSION:3.0',
+      'UID:e2e-quick-1',
+      `FN:${NAME}`,
+      'N:Quick;E2E;;;',
+      'TEL;TYPE=FAX,PREF:+1 555 010 8888',
+      'TEL;TYPE=WORK:+1 555 010 9999',
+      'EMAIL:quick@example.com',
+      'END:VCARD',
+    ].join('\r\n');
+    const books = (await (await page.request.get('/api/addressbooks')).json()) as { id: string }[];
+    const bookId = books[0]!.id;
+    expect(
+      (await page.request.post(`/api/addressbooks/${bookId}/import`, { data: { vcf } })).ok(),
+    ).toBeTruthy();
+
+    try {
+      await page.reload();
+      const row = contactRow(page, NAME);
+      const email = page.getByRole('link', { name: `Email ${NAME}` });
+      const call = page.getByRole('link', { name: `Call ${NAME}` });
+      await expect(row).toBeVisible();
+      await expect(email).toBeHidden();
+
+      await row.hover();
+      await expect(email).toHaveAttribute('href', 'mailto:quick@example.com');
+      // The preferred number is a fax, which can't take a call.
+      await expect(call).toHaveAttribute('href', 'tel:+15550109999');
+
+      // Reachable by Tab from the focused row, without a mouse.
+      await page.mouse.move(0, 0);
+      await expect(email).toBeHidden();
+      await row.focus();
+      await page.keyboard.press('Tab');
+      await expect(page.getByRole('checkbox', { name: `Select ${NAME}` })).toBeFocused();
+      await page.keyboard.press('Tab');
+      await expect(email).toBeFocused();
+      await page.keyboard.press('Tab');
+      await expect(call).toBeFocused();
+    } finally {
+      const contacts = (await (
+        await page.request.get(`/api/addressbooks/${bookId}/contacts`)
+      ).json()) as { id: string; etag: string; data: { uid: string } }[];
+      for (const c of contacts.filter((x) => x.data.uid === 'e2e-quick-1')) {
+        await page.request.delete(
+          `/api/addressbooks/${bookId}/contacts/${c.id}?etag=${encodeURIComponent(c.etag)}`,
+        );
+      }
+    }
+  });
+
   test('shift-click selects a range, and Esc clears it', async ({ page }) => {
     // Last names that sort next to each other, so nothing else lands inside the range.
     const names = ['E2E RangeA', 'E2E RangeB', 'E2E RangeC'];

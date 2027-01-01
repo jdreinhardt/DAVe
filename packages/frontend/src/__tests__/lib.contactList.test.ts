@@ -3,6 +3,7 @@ import type { Contact } from '@dave/shared';
 import {
   anniversaryNote,
   birthdayNote,
+  callablePhone,
   columnValue,
   formatBirthday,
   groupContacts,
@@ -385,5 +386,22 @@ describe('birthdays and anniversaries', () => {
     expect(anniversaryNote('2005-01-01', '2026-12-31')).toBe('21 years · 22nd tomorrow');
     expect(anniversaryNote('2003-01-01', '2026-12-31')).toBe('23 years · 24th tomorrow');
     expect(anniversaryNote('2015-01-01', '2026-12-31')).toBe('11 years · 12th tomorrow');
+  });
+});
+
+describe('callablePhone', () => {
+  const phone = (value: string, types: string[], preferred = false) => ({
+    value,
+    types,
+    preferred,
+  });
+
+  it('dials the preferred number, else the first, and never a fax', () => {
+    const c = (phones: ReturnType<typeof phone>[]) => contact('1', 'A', 'B', { phones });
+    expect(callablePhone(c([phone('1', ['HOME']), phone('2', ['CELL'], true)]))).toBe('2');
+    expect(callablePhone(c([phone('1', ['HOME']), phone('2', ['CELL'])]))).toBe('1');
+    expect(callablePhone(c([phone('1', ['FAX'], true), phone('2', ['WORK'])]))).toBe('2');
+    expect(callablePhone(c([phone('1', ['FAX', 'WORK'])]))).toBe('');
+    expect(callablePhone(c([]))).toBe('');
   });
 });
