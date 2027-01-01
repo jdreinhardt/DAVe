@@ -185,6 +185,8 @@ describe('PUT /api/settings validation', () => {
   it.each([
     ['weekStart', 'tuesday'],
     ['timeFormat', '24'],
+    // Tags are a column but not a sort: a contact can have several.
+    ['contactSortBy', 'categories'],
   ])('rejects an unknown %s', async (key, value) => {
     const res = await app.inject({
       method: 'PUT',
@@ -195,16 +197,16 @@ describe('PUT /api/settings validation', () => {
     expect(res.statusCode).toBe(400);
   });
 
-  it('round-trips the contact columns, and defaults them for clients that do not send them', async () => {
+  it('round-trips the contact columns and a sort by one, and defaults them for clients that do not send them', async () => {
     const put = await app.inject({
       method: 'PUT',
       url: '/api/settings',
       headers: { cookie },
-      payload: { ...VALID_BODY, contactSortBy: 'organization', contactColumns: 'birthday,email' },
+      payload: { ...VALID_BODY, contactSortBy: 'birthday', contactColumns: 'birthday,email' },
     });
     expect(put.statusCode).toBe(204);
     const get = await app.inject({ method: 'GET', url: '/api/settings', headers: { cookie } });
-    expect(get.json()).toMatchObject({ contactSortBy: 'organization', contactColumns: 'birthday,email' });
+    expect(get.json()).toMatchObject({ contactSortBy: 'birthday', contactColumns: 'birthday,email' });
 
     const older = await app.inject({
       method: 'PUT',

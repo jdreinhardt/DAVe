@@ -27,70 +27,212 @@ export function callablePhone(c: Contact): string {
 // and numbers compare as numbers.
 const collator = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
 
+const digitsOf = (s: string) => s.replace(/\D/g, '');
+
 /**
- * The parts a contact sorts by, most significant first. Compared part by part, so a
- * shorter family name sorts before a longer one it begins ("Lee" before "Leeann"),
- * whatever the given names are.
+ * The parts a contact sorts by name, most significant first. Compared part by part,
+ * so a shorter family name sorts before a longer one it begins ("Lee" before
+ * "Leeann"), whatever the given names are.
  */
-function sortParts(c: Contact, sortBy: SortBy): string[] {
+function nameParts(c: Contact, sortBy: 'first' | 'last'): string[] {
   const { family, given } = c.data.name;
   const name = displayName(c);
+  return sortBy === 'last'
+    ? family
+      ? [family, given, name]
+      : [name]
+    : given
+      ? [given, family, name]
+      : [name];
+}
+
+/**
+ * How a sort's headings are made: the initial of the value (as names are), the
+ * whole value, the birthday's month, or none at all (a phone number's digits
+ * make no useful heading).
+ */
+type Grouping = 'initial' | 'whole' | 'month' | 'none';
+
+const GROUPING: Record<SortBy, Grouping> = {
+  first: 'initial',
+  last: 'initial',
+  title: 'initial',
+  nickname: 'initial',
+  organization: 'whole',
+  city: 'whole',
+  addressBook: 'whole',
+  email: 'whole',
+  birthday: 'month',
+  phone: 'none',
+};
+
+/** The heading of contacts without the sorted-by value; listed last either way. */
+const EMPTY_LABELS: Record<Exclude<SortBy, 'first' | 'last'>, string> = {
+  organization: 'No organization',
+  email: 'No email',
+  phone: 'No phone',
+  title: 'No title',
+  nickname: 'No nickname',
+  city: 'No city',
+  birthday: 'No birthday',
+  addressBook: 'No address book',
+};
+const CATCH_ALLS = new Set<string>(['#', ...Object.values(EMPTY_LABELS)]);
+
+/** Whether a sort's headings make sense as letters on the A–Z rail. */
+export function sortHasRail(sortBy: SortBy): boolean {
+  return GROUPING[sortBy] === 'initial' || GROUPING[sortBy] === 'whole';
+}
+
+/** Whether a sort runs by number (Jan → Dec, 0 → 9) rather than by letter. */
+export function sortIsNumeric(sortBy: SortBy): boolean {
+  return sortBy === 'birthday' || sortBy === 'phone';
+}
+
+const NO_CONTEXT: ColumnContext = { locale: 'en', addressBookName: () => '' };
+
+/** An email address's domain, which by-email headings and ordering go by. */
+function emailDomain(email: string): string {
+  const at = email.lastIndexOf('@');
+  return (at >= 0 ? email.slice(at + 1) : email).trim().toLowerCase();
+}
+
+/**
+ * What a contact sorts by for a field, most significant first, or null when it
+ * has no value there.
+ */
+function fieldParts(
+  c: Contact,
+  sortBy: Exclude<SortBy, 'first' | 'last'>,
+  ctx: ColumnContext,
+): (string | number)[] | null {
   switch (sortBy) {
-    case 'last':
-      return family ? [family, given, name] : [name];
-    case 'first':
-      return given ? [given, family, name] : [name];
-    case 'organization':
-      return [c.data.organization, ...(family ? [family, given] : []), name];
+    case 'email': {
+      const email = preferredValue(c.data.emails).trim();
+      // By domain first, so the people at one sit together under its heading.
+      return email ? [emailDomain(email), email] : null;
+    }
+    case 'phone': {
+      const digits = digitsOf(preferredValue(c.data.phones));
+      return digits ? [digits] : null;
+    }
+    case 'birthday': {
+      // Month and day: the calendar order of the year, whoever is older.
+      const date = c.data.birthday ? parseYearlyDate(c.data.birthday) : null;
+      return date ? [date.month, date.day] : null;
+    }
+    default: {
+      const value = columnValue(c, sortBy, ctx).trim();
+      return value ? [value] : null;
+    }
   }
 }
 
-const NO_ORGANIZATION = 'No organization';
+function compareParts(a: (string | number)[], b: (string | number)[]): number {
+  const n = Math.max(a.length, b.length);
+  for (let i = 0; i < n; i++) {
+    const x = a[i] ?? '';
+    const y = b[i] ?? '';
+    const cmp =
+      typeof x === 'number' && typeof y === 'number'
+        ? x - y
+        : collator.compare(String(x), String(y));
+    if (cmp !== 0) return cmp;
+  }
+  return 0;
+}
 
 const stripAccents = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '');
 
-/**
- * The heading a contact is listed under: the initial of what it sorts by, '#' for
- * anything that doesn't start with a letter. By organization, the whole name.
- */
-export function groupLabel(c: Contact, sortBy: SortBy): string {
-  if (sortBy === 'organization') return c.data.organization.trim() || NO_ORGANIZATION;
-  const first = sortParts(c, sortBy)[0]!.trim();
+/** The initial a heading files under: accents stripped, '#' for anything but a letter. */
+function initialOf(value: string): string {
   // Strip accents so "Émile" files under E; other scripts keep their own letters.
-  const ch = [...stripAccents(first)][0] ?? '';
+  const ch = [...stripAccents(value.trim())][0] ?? '';
   return /\p{L}/u.test(ch) ? ch.toLocaleUpperCase() : '#';
 }
 
-/** The contacts in list order. */
-export function sortContacts(contacts: Contact[], sortBy: SortBy, sortDir: SortDir): Contact[] {
+function monthName(month: number, locale: string): string {
+  const name = new Intl.DateTimeFormat(locale, { month: 'long', timeZone: 'UTC' }).format(
+    Date.UTC(2000, month - 1, 1),
+  );
+  return name.charAt(0).toLocaleUpperCase(locale) + name.slice(1);
+}
+
+/**
+ * The heading a contact is listed under: the initial of what it sorts by ('#' for
+ * anything that doesn't start with a letter), the whole value (organization, city,
+ * address book, an email's domain), the birthday's month, or '' for none. Contacts
+ * without the value go under "No …".
+ */
+export function groupLabel(c: Contact, sortBy: SortBy, ctx: ColumnContext = NO_CONTEXT): string {
+  if (sortBy === 'first' || sortBy === 'last') return initialOf(nameParts(c, sortBy)[0]!);
+  const parts = fieldParts(c, sortBy, ctx);
+  if (!parts) return EMPTY_LABELS[sortBy];
+  switch (GROUPING[sortBy]) {
+    case 'initial':
+      return initialOf(String(parts[0]));
+    case 'month':
+      return monthName(Number(parts[0]), ctx.locale);
+    case 'none':
+      return '';
+    default:
+      return String(parts[0]);
+  }
+}
+
+/**
+ * The contacts in list order. By a field, contacts without it come last in either
+ * direction, and those that tie are in name order.
+ */
+export function sortContacts(
+  contacts: Contact[],
+  sortBy: SortBy,
+  sortDir: SortDir,
+  ctx: ColumnContext = NO_CONTEXT,
+): Contact[] {
   const sign = sortDir === 'asc' ? 1 : -1;
-  const keyed = contacts.map((c) => ({ c, parts: sortParts(c, sortBy) }));
+  if (sortBy === 'first' || sortBy === 'last') {
+    const keyed = contacts.map((c) => ({ c, parts: nameParts(c, sortBy) }));
+    keyed.sort((a, b) => sign * compareParts(a.parts, b.parts));
+    return keyed.map(({ c }) => c);
+  }
+  const keyed = contacts.map((c) => ({
+    c,
+    parts: fieldParts(c, sortBy, ctx),
+    name: nameParts(c, 'last'),
+  }));
   keyed.sort((a, b) => {
-    const n = Math.max(a.parts.length, b.parts.length);
-    for (let i = 0; i < n; i++) {
-      const cmp = collator.compare(a.parts[i] ?? '', b.parts[i] ?? '');
+    if (!a.parts || !b.parts) {
+      if (a.parts) return -1;
+      if (b.parts) return 1;
+    } else {
+      const cmp = compareParts(a.parts, b.parts);
       if (cmp !== 0) return sign * cmp;
     }
-    return 0;
+    return compareParts(a.name, b.name);
   });
   return keyed.map(({ c }) => c);
 }
 
 /**
- * Already-sorted contacts under their headings. '#' and "No organization" go last
+ * Already-sorted contacts under their headings. '#' and the "No …" groups go last
  * in either direction, as an index's catch-all does.
  */
-export function groupContacts(sorted: Contact[], sortBy: SortBy): [string, Contact[]][] {
+export function groupContacts(
+  sorted: Contact[],
+  sortBy: SortBy,
+  ctx: ColumnContext = NO_CONTEXT,
+): [string, Contact[]][] {
   // Keyed as the collator compares (no case or accents), so "Acme" and "ACME" share
   // one heading, the first one seen.
   const groups = new Map<string, [string, Contact[]]>();
   for (const c of sorted) {
-    const label = groupLabel(c, sortBy);
+    const label = groupLabel(c, sortBy, ctx);
     const key = stripAccents(label).toLocaleLowerCase();
     if (!groups.has(key)) groups.set(key, [label, []]);
     groups.get(key)![1].push(c);
   }
-  const last = ([label]: [string, Contact[]]) => label === '#' || label === NO_ORGANIZATION;
+  const last = ([label]: [string, Contact[]]) => CATCH_ALLS.has(label);
   const entries = [...groups.values()];
   return [...entries.filter((e) => !last(e)), ...entries.filter(last)];
 }
@@ -334,9 +476,7 @@ export function moveColumn(
 
 /** The rail letter a group heading files under: its initial, '#' for the catch-alls. */
 function railInitial(label: string): string {
-  if (label === '#' || label === NO_ORGANIZATION) return '#';
-  const ch = [...stripAccents(label)][0] ?? '';
-  return /\p{L}/u.test(ch) ? ch.toLocaleUpperCase() : '#';
+  return CATCH_ALLS.has(label) ? '#' : initialOf(label);
 }
 
 const LATIN = [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'];
@@ -387,8 +527,6 @@ export function railEntries(groups: [string, Contact[]][], sortDir: SortDir): Ra
 function fold(s: string): string {
   return stripAccents(s).toLocaleLowerCase();
 }
-
-const digitsOf = (s: string) => s.replace(/\D/g, '');
 
 /** A field search looks in, with the words shown in the row's "matched" line. */
 export type SearchField =

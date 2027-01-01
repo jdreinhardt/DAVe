@@ -120,7 +120,7 @@ test.describe('Contacts', () => {
       await expect(row).not.toContainText(ORG);
 
       // Sorting by organization lists it under its organization's heading.
-      await page.getByLabel('Sort by').selectOption('organization');
+      await page.getByLabel('Sort by', { exact: true }).selectOption('organization');
       await expect(page.getByText(ORG, { exact: true })).toBeVisible();
 
       await openMenu();
@@ -130,7 +130,7 @@ test.describe('Contacts', () => {
       expect((await download).suggestedFilename()).toMatch(/\.vcf$/);
     } finally {
       // Settings are per user and shared by every spec: put them back.
-      await page.getByLabel('Sort by').selectOption('last');
+      await page.getByLabel('Sort by', { exact: true }).selectOption('last');
       await openMenu();
       const org = page.getByRole('menuitemcheckbox', { name: 'Organization' });
       if ((await org.getAttribute('aria-checked')) === 'false') await org.click();

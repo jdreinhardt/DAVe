@@ -45,7 +45,12 @@ export interface MeResponse {
 // validation) and the backend (PUT /api/settings JSON-schema enums) consume them,
 // so the two can't drift. Add a new value here once and both sides pick it up.
 
-export const SORT_BY = ['first', 'last', 'organization'] as const;
+// How the contact list sorts: by a name, or by any list column but tags (a contact
+// can have several, so it has no one place in an order).
+export const SORT_BY = [
+  'first', 'last', 'organization', 'email', 'phone', 'title', 'nickname', 'city', 'birthday',
+  'addressBook',
+] as const;
 export const SORT_DIR = ['asc', 'desc'] as const;
 export const CONTACT_SUBTITLE_FIELDS = ['nickname', 'email', 'phone', 'organization', 'title', ''] as const;
 // Fields the contact list can show as columns. The setting is an ordered,

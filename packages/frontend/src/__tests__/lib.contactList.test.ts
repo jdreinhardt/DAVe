@@ -19,6 +19,7 @@ import {
   parseYearlyDate,
   yearlyDateThisYear,
   sortContacts,
+  sortHasRail,
 } from '../lib/contactList';
 import { parseContactColumns } from '../contexts/Settings';
 
@@ -126,6 +127,128 @@ describe('groupContacts', () => {
       ['Acme', ['a', 'b']],
       ['No organization', ['x']],
     ]);
+  });
+});
+
+describe('sorting by a column', () => {
+  const ctx = {
+    locale: 'en-US',
+    addressBookName: (id: string) => ({ w: 'Work', p: 'Personal' })[id] ?? '',
+  };
+  const email = (value: string) => ({ emails: [{ value, types: [], preferred: false }] });
+  const labels = (cs: Contact[], by: Parameters<typeof groupContacts>[1]) =>
+    groupContacts(sortContacts(cs, by, 'asc', ctx), by, ctx).map(([l, m]) => [l, ids(m)]);
+
+  it('by email, groups under the domain, people at one in address order', () => {
+    const cs = [
+      contact('z', 'Zed', 'Z', email('zed@acme.com')),
+      contact('b', 'Bo', 'B', email('bo@beta.org')),
+      contact('a', 'Al', 'A', email('al@ACME.com')),
+      contact('n', 'No', 'Mail'),
+    ];
+    expect(labels(cs, 'email')).toEqual([
+      ['acme.com', ['a', 'z']],
+      ['beta.org', ['b']],
+      ['No email', ['n']],
+    ]);
+  });
+
+  it('by birthday, runs Jan to Dec by month and day, whatever the year', () => {
+    const cs = [
+      contact('dec', 'D', 'D', { birthday: '1990-12-01' }),
+      contact('mar', 'M', 'M', { birthday: '--03-10' }),
+      contact('jan', 'J', 'J', { birthday: '2001-01-20' }),
+      contact('jan0', 'K', 'K', { birthday: '1950-01-05' }),
+      contact('none', 'N', 'N'),
+    ];
+    expect(labels(cs, 'birthday')).toEqual([
+      ['January', ['jan0', 'jan']],
+      ['March', ['mar']],
+      ['December', ['dec']],
+      ['No birthday', ['none']],
+    ]);
+    expect(ids(sortContacts(cs, 'birthday', 'desc', ctx))).toEqual([
+      'dec',
+      'mar',
+      'jan',
+      'jan0',
+      'none',
+    ]);
+  });
+
+  it('by phone, orders by the digits with no headings but "No phone"', () => {
+    const phone = (value: string) => ({ phones: [{ value, types: [], preferred: false }] });
+    const cs = [
+      contact('b', 'B', 'B', phone('+1 (555) 020-0000')),
+      contact('a', 'A', 'A', phone('+1 555 010 0000')),
+      contact('n', 'N', 'N'),
+    ];
+    expect(labels(cs, 'phone')).toEqual([
+      ['', ['a', 'b']],
+      ['No phone', ['n']],
+    ]);
+  });
+
+  it('by title or nickname, files under the initial', () => {
+    const cs = [
+      contact('e', 'E', 'E', { title: 'Engineer' }),
+      contact('a', 'A', 'A', { title: 'Architect' }),
+      contact('x', 'X', 'X'),
+    ];
+    expect(labels(cs, 'title')).toEqual([
+      ['A', ['a']],
+      ['E', ['e']],
+      ['No title', ['x']],
+    ]);
+  });
+
+  it('by city and address book, groups under the whole name', () => {
+    const at = (city: string) => ({
+      addresses: [
+        {
+          street: '',
+          city,
+          region: '',
+          postalCode: '',
+          country: '',
+          poBox: '',
+          extended: '',
+          types: [],
+          preferred: false,
+        },
+      ],
+    });
+    const cs = [contact('o', 'O', 'O', at('Oslo')), contact('b', 'B', 'B', at('Bergen'))];
+    expect(labels(cs, 'city')).toEqual([
+      ['Bergen', ['b']],
+      ['Oslo', ['o']],
+    ]);
+    const books = [
+      { ...contact('w', 'W', 'W'), addressBookId: 'w' },
+      { ...contact('p', 'P', 'P'), addressBookId: 'p' },
+    ];
+    expect(labels(books, 'addressBook')).toEqual([
+      ['Personal', ['p']],
+      ['Work', ['w']],
+    ]);
+  });
+
+  it('keeps contacts without the value last, and ties in name order, either way', () => {
+    const cs = [
+      contact('none', 'Aaron', 'Aardvark'),
+      contact('zb', 'Zed', 'Brown', { title: 'Chef' }),
+      contact('za', 'Amy', 'Adams', { title: 'Chef' }),
+      contact('dev', 'Dee', 'Dev', { title: 'Developer' }),
+    ];
+    expect(ids(sortContacts(cs, 'title', 'asc', ctx))).toEqual(['za', 'zb', 'dev', 'none']);
+    expect(ids(sortContacts(cs, 'title', 'desc', ctx))).toEqual(['dev', 'za', 'zb', 'none']);
+  });
+
+  it('shows the rail only for headings that are letters or names', () => {
+    expect(sortHasRail('last')).toBe(true);
+    expect(sortHasRail('email')).toBe(true);
+    expect(sortHasRail('birthday')).toBe(false);
+    expect(sortHasRail('phone')).toBe(false);
   });
 });
 

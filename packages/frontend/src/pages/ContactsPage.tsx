@@ -17,7 +17,9 @@ import {
   MoreHorizontal,
   MoreVertical,
   ArrowLeft,
+  ArrowDown01,
   ArrowDownAZ,
+  ArrowUp10,
   ArrowUpAZ,
   Check,
   ChevronUp,
@@ -83,6 +85,8 @@ import {
   parseColumnWidths,
   preferredValue,
   railEntries,
+  sortHasRail,
+  sortIsNumeric,
   searchContact,
   searchTerms,
   sortContacts,
@@ -275,14 +279,26 @@ export default function ContactsPage() {
 
   const isLoadingContacts = abQuery.isLoading || contactQueries.some((q) => q.isLoading);
 
+  const addressBooks = useMemo(() => abQuery.data ?? [], [abQuery.data]);
+  const addressBookById = useMemo(
+    () => new Map(addressBooks.map((ab) => [ab.id, ab])),
+    [addressBooks],
+  );
+  // Column values, and sorting by them (an address book's name, a birthday's month).
+  const columnCtx: ColumnContext = useMemo(
+    () => ({ locale, addressBookName: (id) => addressBookById.get(id)?.displayName ?? '' }),
+    [locale, addressBookById],
+  );
+
   const allContacts: Contact[] = useMemo(
     () =>
       sortContacts(
         contactQueries.flatMap((q) => q.data ?? []),
         contactSort.sortBy,
         contactSort.sortDir,
+        columnCtx,
       ),
-    [contactQueries, contactSort],
+    [contactQueries, contactSort, columnCtx],
   );
 
   // Every tag in use, for the filter and as suggestions while typing one.
@@ -314,8 +330,8 @@ export default function ContactsPage() {
   }, [allContacts, terms, tagFilter, hiddenAddressBooks, contactSubtitleField]);
 
   const groups = useMemo(
-    () => groupContacts(filtered, contactSort.sortBy),
-    [filtered, contactSort.sortBy],
+    () => groupContacts(filtered, contactSort.sortBy, columnCtx),
+    [filtered, contactSort.sortBy, columnCtx],
   );
 
   const rail = useMemo(
@@ -371,21 +387,12 @@ export default function ContactsPage() {
     [allContacts, selectedIds],
   );
 
-  const addressBooks = useMemo(() => abQuery.data ?? [], [abQuery.data]);
-  const addressBookById = useMemo(
-    () => new Map(addressBooks.map((ab) => [ab.id, ab])),
-    [addressBooks],
-  );
   const visibleAddressBooks = addressBooks.filter((ab) => !hiddenAddressBooks.has(ab.id));
 
   // The chosen columns, less the one the subtitle already shows under the name.
   const listColumns = useMemo(
     () => contactColumns.filter((col) => col !== contactSubtitleField),
     [contactColumns, contactSubtitleField],
-  );
-  const columnCtx: ColumnContext = useMemo(
-    () => ({ locale, addressBookName: (id) => addressBookById.get(id)?.displayName ?? '' }),
-    [locale, addressBookById],
   );
 
   // ── Selection helpers ────────────────────────────────────────────────────
@@ -1110,15 +1117,18 @@ export default function ContactsPage() {
 
               {groups.map(([letter, contacts]) => (
                 <div key={letter} data-group={letter}>
-                  <div
-                    className={cn(
-                      'sticky top-0 z-10 px-3 py-1 text-xs font-semibold text-muted-foreground bg-background/90 backdrop-blur-sm border-b border-border/50',
-                      // Below the column headers, when they show.
-                      listColumns.length > 0 && '@2xl:top-7',
-                    )}
-                  >
-                    {letter}
-                  </div>
+                  {/* By phone the list has no headings, bar "No phone" */}
+                  {letter && (
+                    <div
+                      className={cn(
+                        'sticky top-0 z-10 px-3 py-1 text-xs font-semibold text-muted-foreground bg-background/90 backdrop-blur-sm border-b border-border/50',
+                        // Below the column headers, when they show.
+                        listColumns.length > 0 && '@2xl:top-7',
+                      )}
+                    >
+                      {letter}
+                    </div>
+                  )}
                   {contacts.map((c) => (
                     <ContactListItem
                       key={c.id}
@@ -1150,9 +1160,12 @@ export default function ContactsPage() {
                 </div>
               ))}
             </div>
-            {!isLoadingContacts && groups.length > 1 && listOverflows && (
-              <AlphabetRail entries={rail} onJump={jumpToGroup} />
-            )}
+            {!isLoadingContacts &&
+              groups.length > 1 &&
+              listOverflows &&
+              sortHasRail(contactSort.sortBy) && (
+                <AlphabetRail entries={rail} onJump={jumpToGroup} />
+              )}
           </div>
         </div>
 
@@ -2026,11 +2039,34 @@ function ResizeHandle({
 
 // ── Toolbar: sort and the options menu ───────────────────────────────────────
 
+// Every column but tags can be sorted by, whether or not it's shown: on a phone
+// there are no columns, and a sort shouldn't change when its column is hidden.
 const SORT_OPTIONS: [SortBy, string][] = [
   ['last', 'Last name'],
   ['first', 'First name'],
-  ['organization', 'Organization'],
+  ...(
+    [
+      'organization',
+      'email',
+      'phone',
+      'title',
+      'nickname',
+      'city',
+      'birthday',
+      'addressBook',
+    ] as const
+  ).map((col): [SortBy, string] => [col, COLUMN_LABELS[col]]),
 ];
+
+/** The two directions, as the list runs: A → Z for text, Jan → Dec or 0 → 9 for numbers. */
+function sortDirLabels(sortBy: SortBy): { asc: string; desc: string } {
+  if (sortBy === 'birthday') return { asc: 'Jan → Dec', desc: 'Dec → Jan' };
+  if (sortIsNumeric(sortBy)) return { asc: '0 → 9', desc: '9 → 0' };
+  return { asc: 'A → Z', desc: 'Z → A' };
+}
+
+/** A direction label as words, for a screen reader: "A to Z". */
+const spoken = (label: string) => label.replace(' → ', ' to ');
 
 function SortDirButton({
   sort,
@@ -2040,13 +2076,15 @@ function SortDirButton({
   onChange: (s: ContactSortSettings) => void;
 }) {
   const asc = sort.sortDir === 'asc';
-  const Icon = asc ? ArrowDownAZ : ArrowUpAZ;
+  const numeric = sortIsNumeric(sort.sortBy);
+  const Icon = numeric ? (asc ? ArrowDown01 : ArrowUp10) : asc ? ArrowDownAZ : ArrowUpAZ;
+  const label = sortDirLabels(sort.sortBy)[sort.sortDir];
   return (
     <button
       type="button"
       onClick={() => onChange({ ...sort, sortDir: asc ? 'desc' : 'asc' })}
-      aria-label={asc ? 'Sorted A to Z, reverse' : 'Sorted Z to A, reverse'}
-      title={`${asc ? 'A → Z' : 'Z → A'} — click to reverse`}
+      aria-label={`Sorted ${spoken(label)}, reverse`}
+      title={`${label} — click to reverse`}
       className="flex h-7.75 items-center justify-center rounded-md border border-input bg-background px-2 text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
     >
       <Icon className="h-4 w-4" />
@@ -2200,7 +2238,7 @@ function ViewMenu({
               checked={sort.sortDir === dir}
               onClick={() => onSort({ ...sort, sortDir: dir })}
             >
-              {dir === 'asc' ? 'A → Z' : 'Z → A'}
+              {sortDirLabels(sort.sortBy)[dir]}
             </CheckItem>
           ))}
           <MenuDivider />
