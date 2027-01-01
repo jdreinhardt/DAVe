@@ -384,7 +384,24 @@ test.describe('Contacts', () => {
       await expect(email).toBeFocused();
       await page.keyboard.press('Tab');
       await expect(call).toBeFocused();
+
+      // Settings → Contacts turns them off.
+      await page.getByTitle('Settings').click();
+      const dialog = page.getByRole('dialog');
+      await dialog.getByRole('button', { name: 'Contacts', exact: true }).click();
+      await dialog.getByRole('button', { name: 'Off', exact: true }).click();
+      await dialog.getByRole('button', { name: 'Save', exact: true }).click();
+      await expect(dialog).not.toBeVisible();
+      await row.hover();
+      await expect(email).toHaveCount(0);
+      await expect(call).toHaveCount(0);
     } finally {
+      const settings = await page.request.get('/api/settings');
+      if (settings.ok()) {
+        await page.request.put('/api/settings', {
+          data: { ...(await settings.json()), contactQuickActions: 'on', updatedAt: Date.now() },
+        });
+      }
       const contacts = (await (
         await page.request.get(`/api/addressbooks/${bookId}/contacts`)
       ).json()) as { id: string; etag: string; data: { uid: string } }[];

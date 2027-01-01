@@ -70,6 +70,7 @@ export function applySessionSchema(db: DbInstance): void {
       time_zone        TEXT    NOT NULL DEFAULT 'auto',
       home_view        TEXT    NOT NULL DEFAULT 'contacts',
       contact_columns  TEXT    NOT NULL DEFAULT 'email,phone,organization',
+      contact_quick_actions TEXT NOT NULL DEFAULT 'on',
       updated_at       INTEGER NOT NULL DEFAULT 0
     );
 
@@ -109,5 +110,8 @@ export function applySessionSchema(db: DbInstance): void {
   }
   if (!settingsCols.some((c) => c.name === 'contact_columns')) {
     db.exec("ALTER TABLE user_settings ADD COLUMN contact_columns TEXT NOT NULL DEFAULT 'email,phone,organization'");
+  }
+  if (!settingsCols.some((c) => c.name === 'contact_quick_actions')) {
+    db.exec("ALTER TABLE user_settings ADD COLUMN contact_quick_actions TEXT NOT NULL DEFAULT 'on'");
   }
 }

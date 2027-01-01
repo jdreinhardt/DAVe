@@ -16,7 +16,7 @@ import Switch from './Switch';
 import { resolveDateFormat, weekStartForDay } from '../lib/dateFormat';
 import { BROWSER_ZONE, zoneLabel } from '../lib/timeZone';
 import { TimeZonePicker } from './TimeZonePicker';
-import type { SortBy, SortDir, ContactSubtitleField, MapService, DarkMode, TaskLayout, NotesView, JournalsView, CalendarTaskDate, CalendarLayerToggle, CalendarDefaultView, WeekStart, TimeFormat, TimeZoneSetting, HomeView } from '../contexts/Settings';
+import type { SortBy, SortDir, ContactSubtitleField, MapService, DarkMode, TaskLayout, NotesView, JournalsView, CalendarTaskDate, CalendarLayerToggle, CalendarDefaultView, WeekStart, TimeFormat, TimeZoneSetting, HomeView, ContactQuickActions } from '../contexts/Settings';
 
 const LAYER_TOGGLE_OPTIONS = [
   { value: 'on'  as CalendarLayerToggle, label: 'On',  icon: <Eye className="h-3.5 w-3.5" /> },
@@ -74,7 +74,7 @@ const SELECT_CLASS =
   'flex-1 rounded-md border border-input bg-background px-2 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-ring';
 
 export default function SettingsModal({ onClose }: SettingsModalProps) {
-  const { contactSort, updateContactSort, contactSubtitleField, updateContactSubtitleField, mapService, updateMapService, darkMode, updateDarkMode, taskDefaultLayout, updateTaskDefaultLayout, notesDefaultView, updateNotesDefaultView, journalsDefaultView, updateJournalsDefaultView, calendarTaskDate, updateCalendarTaskDate, calendarShowTasks, updateCalendarShowTasks, calendarShowJournals, updateCalendarShowJournals, calendarDefaultView, updateCalendarDefaultView, weekStart, updateWeekStart, timeFormat, updateTimeFormat, timeZone, updateTimeZone, homeView, updateHomeView } =
+  const { contactSort, updateContactSort, contactSubtitleField, updateContactSubtitleField, mapService, updateMapService, darkMode, updateDarkMode, taskDefaultLayout, updateTaskDefaultLayout, notesDefaultView, updateNotesDefaultView, journalsDefaultView, updateJournalsDefaultView, calendarTaskDate, updateCalendarTaskDate, calendarShowTasks, updateCalendarShowTasks, calendarShowJournals, updateCalendarShowJournals, calendarDefaultView, updateCalendarDefaultView, weekStart, updateWeekStart, timeFormat, updateTimeFormat, timeZone, updateTimeZone, homeView, updateHomeView, contactQuickActions, updateContactQuickActions } =
     useSettings();
   const isMobile = useIsMobile();
   const caps = useViewCapabilities();
@@ -103,6 +103,7 @@ export default function SettingsModal({ onClose }: SettingsModalProps) {
   const [timeFmt, setTimeFmt] = useState<TimeFormat>(timeFormat);
   const [tz, setTz] = useState<TimeZoneSetting>(timeZone);
   const [home, setHome] = useState<HomeView>(homeView);
+  const [quickActions, setQuickActions] = useState<ContactQuickActions>(contactQuickActions);
 
   // Only offer views the account can actually reach. The saved value stays in the
   // list even if its collections went away, so the select never renders blank.
@@ -126,6 +127,7 @@ export default function SettingsModal({ onClose }: SettingsModalProps) {
     updateTimeFormat(timeFmt);
     updateTimeZone(tz);
     updateHomeView(home);
+    updateContactQuickActions(quickActions);
     onClose();
   };
 
@@ -145,7 +147,8 @@ export default function SettingsModal({ onClose }: SettingsModalProps) {
     weekStartDay !== weekStart ||
     timeFmt !== timeFormat ||
     tz !== timeZone ||
-    home !== homeView;
+    home !== homeView ||
+    quickActions !== contactQuickActions;
 
   const panes = (
     <>
@@ -205,6 +208,20 @@ export default function SettingsModal({ onClose }: SettingsModalProps) {
                     <option value="title">Title</option>
                   </select>
                 </SettingRow>
+
+                <SettingRow label="Quick actions">
+                  <SegmentedControl<ContactQuickActions>
+                    value={quickActions}
+                    onChange={setQuickActions}
+                    options={[
+                      { value: 'on',  label: 'On',  icon: <Eye className="h-3.5 w-3.5" /> },
+                      { value: 'off', label: 'Off', icon: <EyeOff className="h-3.5 w-3.5" /> },
+                    ]}
+                  />
+                </SettingRow>
+                <p className="-mt-2 text-xs text-muted-foreground">
+                  Email and Call buttons on a contact row when you point at it.
+                </p>
               </>
             )}
 

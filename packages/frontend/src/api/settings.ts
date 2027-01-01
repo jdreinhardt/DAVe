@@ -18,6 +18,7 @@ export interface ServerSettings {
   timeZone: string;
   homeView: string;
   contactColumns: string;
+  contactQuickActions: string;
   updatedAt: number;
 }
 

@@ -67,6 +67,8 @@ export const JOURNALS_VIEWS = ['timeline', 'list', 'calendar'] as const;
 export const CALENDAR_TASK_DATES = ['due', 'dtstart', 'span'] as const;
 // Whether the Calendar view shows the tasks / journals overlay layer at all.
 export const CALENDAR_LAYER_TOGGLE = ['on', 'off'] as const;
+// Whether a contact row offers Email and Call on hover.
+export const CONTACT_QUICK_ACTIONS = ['on', 'off'] as const;
 // FullCalendar view names the Calendar page opens in. Must stay in sync with the
 // views CalendarPage registers in its toolbar. 'listAgenda' is a custom view
 // (frontend lib/calendarViews.ts): a two-week list starting today.
@@ -95,6 +97,7 @@ export type NotesView = (typeof NOTES_VIEWS)[number];
 export type JournalsView = (typeof JOURNALS_VIEWS)[number];
 export type CalendarTaskDate = (typeof CALENDAR_TASK_DATES)[number];
 export type CalendarLayerToggle = (typeof CALENDAR_LAYER_TOGGLE)[number];
+export type ContactQuickActions = (typeof CONTACT_QUICK_ACTIONS)[number];
 export type CalendarDefaultView = (typeof CALENDAR_DEFAULT_VIEWS)[number];
 export type WeekStart = (typeof WEEK_STARTS)[number];
 export type TimeFormat = (typeof TIME_FORMATS)[number];

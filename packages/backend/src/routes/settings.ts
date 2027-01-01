@@ -3,7 +3,7 @@ import {
   SORT_BY, SORT_DIR, CONTACT_SUBTITLE_FIELDS, MAP_SERVICES,
   DARK_MODES, TASK_LAYOUTS, NOTES_VIEWS, JOURNALS_VIEWS, CALENDAR_TASK_DATES,
   CALENDAR_LAYER_TOGGLE, CALENDAR_DEFAULT_VIEWS, WEEK_STARTS, TIME_FORMATS, HOME_VIEWS,
-  CONTACT_COLUMNS_PATTERN, DEFAULT_CONTACT_COLUMNS,
+  CONTACT_COLUMNS_PATTERN, DEFAULT_CONTACT_COLUMNS, CONTACT_QUICK_ACTIONS,
 } from '@dave/shared';
 import type { DbInstance } from '../db/index.js';
 import { isValidTimeZone } from '../lib/timeZone.js';
@@ -28,6 +28,7 @@ interface SettingsRow {
   time_zone: string;
   home_view: string;
   contact_columns: string;
+  contact_quick_actions: string;
   updated_at: number;
 }
 
@@ -49,6 +50,7 @@ interface SettingsBody {
   timeZone: string;
   homeView: string;
   contactColumns: string;
+  contactQuickActions: string;
   updatedAt: number;
 }
 
@@ -85,6 +87,7 @@ export async function settingsRoutes(
       timeZone:       row.time_zone,
       homeView:       row.home_view,
       contactColumns: row.contact_columns,
+      contactQuickActions: row.contact_quick_actions,
       updatedAt:      row.updated_at,
     } satisfies SettingsBody);
   });
@@ -117,6 +120,7 @@ export async function settingsRoutes(
           homeView:        { type: 'string', enum: [...HOME_VIEWS] },
           // An ordered list of CONTACT_COLUMNS, comma-separated; '' shows none.
           contactColumns:  { type: 'string', maxLength: 200, pattern: CONTACT_COLUMNS_PATTERN },
+          contactQuickActions: { type: 'string', enum: [...CONTACT_QUICK_ACTIONS] },
           updatedAt:       { type: 'integer', minimum: 0 },
         },
       },
@@ -137,8 +141,8 @@ export async function settingsRoutes(
          map_service, dark_mode, task_layout, notes_view, journals_view,
          calendar_task_date, calendar_show_tasks, calendar_show_journals,
          calendar_default_view, week_start, time_format, time_zone,
-         home_view, contact_columns, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         home_view, contact_columns, contact_quick_actions, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(username) DO UPDATE SET
         contact_sort_by  = excluded.contact_sort_by,
         contact_sort_dir = excluded.contact_sort_dir,
@@ -157,6 +161,7 @@ export async function settingsRoutes(
         time_zone        = excluded.time_zone,
         home_view        = excluded.home_view,
         contact_columns  = excluded.contact_columns,
+        contact_quick_actions = excluded.contact_quick_actions,
         updated_at       = excluded.updated_at
       WHERE excluded.updated_at > user_settings.updated_at
     `).run(
@@ -178,6 +183,7 @@ export async function settingsRoutes(
       body.timeZone       ?? 'auto',
       body.homeView       ?? 'contacts',
       body.contactColumns ?? DEFAULT_CONTACT_COLUMNS,
+      body.contactQuickActions ?? 'on',
       updatedAt,
     );
 

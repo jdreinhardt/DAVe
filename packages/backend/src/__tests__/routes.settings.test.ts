@@ -242,6 +242,37 @@ describe('PUT /api/settings validation', () => {
     expect(res.statusCode).toBe(400);
   });
 
+  it('round-trips quick actions, and keeps them on for clients that do not send them', async () => {
+    const put = await app.inject({
+      method: 'PUT',
+      url: '/api/settings',
+      headers: { cookie },
+      payload: { ...VALID_BODY, contactQuickActions: 'off' },
+    });
+    expect(put.statusCode).toBe(204);
+    const get = await app.inject({ method: 'GET', url: '/api/settings', headers: { cookie } });
+    expect(get.json()).toMatchObject({ contactQuickActions: 'off' });
+
+    await app.inject({
+      method: 'PUT',
+      url: '/api/settings',
+      headers: { cookie },
+      payload: { ...VALID_BODY, updatedAt: 2000 },
+    });
+    const after = await app.inject({ method: 'GET', url: '/api/settings', headers: { cookie } });
+    expect(after.json()).toMatchObject({ contactQuickActions: 'on' });
+  });
+
+  it('rejects a quick actions value other than on or off', async () => {
+    const res = await app.inject({
+      method: 'PUT',
+      url: '/api/settings',
+      headers: { cookie },
+      payload: { ...VALID_BODY, contactQuickActions: 'maybe' },
+    });
+    expect(res.statusCode).toBe(400);
+  });
+
   it('requires authentication', async () => {
     const res = await app.inject({
       method: 'PUT',

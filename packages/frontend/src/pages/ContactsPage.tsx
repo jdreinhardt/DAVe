@@ -146,6 +146,7 @@ export default function ContactsPage() {
     contactSubtitleField,
     contactColumns,
     updateContactColumns,
+    contactQuickActions,
   } = useSettings();
   const { locale } = useDateFormat();
 
@@ -1095,6 +1096,7 @@ export default function ContactsPage() {
                       selected={c.id === selectedId && showDetailPanel}
                       isChecked={selectedIds.has(c.id)}
                       isMultiSelect={isMultiSelect}
+                      quickActions={contactQuickActions === 'on'}
                       subtitleField={contactSubtitleField}
                       columns={listColumns}
                       columnCtx={columnCtx}
@@ -1208,6 +1210,7 @@ function ContactListItem({
   selected,
   isChecked,
   isMultiSelect,
+  quickActions,
   subtitleField,
   columns,
   columnCtx,
@@ -1227,6 +1230,7 @@ function ContactListItem({
   selected: boolean;
   isChecked: boolean;
   isMultiSelect: boolean;
+  quickActions: boolean;
   subtitleField: ContactSubtitleField;
   columns: ContactColumn[];
   columnCtx: ColumnContext;
@@ -1339,7 +1343,7 @@ function ContactListItem({
             </p>
           )}
         </div>
-        {!isMultiSelect && <QuickActions contact={contact} />}
+        {quickActions && !isMultiSelect && <QuickActions contact={contact} />}
       </div>
 
       {columns.map((col, i) => (

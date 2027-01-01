@@ -3,7 +3,7 @@ import {
   SORT_BY, SORT_DIR, CONTACT_SUBTITLE_FIELDS, MAP_SERVICES,
   DARK_MODES, TASK_LAYOUTS, NOTES_VIEWS, JOURNALS_VIEWS, CALENDAR_TASK_DATES,
   CALENDAR_LAYER_TOGGLE, CALENDAR_DEFAULT_VIEWS, WEEK_STARTS, TIME_FORMATS, HOME_VIEWS,
-  CONTACT_COLUMNS, DEFAULT_CONTACT_COLUMNS,
+  CONTACT_COLUMNS, DEFAULT_CONTACT_COLUMNS, CONTACT_QUICK_ACTIONS,
 } from '@dave/shared';
 import { fetchServerSettings, pushServerSettings } from '../api/settings.js';
 import type { ServerSettings } from '../api/settings.js';
@@ -16,11 +16,13 @@ export type {
   SortBy, SortDir, ContactSubtitleField, MapService,
   DarkMode, TaskLayout, NotesView, JournalsView, CalendarTaskDate, CalendarLayerToggle,
   CalendarDefaultView, WeekStart, TimeFormat, TimeZoneSetting, HomeView, ContactColumn,
+  ContactQuickActions,
 } from '@dave/shared';
 import type {
   SortBy, SortDir, ContactSubtitleField, MapService,
   DarkMode, TaskLayout, NotesView, JournalsView, CalendarTaskDate, CalendarLayerToggle,
   CalendarDefaultView, WeekStart, TimeFormat, TimeZoneSetting, HomeView, ContactColumn,
+  ContactQuickActions,
 } from '@dave/shared';
 
 export interface ContactSortSettings {
@@ -36,6 +38,9 @@ interface SettingsContextValue {
   /** The contact list's extra columns, in order. */
   contactColumns: ContactColumn[];
   updateContactColumns: (c: ContactColumn[]) => void;
+  /** Whether a contact row offers Email and Call on hover. */
+  contactQuickActions: ContactQuickActions;
+  updateContactQuickActions: (v: ContactQuickActions) => void;
   mapService: MapService;
   updateMapService: (s: MapService) => void;
   darkMode: DarkMode;
@@ -83,6 +88,7 @@ const TIME_FORMAT_KEY  = 'dave:settings:timeFormat';
 const TIME_ZONE_KEY    = 'dave:settings:timeZone';
 const HOME_VIEW_KEY    = 'dave:settings:homeView';
 const CONTACT_COLUMNS_KEY = 'dave:settings:contactColumns';
+const CONTACT_QUICK_ACTIONS_KEY = 'dave:settings:contactQuickActions';
 const UPDATED_AT_KEY   = 'dave:settings:updatedAt';
 
 // Owned by CalendarPage, cleared from here — see updateCalendarDefaultView.
@@ -240,6 +246,13 @@ export function parseContactColumns(raw: string | null | undefined): ContactColu
   return [...new Set(raw.split(','))].filter((c): c is ContactColumn => known.has(c));
 }
 
+function loadContactQuickActions(): ContactQuickActions {
+  try {
+    return validateOr(localStorage.getItem(CONTACT_QUICK_ACTIONS_KEY) ?? '', CONTACT_QUICK_ACTIONS, 'on');
+  } catch { /* ignore corrupt storage */ }
+  return 'on';
+}
+
 function loadContactColumns(): ContactColumn[] {
   try {
     return parseContactColumns(localStorage.getItem(CONTACT_COLUMNS_KEY));
@@ -281,6 +294,7 @@ function readAllFromStorage(): Omit<ServerSettings, 'updatedAt'> {
     timeZone:        loadTimeZone(),
     homeView:        loadHomeView(),
     contactColumns:  loadContactColumns().join(','),
+    contactQuickActions: loadContactQuickActions(),
   };
 }
 
@@ -329,6 +343,7 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
   });
   const [homeView, setHomeView] = useState<HomeView>(loadHomeView);
   const [contactColumns, setContactColumns] = useState<ContactColumn[]>(loadContactColumns);
+  const [contactQuickActions, setContactQuickActions] = useState<ContactQuickActions>(loadContactQuickActions);
   const [ready, setReady] = useState(false);
 
   // ── Update callbacks ─────────────────────────────────────────────────────────
@@ -455,6 +470,13 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
     debouncedPush();
   }, []);
 
+  const updateContactQuickActions = useCallback((v: ContactQuickActions) => {
+    setContactQuickActions(v);
+    try { localStorage.setItem(CONTACT_QUICK_ACTIONS_KEY, v); } catch { /* ignore */ }
+    saveUpdatedAt(Date.now());
+    debouncedPush();
+  }, []);
+
   // ── Server sync (apply server values when server timestamp is newer) ──────────
 
   const applyFromServer = useCallback((server: ServerSettings) => {
@@ -526,6 +548,10 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
     setContactColumns(cc);
     try { localStorage.setItem(CONTACT_COLUMNS_KEY, cc.join(',')); } catch { /* ignore */ }
 
+    const cqa = validateOr(server.contactQuickActions, CONTACT_QUICK_ACTIONS, 'on');
+    setContactQuickActions(cqa);
+    try { localStorage.setItem(CONTACT_QUICK_ACTIONS_KEY, cqa); } catch { /* ignore */ }
+
     saveUpdatedAt(server.updatedAt);
   }, []); // state setters are stable references
 
@@ -577,7 +603,7 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
   }, [darkMode]);
 
   return (
-    <SettingsContext value={{ contactSort, updateContactSort, contactSubtitleField, updateContactSubtitleField, mapService, updateMapService, darkMode, updateDarkMode, taskDefaultLayout, updateTaskDefaultLayout, notesDefaultView, updateNotesDefaultView, journalsDefaultView, updateJournalsDefaultView, calendarTaskDate, updateCalendarTaskDate, calendarShowTasks, updateCalendarShowTasks, calendarShowJournals, updateCalendarShowJournals, calendarDefaultView, updateCalendarDefaultView, weekStart, updateWeekStart, timeFormat, updateTimeFormat, timeZone, updateTimeZone, homeView, updateHomeView, contactColumns, updateContactColumns, ready }}>
+    <SettingsContext value={{ contactSort, updateContactSort, contactSubtitleField, updateContactSubtitleField, mapService, updateMapService, darkMode, updateDarkMode, taskDefaultLayout, updateTaskDefaultLayout, notesDefaultView, updateNotesDefaultView, journalsDefaultView, updateJournalsDefaultView, calendarTaskDate, updateCalendarTaskDate, calendarShowTasks, updateCalendarShowTasks, calendarShowJournals, updateCalendarShowJournals, calendarDefaultView, updateCalendarDefaultView, weekStart, updateWeekStart, timeFormat, updateTimeFormat, timeZone, updateTimeZone, homeView, updateHomeView, contactColumns, updateContactColumns, contactQuickActions, updateContactQuickActions, ready }}>
       {children}
     </SettingsContext>
   );
