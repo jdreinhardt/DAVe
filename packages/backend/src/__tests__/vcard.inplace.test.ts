@@ -234,6 +234,34 @@ describe('other fields (standard properties without a field of their own)', () =
     expect(out).toContain('IMPP;TYPE=work:xmpp:robin@example.org');
   });
 
+  it('removes only the label when the label is what was removed', () => {
+    // Apple writes some items as X- lines of their own: removing the label of a
+    // related name mustn't take the name with it.
+    const apple = [
+      'BEGIN:VCARD',
+      'VERSION:3.0',
+      'UID:other-2',
+      'FN:Robin Park',
+      'item3.X-ABRELATEDNAMES:Jane Park',
+      'item3.X-ABLabel:_$!<Sister>!$_',
+      'item4.X-ABDATE:2010-06-01',
+      'item4.X-ABLabel:_$!<Anniversary>!$_',
+      'END:VCARD',
+    ].join('\r\n');
+    const data = parseVCard(apple);
+    const withoutLabel = data.customFields.filter((f) => f.value !== '_$!<Sister>!$_');
+    const out = lines(serializeVCard({ ...data, customFields: withoutLabel }, apple));
+    expect(out).toContain('item3.X-ABRELATEDNAMES:Jane Park');
+    expect(out).not.toContain('item3.X-ABLabel:_$!<Sister>!$_');
+    expect(out).toContain('item4.X-ABLabel:_$!<Anniversary>!$_');
+
+    // Removing the item itself still takes its label.
+    const withoutDate = data.customFields.filter((f) => f.property !== 'X-ABDATE');
+    const out2 = lines(serializeVCard({ ...data, customFields: withoutDate }, apple));
+    expect(out2.some((l) => l.startsWith('item4.'))).toBe(false);
+    expect(out2).toContain('item3.X-ABLabel:_$!<Sister>!$_');
+  });
+
   it('adds a new one at the end', () => {
     const data = parseVCard(STORED);
     const customFields = [

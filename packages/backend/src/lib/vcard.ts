@@ -28,6 +28,10 @@ const STANDARD_PROPS = new Set([
 // stored.
 const OTHER_FIELD_PROPS = new Set(['GENDER', 'LANG', 'TZ', 'RELATED', 'IMPP', 'ROLE', 'EXPERTISE']);
 
+// Lines that only label the item of their group (item1.X-ABLabel:Spouse). A
+// removed item takes its group's other X- lines with it; a removed label doesn't.
+const GROUP_LABEL_PROPS = new Set(['X-ABLABEL']);
+
 const isOtherField = (property: string) => {
   const p = property.toUpperCase();
   return !STANDARD_PROPS.has(p) || OTHER_FIELD_PROPS.has(p);
@@ -569,7 +573,9 @@ function editVCard(stored: string, data: ContactJson): string | null {
   };
   const remove = (i: number) => {
     slots[i]!.line = null;
-    if (entries[i]!.group) removedGroups.add(entries[i]!.group.toUpperCase());
+    // Removing only a group's label (Apple's X-ABLabel) leaves the item it labels.
+    const e = entries[i]!;
+    if (e.group && !GROUP_LABEL_PROPS.has(e.property)) removedGroups.add(e.group.toUpperCase());
   };
 
   // A single-valued field: the first of its property, which is the one parsed.
