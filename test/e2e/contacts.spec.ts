@@ -92,7 +92,7 @@ test.describe('Contacts', () => {
       if (first === 'picker') await page.getByRole('menu').getByRole('menuitem').first().click();
     };
     const row = contactRow(page, NAME);
-    const headers = page.locator('[title="Drag to reorder"]');
+    const headers = page.locator('[data-column-headers] [data-column]');
     const header = (label: string) => headers.filter({ hasText: label });
     // Into the left half of a header: the dragged column goes before it.
     const dropBefore = { targetPosition: { x: 4, y: 4 } };
@@ -145,6 +145,69 @@ test.describe('Contacts', () => {
         await page.getByRole('menuitem', { name: 'Delete' }).click();
         await page.getByRole('button', { name: 'Delete' }).last().click();
         await expect(row).not.toBeVisible();
+      }
+    }
+  });
+
+  test('sorts by any column, from the toolbar or by clicking its header', async ({ page }) => {
+    const card = (n: string, email: string, bday: string) =>
+      [
+        'BEGIN:VCARD',
+        'VERSION:3.0',
+        `UID:e2e-sort-${n}`,
+        `FN:E2E Sort ${n}`,
+        `N:Sort ${n};E2E;;;`,
+        `EMAIL:${email}`,
+        `BDAY:${bday}`,
+        'END:VCARD',
+        '',
+      ].join('\r\n');
+    const vcf =
+      card('One', 'one@e2e-sort-b.test', '1990-03-10') +
+      card('Two', 'two@e2e-sort-a.test', '1985-11-02');
+    const books = (await (await page.request.get('/api/addressbooks')).json()) as { id: string }[];
+    const bookId = books[0]!.id;
+    expect(
+      (await page.request.post(`/api/addressbooks/${bookId}/import`, { data: { vcf } })).ok(),
+    ).toBe(true);
+    await page.reload();
+
+    const sortBy = page.getByLabel('Sort by', { exact: true });
+    const headers = page.locator('[data-column-headers]');
+    const group = (label: string) => page.locator(`[data-group="${label}"]`);
+    try {
+      // A header click sorts by its column; a second reverses it.
+      await headers.getByRole('button', { name: 'Sort by Email' }).click();
+      await expect(sortBy).toHaveValue('email');
+      await expect(headers.getByRole('button', { name: 'Email, sorted A to Z' })).toBeVisible();
+      // By email, people are listed under their address's domain.
+      await expect(group('e2e-sort-a.test')).toContainText('E2E Sort Two');
+      await expect(group('e2e-sort-b.test')).toContainText('E2E Sort One');
+      await headers.getByRole('button', { name: 'Email, sorted A to Z' }).click();
+      await expect(page.getByRole('button', { name: 'Sorted Z to A, reverse' })).toBeVisible();
+
+      // The toolbar offers columns that aren't shown, as the phone's menu does.
+      await sortBy.selectOption('birthday');
+      await expect(group('March')).toContainText('E2E Sort One');
+      await expect(group('November')).toContainText('E2E Sort Two');
+      await expect(page.getByRole('button', { name: 'Sorted Dec to Jan, reverse' })).toBeVisible();
+
+      // Name goes back to a name sort, from the start.
+      await headers.getByRole('button', { name: 'Sort by Name' }).click();
+      await expect(sortBy).toHaveValue('last');
+      await expect(page.getByRole('button', { name: 'Sorted A to Z, reverse' })).toBeVisible();
+    } finally {
+      // Settings are per user and shared by every spec: put them back.
+      await sortBy.selectOption('last');
+      const dir = page.getByRole('button', { name: 'Sorted Z to A, reverse' });
+      if (await dir.isVisible()) await dir.click();
+      const contacts = (await (
+        await page.request.get(`/api/addressbooks/${bookId}/contacts`)
+      ).json()) as { id: string; etag: string; data: { uid: string } }[];
+      for (const c of contacts.filter((x) => x.data.uid.startsWith('e2e-sort-'))) {
+        await page.request.delete(
+          `/api/addressbooks/${bookId}/contacts/${c.id}?etag=${encodeURIComponent(c.etag)}`,
+        );
       }
     }
   });

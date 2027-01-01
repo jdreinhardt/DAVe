@@ -17,8 +17,10 @@ import {
   MoreHorizontal,
   MoreVertical,
   ArrowLeft,
+  ArrowDown,
   ArrowDown01,
   ArrowDownAZ,
+  ArrowUp,
   ArrowUp10,
   ArrowUpAZ,
   Check,
@@ -29,7 +31,7 @@ import {
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { ToolbarPrimaryEnd } from '../components/ToolbarFilters';
-import { CONTACT_COLUMNS } from '@dave/shared';
+import { CONTACT_COLUMNS, SORT_BY } from '@dave/shared';
 import type { AddressBook, Contact, ContactColumn, ContactJson } from '@dave/shared';
 import { getAddressBooks, getContacts } from '../api/collections';
 import {
@@ -1101,6 +1103,8 @@ export default function ContactsPage() {
                   onMove={(col, before) =>
                     updateContactColumns(moveColumn(contactColumns, col, before))
                   }
+                  sort={contactSort}
+                  onSort={updateContactSort}
                 />
               )}
 
@@ -1835,9 +1839,13 @@ function ColumnHeaders({
   widths,
   onWidth,
   onMove,
+  sort,
+  onSort,
 }: {
   columns: ContactColumn[];
   widths: ColumnWidths;
+  sort: ContactSortSettings;
+  onSort: (sort: ContactSortSettings) => void;
   /** A new width for a column or the name, in px; null puts back the default. */
   onWidth: (key: ContactColumn | 'name', px: number | null) => void;
   onMove: (col: ContactColumn, before: ContactColumn | null) => void;
@@ -1891,7 +1899,12 @@ function ColumnHeaders({
         onDragOver={(e) => dragOver(e, 0, 'left')}
         onDrop={drop}
       >
-        <span className="block truncate">Name</span>
+        <HeaderLabel
+          label="Name"
+          sort={sort}
+          active={sort.sortBy === 'first' || sort.sortBy === 'last'}
+          onSort={() => onSort(headerSort(sort, 'name'))}
+        />
         <ResizeHandle
           label="Name"
           width={widths.name}
@@ -1904,8 +1917,9 @@ function ColumnHeaders({
       {columns.map((col, i) => (
         <span
           key={col}
+          data-column={col}
           draggable={resizing !== col}
-          title="Drag to reorder"
+          title={isSortable(col) ? undefined : 'Drag to reorder'}
           onDragStart={(e) => {
             e.dataTransfer.effectAllowed = 'move';
             // A private type, so a drop on a text field doesn't paste the label.
@@ -1926,7 +1940,17 @@ function ColumnHeaders({
           )}
           style={widths[col] ? { width: widths[col] } : undefined}
         >
-          <span className="block truncate">{COLUMN_LABELS[col]}</span>
+          {isSortable(col) ? (
+            <HeaderLabel
+              label={COLUMN_LABELS[col]}
+              sort={sort}
+              active={sort.sortBy === col}
+              draggable
+              onSort={() => onSort(headerSort(sort, col))}
+            />
+          ) : (
+            <span className="block truncate">{COLUMN_LABELS[col]}</span>
+          )}
           <ResizeHandle
             label={COLUMN_LABELS[col]}
             width={widths[col]}
@@ -1952,6 +1976,50 @@ function ColumnHeaders({
         onDrop={drop}
       />
     </div>
+  );
+}
+
+/**
+ * A header's label, which sorts by its field (or reverses the sort) when clicked.
+ * A span, not a button: a button inside a draggable header stops Firefox from
+ * starting the drag that reorders it.
+ */
+function HeaderLabel({
+  label,
+  sort,
+  active,
+  draggable,
+  onSort,
+}: {
+  label: string;
+  sort: ContactSortSettings;
+  active: boolean;
+  draggable?: boolean;
+  onSort: () => void;
+}) {
+  const dir = sortDirLabels(sort.sortBy)[sort.sortDir];
+  const Arrow = sort.sortDir === 'asc' ? ArrowUp : ArrowDown;
+  const drag = draggable ? ', drag to reorder' : '';
+  return (
+    <span
+      role="button"
+      tabIndex={0}
+      onClick={onSort}
+      onKeyDown={(e) => {
+        if (e.key !== 'Enter' && e.key !== ' ') return;
+        e.preventDefault();
+        onSort();
+      }}
+      aria-label={active ? `${label}, sorted ${spoken(dir)}` : `Sort by ${label}`}
+      title={active ? `${dir} — click to reverse${drag}` : `Click to sort by ${label}${drag}`}
+      className={cn(
+        'flex max-w-full items-center gap-1 rounded cursor-pointer outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring',
+        active && 'text-foreground',
+      )}
+    >
+      <span className="truncate">{label}</span>
+      {active && <Arrow className="h-3 w-3 shrink-0" aria-hidden />}
+    </span>
   );
 }
 
@@ -2058,6 +2126,9 @@ const SORT_OPTIONS: [SortBy, string][] = [
   ).map((col): [SortBy, string] => [col, COLUMN_LABELS[col]]),
 ];
 
+const isSortable = (col: ContactColumn): col is ContactColumn & SortBy =>
+  (SORT_BY as readonly string[]).includes(col);
+
 /** The two directions, as the list runs: A → Z for text, Jan → Dec or 0 → 9 for numbers. */
 function sortDirLabels(sortBy: SortBy): { asc: string; desc: string } {
   if (sortBy === 'birthday') return { asc: 'Jan → Dec', desc: 'Dec → Jan' };
@@ -2067,6 +2138,17 @@ function sortDirLabels(sortBy: SortBy): { asc: string; desc: string } {
 
 /** A direction label as words, for a screen reader: "A to Z". */
 const spoken = (label: string) => label.replace(' → ', ' to ');
+
+/**
+ * What a header click does: sort by that field, or reverse the sort if it's the
+ * one already in use. The Name header sorts by last name unless a name sort is on.
+ */
+function headerSort(sort: ContactSortSettings, by: SortBy | 'name'): ContactSortSettings {
+  const active =
+    by === 'name' ? sort.sortBy === 'first' || sort.sortBy === 'last' : sort.sortBy === by;
+  if (active) return { ...sort, sortDir: sort.sortDir === 'asc' ? 'desc' : 'asc' };
+  return { sortBy: by === 'name' ? 'last' : by, sortDir: 'asc' };
+}
 
 function SortDirButton({
   sort,
