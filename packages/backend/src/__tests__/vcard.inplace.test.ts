@@ -168,6 +168,29 @@ describe('editing a stored vCard in place', () => {
   });
 });
 
+describe('a birthday with an Apple placeholder year', () => {
+  const STORED = [
+    'BEGIN:VCARD',
+    'VERSION:3.0',
+    'FN:Iris',
+    'UID:uid-bday-apple',
+    'BDAY;X-APPLE-OMIT-YEAR=1604;VALUE=date:1604-03-15',
+    'END:VCARD',
+  ].join('\r\n');
+
+  it('is written back as stored when the birthday is unchanged', () => {
+    const data = parseVCard(STORED);
+    const out = serializeVCard({ ...data, note: 'Changed' }, STORED);
+    expect(out).toContain('BDAY;X-APPLE-OMIT-YEAR=1604;VALUE=date:1604-03-15');
+  });
+
+  it('takes a changed birthday, year and all', () => {
+    const data = parseVCard(STORED);
+    const out = serializeVCard({ ...data, birthday: '1990-03-15' }, STORED);
+    expect(parseVCard(out).birthday).toBe('1990-03-15');
+  });
+});
+
 describe('contact tags (CATEGORIES)', () => {
   const TAGGED = [
     'BEGIN:VCARD',

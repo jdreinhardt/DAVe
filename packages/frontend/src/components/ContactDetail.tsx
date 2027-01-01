@@ -1,6 +1,6 @@
 /* eslint-disable @eslint-react/no-array-index-key -- read-only render of a contact: rows are never
    reordered here, have no id, and may legitimately repeat, so position is the stable key. */
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Mail,
   MessageSquare,
@@ -15,11 +15,16 @@ import {
   Edit2,
   Trash2,
   X,
+  Copy,
+  Check,
 } from 'lucide-react';
 import type { Contact, VCardAddress } from '@dave/shared';
 import { useSettings } from '../contexts/Settings';
 import type { MapService } from '../contexts/Settings';
-import { cn, buildMapUrl, parseFloatingDate } from '../lib/utils';
+import { cn, buildMapUrl, copyText, phoneHref } from '../lib/utils';
+import { useDateFormat } from '../hooks/useDateFormat';
+import { todayInZone } from '../lib/timeZone';
+import { anniversaryNote, birthdayNote, formatBirthday, nextYearly } from '../lib/contactList';
 
 interface ContactDetailProps {
   contact: Contact;
@@ -43,7 +48,8 @@ export default function ContactDetail({
 }: ContactDetailProps) {
   const { data } = contact;
   const { mapService } = useSettings();
-  const [openPhonePopup, setOpenPhonePopup] = useState<number | null>(null);
+  const fmt = useDateFormat();
+  const today = todayInZone(fmt.timeZone);
 
   const displayName =
     data.fullName ||
@@ -121,50 +127,21 @@ export default function ContactDetail({
       {/* Phones */}
       {data.phones.length > 0 && (
         <Section icon={<Phone className="h-4 w-4" />} title="Phone">
-          {data.phones.map((p, i) => {
-            const isMobile = p.types.some((t) => t === 'CELL' || t === 'MOBILE');
-            return (
-              <FieldRow key={i} label={typeLabel(p.types, 'Phone')} preferred={p.preferred}>
-                {isMobile ? (
-                  <div className="relative inline-block">
-                    <button
-                      onClick={() => setOpenPhonePopup(openPhonePopup === i ? null : i)}
-                      className="text-sm text-primary hover:underline"
-                    >
-                      {p.value}
-                    </button>
-                    {openPhonePopup === i && (
-                      <>
-                        <div className="fixed inset-0 z-10" onClick={() => setOpenPhonePopup(null)} />
-                        <div className="absolute left-0 top-full mt-1 z-20 w-36 rounded-md border border-border bg-background shadow-lg py-1">
-                          <a
-                            href={`tel:${p.value}`}
-                            className="flex items-center gap-2 px-3 py-1.5 text-sm hover:bg-muted"
-                            onClick={() => setOpenPhonePopup(null)}
-                          >
-                            <Phone className="h-4 w-4 text-muted-foreground" />
-                            Call
-                          </a>
-                          <a
-                            href={`sms:${p.value}`}
-                            className="flex items-center gap-2 px-3 py-1.5 text-sm hover:bg-muted"
-                            onClick={() => setOpenPhonePopup(null)}
-                          >
-                            <MessageSquare className="h-4 w-4 text-muted-foreground" />
-                            Message
-                          </a>
-                        </div>
-                      </>
-                    )}
-                  </div>
-                ) : (
-                  <a href={`tel:${p.value}`} className="text-sm text-primary hover:underline">
-                    {p.value}
-                  </a>
-                )}
-              </FieldRow>
-            );
-          })}
+          {data.phones.map((p, i) => (
+            <FieldRow
+              key={i}
+              label={typeLabel(p.types, 'Phone')}
+              preferred={p.preferred}
+              copy={{ value: p.value, label: 'phone number' }}
+            >
+              {/* A fax can't take a call or a message; it's there to copy. */}
+              {p.types.includes('FAX') ? (
+                <span className="text-sm text-foreground">{p.value}</span>
+              ) : (
+                <PhoneMenu value={p.value} />
+              )}
+            </FieldRow>
+          ))}
         </Section>
       )}
 
@@ -172,7 +149,12 @@ export default function ContactDetail({
       {data.emails.length > 0 && (
         <Section icon={<Mail className="h-4 w-4" />} title="Email">
           {data.emails.map((e, i) => (
-            <FieldRow key={i} label={typeLabel(e.types, 'Email')} preferred={e.preferred}>
+            <FieldRow
+              key={i}
+              label={typeLabel(e.types, 'Email')}
+              preferred={e.preferred}
+              copy={{ value: e.value, label: 'email address' }}
+            >
               <a
                 href={`mailto:${e.value}`}
                 className="text-primary hover:underline break-all"
@@ -188,7 +170,12 @@ export default function ContactDetail({
       {data.addresses.length > 0 && (
         <Section icon={<MapPin className="h-4 w-4" />} title="Address">
           {data.addresses.map((a, i) => (
-            <FieldRow key={i} label={typeLabel(a.types, 'Address')} preferred={a.preferred}>
+            <FieldRow
+              key={i}
+              label={typeLabel(a.types, 'Address')}
+              preferred={a.preferred}
+              copy={{ value: addressLines(a).join('\n'), label: 'address' }}
+            >
               <AddressBlock address={a} mapService={mapService} />
             </FieldRow>
           ))}
@@ -199,7 +186,7 @@ export default function ContactDetail({
       {data.urls.length > 0 && (
         <Section icon={<Globe className="h-4 w-4" />} title="Website">
           {data.urls.map((url, i) => (
-            <FieldRow key={i}>
+            <FieldRow key={i} copy={{ value: url, label: 'website' }}>
               <a
                 href={url}
                 target="_blank"
@@ -216,9 +203,25 @@ export default function ContactDetail({
       {/* Personal dates */}
       {(data.birthday || data.anniversary) && (
         <Section icon={<Cake className="h-4 w-4" />} title="Important dates">
-          {data.birthday && <FieldRow label="Birthday">{formatDate(data.birthday)}</FieldRow>}
+          {data.birthday && (
+            <FieldRow label="Birthday">
+              <YearlyDate
+                value={data.birthday}
+                note={birthdayNote(data.birthday, today)}
+                today={today}
+                locale={fmt.locale}
+              />
+            </FieldRow>
+          )}
           {data.anniversary && (
-            <FieldRow label="Anniversary">{formatDate(data.anniversary)}</FieldRow>
+            <FieldRow label="Anniversary">
+              <YearlyDate
+                value={data.anniversary}
+                note={anniversaryNote(data.anniversary, today)}
+                today={today}
+                locale={fmt.locale}
+              />
+            </FieldRow>
           )}
         </Section>
       )}
@@ -305,37 +308,203 @@ function Section({
 function FieldRow({
   label,
   preferred,
+  copy,
   children,
 }: {
   label?: string;
   preferred?: boolean;
+  /** Adds a copy button after the value; `label` names it ("Copy email address"). */
+  copy?: { value: string; label: string };
   children: React.ReactNode;
 }) {
   return (
-    <div className="flex items-start gap-3">
+    <div className="group flex items-start gap-3">
+      {/* A fixed column, so the values line up whatever their labels say. A row
+          without a label takes the full width: an empty column reads as a gap. */}
       {label !== undefined && (
-        <span
-          className={cn(
-            'text-xs rounded px-1.5 py-0.5 shrink-0 mt-0.5',
-            preferred
-              ? 'bg-primary/10 text-primary font-medium'
-              : 'bg-muted text-muted-foreground',
-          )}
-        >
-          {label}
-        </span>
+        <div className="w-24 shrink-0 mt-0.5">
+          <span
+            title={label}
+            className={cn(
+              'inline-block max-w-full truncate align-top text-xs rounded px-1.5 py-0.5',
+              preferred
+                ? 'bg-primary/10 text-primary font-medium'
+                : 'bg-muted text-muted-foreground',
+            )}
+          >
+            {label}
+          </span>
+        </div>
       )}
-      <div className="flex-1 text-sm">{children}</div>
+      <div className="flex-1 min-w-0 flex items-start gap-1 text-sm">
+        <div className="min-w-0">{children}</div>
+        {copy && <CopyButton value={copy.value} label={copy.label} />}
+      </div>
     </div>
   );
 }
 
-function AddressBlock({ address, mapService }: { address: VCardAddress; mapService: MapService }) {
-  const lines = [
+/**
+ * Copies a value, then shows a tick for a moment. Shown on hover or focus where
+ * there's a mouse; always on touch screens, which have no hover.
+ */
+function CopyButton({ value, label }: { value: string; label: string }) {
+  const [result, setResult] = useState<'copied' | 'failed' | null>(null);
+  useEffect(() => {
+    if (!result) return;
+    const t = setTimeout(() => setResult(null), 1500);
+    return () => clearTimeout(t);
+  }, [result]);
+  const title =
+    result === 'copied' ? 'Copied' : result === 'failed' ? "Couldn't copy" : `Copy ${label}`;
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => void copyText(value).then((ok) => setResult(ok ? 'copied' : 'failed'))}
+        title={title}
+        aria-label={`Copy ${label}`}
+        className={cn(
+          'shrink-0 -my-0.5 p-1 rounded text-muted-foreground hover:text-foreground hover:bg-muted transition-opacity',
+          result
+            ? 'opacity-100'
+            : 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100',
+        )}
+      >
+        {result === 'copied' ? (
+          <Check className="h-3.5 w-3.5 text-green-600 dark:text-green-400" />
+        ) : result === 'failed' ? (
+          <X className="h-3.5 w-3.5 text-destructive" />
+        ) : (
+          <Copy className="h-3.5 w-3.5" />
+        )}
+      </button>
+      <span className="sr-only" aria-live="polite">
+        {result === 'copied' ? 'Copied' : result === 'failed' ? "Couldn't copy" : ''}
+      </span>
+    </>
+  );
+}
+
+/** A phone number that opens Call and Message, as a small menu. */
+function PhoneMenu({ value }: { value: string }) {
+  const [open, setOpen] = useState(false);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    menuRef.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      // Capture, and stopped here: Esc closes this menu, not the contact behind it.
+      e.stopPropagation();
+      e.preventDefault();
+      setOpen(false);
+      buttonRef.current?.focus();
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [open]);
+
+  const onMenuKey = (e: React.KeyboardEvent) => {
+    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+    e.preventDefault();
+    const items = [...(menuRef.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [])];
+    const i = items.indexOf(document.activeElement as HTMLElement);
+    const next = e.key === 'ArrowDown' ? i + 1 : i - 1;
+    items[(next + items.length) % items.length]?.focus();
+  };
+
+  const item =
+    'flex items-center gap-2 px-3 py-1.5 text-sm text-foreground hover:bg-muted focus:bg-muted focus:outline-none';
+  return (
+    <div className="relative inline-block">
+      <button
+        ref={buttonRef}
+        type="button"
+        onClick={() => setOpen((o) => !o)}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        className="text-sm text-primary hover:underline text-left"
+      >
+        {value}
+      </button>
+      {open && (
+        <>
+          <div className="fixed inset-0 z-10" onClick={() => setOpen(false)} />
+          <div
+            ref={menuRef}
+            role="menu"
+            aria-label={value}
+            onKeyDown={onMenuKey}
+            className="absolute left-0 top-full mt-1 z-20 w-36 rounded-md border border-border bg-background shadow-lg py-1"
+          >
+            <a
+              role="menuitem"
+              href={phoneHref('tel', value)}
+              className={item}
+              onClick={() => setOpen(false)}
+            >
+              <Phone className="h-4 w-4 text-muted-foreground" />
+              Call
+            </a>
+            <a
+              role="menuitem"
+              href={phoneHref('sms', value)}
+              className={item}
+              onClick={() => setOpen(false)}
+            >
+              <MessageSquare className="h-4 w-4 text-muted-foreground" />
+              Message
+            </a>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+/** A birthday or anniversary, with how long until it next comes round. */
+function YearlyDate({
+  value,
+  note,
+  today,
+  locale,
+}: {
+  value: string;
+  note: string | null;
+  today: string;
+  locale: string;
+}) {
+  const isToday = nextYearly(value, today)?.daysUntil === 0;
+  return (
+    <>
+      <span className="text-foreground">{formatBirthday(value, locale, 'long')}</span>
+      {note && (
+        <span
+          className={cn(
+            'block text-xs',
+            isToday ? 'text-primary font-medium' : 'text-muted-foreground',
+          )}
+        >
+          {note}
+        </span>
+      )}
+    </>
+  );
+}
+
+function addressLines(address: VCardAddress): string[] {
+  return [
     address.street,
     [address.city, address.region, address.postalCode].filter(Boolean).join(', '),
     address.country,
   ].filter(Boolean);
+}
+
+function AddressBlock({ address, mapService }: { address: VCardAddress; mapService: MapService }) {
+  const lines = addressLines(address);
   const query = lines.join(', ');
   return (
     <a
@@ -418,19 +587,6 @@ function typeLabel(types: string[], fallback: string): string {
     VOICE: 'Voice', FAX: 'Fax', OTHER: 'Other',
   };
   return types.map((t) => friendly[t] ?? t).join(' / ');
-}
-
-function formatDate(iso: string): string {
-  // Birthdays are floating dates — parseFloatingDate keeps them off UTC so they
-  // don't render a day early. No-year values (--MMDD) format without the year.
-  const parsed = parseFloatingDate(iso);
-  if (!parsed) return iso;
-  return parsed.date.toLocaleDateString(
-    undefined,
-    parsed.hasYear
-      ? { year: 'numeric', month: 'long', day: 'numeric' }
-      : { month: 'long', day: 'numeric' },
-  );
 }
 
 // Re-export helpers used by the list

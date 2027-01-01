@@ -106,19 +106,106 @@ export function contactField(c: Contact, field: ContactSubtitleField): string {
   }
 }
 
-/** A birthday as stored ('YYYY-MM-DD', or '--MM-DD' without a year), for a list cell. */
-export function formatBirthday(value: string, locale: string): string {
-  const m = value.match(/^(?:(\d{4})|--)-?(\d{2})-?(\d{2})$/);
-  if (!m) return value;
-  const [, year, month, day] = m;
-  // A leap year stands in for a missing one, so --02-29 still formats.
-  const date = new Date(Date.UTC(Number(year ?? 2000), Number(month) - 1, Number(day)));
+/**
+ * A birthday or anniversary as stored: 'YYYY-MM-DD' (or 'YYYYMMDD'), or '--MM-DD'
+ * (or '--MMDD') without a year. A vCard 4.0 date may carry a time; the date is
+ * taken as written, never moved through a zone. Anything else, such as free text,
+ * is null.
+ */
+export function parseYearlyDate(
+  value: string,
+): { year: number | null; month: number; day: number } | null {
+  const m = value.trim().match(/^(?:(\d{4})|--)-?(\d{2})-?(\d{2})(?:T[\d:.]*(?:Z|[+-][\d:]+)?)?$/);
+  if (!m) return null;
+  const year = m[1] ? Number(m[1]) : null;
+  const month = Number(m[2]);
+  const day = Number(m[3]);
+  // A leap year stands in for a missing one, so --02-29 is a date.
+  if (month < 1 || month > 12 || day < 1 || day > daysInMonth(year ?? 2000, month)) return null;
+  return { year, month, day };
+}
+
+function daysInMonth(year: number, month: number): number {
+  return new Date(Date.UTC(year, month, 0)).getUTCDate();
+}
+
+/** A stored birthday or anniversary as a date, without the year when it has none. */
+export function formatBirthday(
+  value: string,
+  locale: string,
+  month: 'short' | 'long' = 'short',
+): string {
+  const d = parseYearlyDate(value);
+  if (!d) return value;
+  const date = new Date(Date.UTC(d.year ?? 2000, d.month - 1, d.day));
   return new Intl.DateTimeFormat(locale, {
-    month: 'short',
+    month,
     day: 'numeric',
-    ...(year ? { year: 'numeric' } : {}),
+    ...(d.year !== null ? { year: 'numeric' } : {}),
     timeZone: 'UTC',
   }).format(date);
+}
+
+/**
+ * When a yearly date next comes round, counted from `today` ('YYYY-MM-DD', in the
+ * display zone): the days until then (0 on the day itself) and, with a year, the
+ * number of years it marks. A 29 February falls on the 28th in other years. Null
+ * for a value that isn't a date, or a date that hasn't happened yet.
+ */
+export function nextYearly(
+  value: string,
+  today: string,
+): { daysUntil: number; years: number | null } | null {
+  const d = parseYearlyDate(value);
+  const t = parseYearlyDate(today);
+  if (!d || !t || t.year === null) return null;
+  const on = (year: number) =>
+    Date.UTC(year, d.month - 1, Math.min(d.day, daysInMonth(year, d.month)));
+  const now = Date.UTC(t.year, t.month - 1, t.day);
+  if (d.year !== null && on(d.year) > now) return null;
+  const year = on(t.year) >= now ? t.year : t.year + 1;
+  return {
+    daysUntil: Math.round((on(year) - now) / 86_400_000),
+    years: d.year === null ? null : year - d.year,
+  };
+}
+
+function untilText(days: number): string {
+  if (days === 0) return 'today';
+  if (days === 1) return 'tomorrow';
+  if (days <= 31) return `in ${days} days`;
+  const months = Math.round(days / 30.44);
+  return `in ${months} month${months === 1 ? '' : 's'}`;
+}
+
+function ordinal(n: number): string {
+  const suffix = { one: 'st', two: 'nd', few: 'rd', other: 'th' } as Record<string, string>;
+  return `${n}${suffix[new Intl.PluralRules('en', { type: 'ordinal' }).select(n)] ?? 'th'}`;
+}
+
+const capitalize = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+
+/** "Age 36 · turns 37 in 2 months", "Turns 37 today"; without a year, "In 9 days". */
+export function birthdayNote(value: string, today: string): string | null {
+  const next = nextYearly(value, today);
+  if (!next) return null;
+  const until = untilText(next.daysUntil);
+  if (next.years === null) return capitalize(until);
+  if (next.daysUntil === 0) return `Turns ${next.years} ${until}`;
+  const age = next.years - 1;
+  return age > 0 ? `Age ${age} · turns ${next.years} ${until}` : `Turns 1 ${until}`;
+}
+
+/** "12 years · 13th in 2 months", "13th today"; without a year, "In 9 days". */
+export function anniversaryNote(value: string, today: string): string | null {
+  const next = nextYearly(value, today);
+  if (!next) return null;
+  const until = untilText(next.daysUntil);
+  if (next.years === null) return capitalize(until);
+  if (next.daysUntil === 0) return `${ordinal(next.years)} ${until}`;
+  const years = next.years - 1;
+  const so = years > 0 ? `${years} year${years === 1 ? '' : 's'} · ` : '';
+  return `${so}${ordinal(next.years)} ${until}`;
 }
 
 export interface ColumnContext {

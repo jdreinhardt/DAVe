@@ -1,6 +1,10 @@
 @import "tailwindcss";
 @plugin "@tailwindcss/typography";
 
+/* `dark:` follows the app's theme setting (the .dark class on <html>), not the
+   OS preference, which Tailwind v4 uses by default. */
+@custom-variant dark (&:where(.dark, .dark *));
+
 /* CSS custom properties for theming. Updated by .dark class for dark mode. */
 :root {
   --background: oklch(1 0 0);

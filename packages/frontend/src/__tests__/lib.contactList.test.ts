@@ -1,6 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import type { Contact } from '@dave/shared';
 import {
+  anniversaryNote,
+  birthdayNote,
   columnValue,
   formatBirthday,
   groupContacts,
@@ -10,6 +12,8 @@ import {
   railEntries,
   searchContact,
   searchTerms,
+  nextYearly,
+  parseYearlyDate,
   sortContacts,
 } from '../lib/contactList';
 import { parseContactColumns } from '../contexts/Settings';
@@ -302,5 +306,84 @@ describe('search', () => {
       { text: 'la', match: false },
     ]);
     expect(highlightParts('plain', [])).toEqual([{ text: 'plain', match: false }]);
+  });
+});
+
+// vitest runs these in America/New_York, west of UTC, where a date read as UTC
+// midnight shows the day before.
+describe('birthdays and anniversaries', () => {
+  it('reads every stored form, and rejects dates that would roll over', () => {
+    expect(parseYearlyDate('1985-04-15')).toEqual({ year: 1985, month: 4, day: 15 });
+    expect(parseYearlyDate('19850415')).toEqual({ year: 1985, month: 4, day: 15 });
+    expect(parseYearlyDate('  1985-04-15  ')).toEqual({ year: 1985, month: 4, day: 15 });
+    for (const v of ['--0415', '--04-15']) {
+      expect(parseYearlyDate(v), v).toEqual({ year: null, month: 4, day: 15 });
+    }
+    expect(parseYearlyDate('--0229')).toEqual({ year: null, month: 2, day: 29 });
+    expect(parseYearlyDate('2024-02-29')).toEqual({ year: 2024, month: 2, day: 29 });
+    for (const v of [
+      '2023-02-29',
+      '2024-13-01',
+      '2024-00-10',
+      '2024-04-00',
+      '2024-04-31',
+      '--1345',
+      '',
+      'circa 1900',
+    ]) {
+      expect(parseYearlyDate(v), v).toBeNull();
+    }
+  });
+
+  it('takes the date of a value with a time as written, not moved through a zone', () => {
+    expect(parseYearlyDate('1985-04-15T00:00:00Z')).toEqual({ year: 1985, month: 4, day: 15 });
+    expect(parseYearlyDate('19531015T231000Z')).toEqual({ year: 1953, month: 10, day: 15 });
+    expect(formatBirthday('1985-04-15T00:00:00Z', 'en-US', 'long')).toBe('April 15, 1985');
+  });
+
+  it('formats long, and without a year when there is none', () => {
+    expect(formatBirthday('1985-04-15', 'en-US', 'long')).toBe('April 15, 1985');
+    expect(formatBirthday('--04-15', 'en-US', 'long')).toBe('April 15');
+    expect(formatBirthday('circa 1900', 'en-US', 'long')).toBe('circa 1900');
+  });
+
+  it('counts the days to the next one, across the new year', () => {
+    expect(nextYearly('1990-03-10', '2026-12-31')).toEqual({ daysUntil: 69, years: 37 });
+    expect(nextYearly('1990-12-31', '2026-12-31')).toEqual({ daysUntil: 0, years: 36 });
+    expect(nextYearly('1990-12-30', '2026-12-31')).toEqual({ daysUntil: 364, years: 37 });
+    expect(nextYearly('--01-01', '2026-12-31')).toEqual({ daysUntil: 1, years: null });
+  });
+
+  it('keeps a 29 February on the 28th in other years', () => {
+    expect(nextYearly('2000-02-29', '2027-01-01')).toEqual({ daysUntil: 58, years: 27 });
+    expect(nextYearly('2000-02-29', '2027-02-28')).toEqual({ daysUntil: 0, years: 27 });
+    expect(nextYearly('2000-02-29', '2028-02-28')).toEqual({ daysUntil: 1, years: 28 });
+  });
+
+  it('has nothing to count for a date still to come, or one that is not a date', () => {
+    expect(nextYearly('2027-05-01', '2026-12-31')).toBeNull();
+    expect(nextYearly('circa 1900', '2026-12-31')).toBeNull();
+  });
+
+  it('describes a birthday', () => {
+    expect(birthdayNote('1990-03-10', '2026-12-31')).toBe('Age 36 · turns 37 in 2 months');
+    expect(birthdayNote('1990-01-09', '2026-12-31')).toBe('Age 36 · turns 37 in 9 days');
+    expect(birthdayNote('1990-01-01', '2026-12-31')).toBe('Age 36 · turns 37 tomorrow');
+    expect(birthdayNote('1990-12-31', '2026-12-31')).toBe('Turns 36 today');
+    expect(birthdayNote('2026-06-01', '2026-12-31')).toBe('Turns 1 in 5 months');
+    expect(birthdayNote('--01-09', '2026-12-31')).toBe('In 9 days');
+    expect(birthdayNote('--12-31', '2026-12-31')).toBe('Today');
+    expect(birthdayNote('1990-01-31', '2026-12-31')).toBe('Age 36 · turns 37 in 31 days');
+    expect(birthdayNote('1990-02-01', '2026-12-31')).toBe('Age 36 · turns 37 in 1 month');
+  });
+
+  it('describes an anniversary with ordinals', () => {
+    expect(anniversaryNote('2014-03-10', '2026-12-31')).toBe('12 years · 13th in 2 months');
+    expect(anniversaryNote('2014-12-31', '2026-12-31')).toBe('12th today');
+    expect(anniversaryNote('2025-06-01', '2026-12-31')).toBe('1 year · 2nd in 5 months');
+    expect(anniversaryNote('2026-06-01', '2026-12-31')).toBe('1st in 5 months');
+    expect(anniversaryNote('2005-01-01', '2026-12-31')).toBe('21 years · 22nd tomorrow');
+    expect(anniversaryNote('2003-01-01', '2026-12-31')).toBe('23 years · 24th tomorrow');
+    expect(anniversaryNote('2015-01-01', '2026-12-31')).toBe('11 years · 12th tomorrow');
   });
 });

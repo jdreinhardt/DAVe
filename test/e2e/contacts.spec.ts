@@ -280,6 +280,68 @@ test.describe('Contacts', () => {
     }
   });
 
+  test('the detail shows the age, copies values, and offers Call and Message', async ({
+    page,
+    context,
+  }) => {
+    const NAME = 'E2E Detail';
+    const vcf = [
+      'BEGIN:VCARD',
+      'VERSION:3.0',
+      'UID:e2e-detail-1',
+      `FN:${NAME}`,
+      'N:Detail;E2E;;;',
+      'TEL;TYPE=HOME:+1 555 010 7777',
+      'TEL;TYPE=FAX:+1 555 010 8888',
+      'EMAIL:detail@example.com',
+      'BDAY:19900310',
+      'END:VCARD',
+    ].join('\r\n');
+    const books = (await (await page.request.get('/api/addressbooks')).json()) as { id: string }[];
+    const bookId = books[0]!.id;
+    expect(
+      (await page.request.post(`/api/addressbooks/${bookId}/import`, { data: { vcf } })).ok(),
+    ).toBeTruthy();
+    await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+
+    try {
+      await page.reload();
+      await contactRow(page, NAME).click();
+      await expect(page.getByRole('heading', { name: NAME })).toBeVisible();
+
+      // The birthday in the locale's words, with the age and the time until the next one.
+      await expect(page.getByText('1990', { exact: false }).first()).toBeVisible();
+      await expect(page.getByText(/^(Age \d+ · turns \d+ .+|Turns \d+ today)$/)).toBeVisible();
+
+      // Any number that isn't a fax opens Call and Message; Esc closes only the menu.
+      await page.getByRole('button', { name: '+1 555 010 7777' }).click();
+      const menu = page.getByRole('menu', { name: '+1 555 010 7777' });
+      await expect(menu.getByRole('menuitem', { name: 'Call' })).toHaveAttribute(
+        'href',
+        'tel:+15550107777',
+      );
+      await expect(menu.getByRole('menuitem', { name: 'Call' })).toBeFocused();
+      await page.keyboard.press('Escape');
+      await expect(menu).not.toBeVisible();
+      await expect(page.getByRole('heading', { name: NAME })).toBeVisible();
+      await expect(page.getByRole('button', { name: '+1 555 010 8888' })).toHaveCount(0);
+      await expect(page.getByText('+1 555 010 8888')).toBeVisible();
+
+      await page.getByRole('button', { name: 'Copy email address' }).click();
+      await expect(page.getByText('Copied', { exact: true })).toBeAttached();
+      expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('detail@example.com');
+    } finally {
+      const contacts = (await (
+        await page.request.get(`/api/addressbooks/${bookId}/contacts`)
+      ).json()) as { id: string; etag: string; data: { uid: string } }[];
+      for (const c of contacts.filter((x) => x.data.uid === 'e2e-detail-1')) {
+        await page.request.delete(
+          `/api/addressbooks/${bookId}/contacts/${c.id}?etag=${encodeURIComponent(c.etag)}`,
+        );
+      }
+    }
+  });
+
   test('shift-click selects a range, and Esc clears it', async ({ page }) => {
     // Last names that sort next to each other, so nothing else lands inside the range.
     const names = ['E2E RangeA', 'E2E RangeB', 'E2E RangeC'];

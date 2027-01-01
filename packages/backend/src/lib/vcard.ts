@@ -163,6 +163,17 @@ function normalizeDateStr(value: string): string {
   return v;
 }
 
+// Apple Contacts stores a date without a year as a full date in a placeholder year
+// (1604) that X-APPLE-OMIT-YEAR names; read that as the date without a year.
+function yearlyDate(p: PropEntry): string {
+  const v = normalizeDateStr(p.value);
+  const omit = getParam(p.parameters, 'X-APPLE-OMIT-YEAR');
+  const omitYear = Array.isArray(omit) ? omit[0] : omit;
+  return omitYear && /^\d{4}-\d{2}-\d{2}$/.test(v) && v.startsWith(`${omitYear}-`)
+    ? `--${v.slice(5)}`
+    : v;
+}
+
 // ── Main export ───────────────────────────────────────────────────────────────
 
 function emptyContact(): ContactJson {
@@ -287,10 +298,10 @@ export function parseVCard(raw: string): ContactJson {
   const urls: string[] = get('URL').map((p) => p.value);
 
   const bdayProp  = get('BDAY')[0];
-  const birthday  = bdayProp ? normalizeDateStr(bdayProp.value) : null;
+  const birthday  = bdayProp ? yearlyDate(bdayProp) : null;
 
   const annProp      = get('ANNIVERSARY')[0];
-  const anniversary  = annProp ? normalizeDateStr(annProp.value) : null;
+  const anniversary  = annProp ? yearlyDate(annProp) : null;
 
   const note  = unescapeValue(get('NOTE')[0]?.value ?? '');
 
