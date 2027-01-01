@@ -1092,15 +1092,6 @@ export default function NotesPage() {
         {/* Detail / edit panel — mobile */}
         {showDetailPanel && isMobile && (
           <div className="w-full absolute inset-0 z-10 flex flex-col h-full overflow-hidden bg-background">
-            <button
-              onClick={() => {
-                setSelectedUid(null);
-                setCreatingNew(false);
-              }}
-              className="flex items-center gap-1 px-3 py-2 text-sm text-muted-foreground hover:text-foreground border-b border-border shrink-0"
-            >
-              ← Back
-            </button>
             {creatingNew && (
               <VJournalEditForm
                 initial={emptyNoteJson(defaultCollectionUrl, draftUid)}
