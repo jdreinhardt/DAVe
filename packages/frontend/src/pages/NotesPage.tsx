@@ -903,7 +903,7 @@ export default function NotesPage() {
           <button
             onClick={() => setView('list')}
             className={cn(
-              'p-1 rounded transition-colors',
+              'p-1 rounded-sm transition-colors',
               view === 'list'
                 ? 'bg-primary text-primary-foreground'
                 : 'text-muted-foreground hover:text-foreground',
@@ -915,7 +915,7 @@ export default function NotesPage() {
           <button
             onClick={() => setView('grid')}
             className={cn(
-              'p-1 rounded transition-colors',
+              'p-1 rounded-sm transition-colors',
               view === 'grid'
                 ? 'bg-primary text-primary-foreground'
                 : 'text-muted-foreground hover:text-foreground',

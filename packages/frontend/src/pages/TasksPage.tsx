@@ -3163,7 +3163,7 @@ function LayoutToggleButton({
       onClick={onClick}
       title={title}
       className={cn(
-        'p-1 rounded transition-colors',
+        'p-1 rounded-sm transition-colors',
         active
           ? 'bg-primary text-primary-foreground'
           : 'text-muted-foreground hover:text-foreground',

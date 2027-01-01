@@ -1615,7 +1615,7 @@ export default function JournalsPage() {
           <button
             onClick={() => setView('timeline')}
             className={cn(
-              'p-1 rounded transition-colors',
+              'p-1 rounded-sm transition-colors',
               view === 'timeline'
                 ? 'bg-primary text-primary-foreground'
                 : 'text-muted-foreground hover:text-foreground',
@@ -1627,7 +1627,7 @@ export default function JournalsPage() {
           <button
             onClick={() => setView('list')}
             className={cn(
-              'p-1 rounded transition-colors',
+              'p-1 rounded-sm transition-colors',
               view === 'list'
                 ? 'bg-primary text-primary-foreground'
                 : 'text-muted-foreground hover:text-foreground',
@@ -1640,7 +1640,7 @@ export default function JournalsPage() {
             <button
               onClick={() => setView('calendar')}
               className={cn(
-                'p-1 rounded transition-colors',
+                'p-1 rounded-sm transition-colors',
                 view === 'calendar'
                   ? 'bg-primary text-primary-foreground'
                   : 'text-muted-foreground hover:text-foreground',

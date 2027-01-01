@@ -138,7 +138,7 @@ function ZoomButton({ active, label, onClick }: { active: boolean; label: string
       onClick={onClick}
       aria-pressed={active}
       className={cn(
-        'rounded px-2 py-1 text-xs transition-colors',
+        'rounded-sm px-2 py-1 text-xs transition-colors',
         active ? 'bg-primary/10 text-primary' : 'text-muted-foreground hover:bg-muted hover:text-foreground',
       )}
     >
