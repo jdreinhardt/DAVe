@@ -115,7 +115,7 @@ test.describe('Time zone setting', () => {
     await picker.getByRole('option', { name: '2027' }).click();
     await picker.getByLabel('Month', { exact: true }).selectOption({ label: 'March' });
     await picker.getByRole('button', { name: 'Wednesday, March 10, 2027' }).click();
-    await expect(page.locator('.fc-toolbar-title')).toHaveText(/March 2027/);
+    await expect(page.locator('[data-calendar-title]')).toHaveText(/March 2027/);
   }
 
   async function openEventPopup(page: Page) {

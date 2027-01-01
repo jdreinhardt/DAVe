@@ -22,7 +22,7 @@ test.describe('Calendar events', () => {
   test('today is inert while the view already shows today', async ({ page }) => {
     const today = page.getByRole('button', { name: 'Today' });
     await expect(today).toBeDisabled();
-    await page.locator('.fc-next-button').click();
+    await page.getByRole('button', { name: 'Next' }).click();
     await expect(today).toBeEnabled();
   });
 
@@ -36,7 +36,14 @@ test.describe('Calendar events', () => {
     await picker.getByRole('button', { name: 'Monday, March 15, 2027' }).click();
 
     await expect(picker).toBeHidden();
-    await expect(page.locator('.fc-toolbar-title')).toHaveText(/March 2027/);
+    await expect(page.locator('[data-calendar-title]')).toHaveText(/March 2027/);
+  });
+
+  test('the toolbar New event button opens the form', async ({ page }) => {
+    await page.getByRole('button', { name: 'New event' }).click();
+    await expect(page.getByPlaceholder('Event title')).toBeVisible();
+    await page.getByRole('button', { name: 'Cancel' }).click();
+    await expect(page.getByPlaceholder('Event title')).toBeHidden();
   });
 
   test('create an event via keyboard shortcut', async ({ page }) => {

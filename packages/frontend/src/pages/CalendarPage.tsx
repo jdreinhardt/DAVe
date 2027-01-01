@@ -9,7 +9,7 @@ import interactionPlugin from '@fullcalendar/interaction';
 import luxonPlugin from '@fullcalendar/luxon3';
 import listPlugin from '@fullcalendar/list';
 import type { EventInput, DatesSetArg, EventClickArg, EventContentArg } from '@fullcalendar/core';
-import { X, MapPin, AlignLeft, Clock, Repeat, Users, Bell, Pencil, Trash2, CalendarDays, Flag, Tag, ChevronLeft, ChevronRight, ChevronDown, CalendarRange, CalendarClock, List } from 'lucide-react';
+import { X, MapPin, AlignLeft, Clock, Repeat, Users, Bell, Pencil, Trash2, CalendarDays, Flag, Tag, ChevronLeft, ChevronRight, CalendarRange, CalendarClock, List, Plus, LocateFixed } from 'lucide-react';
 import type { Calendar, CalendarEvent, EventJson, RecurrenceRule, AttendeeJson, RecurrenceScope, Task, TaskJson, TasksQueryParams, Note, NoteJson, JournalsQueryParams } from '@dave/shared';
 import {
   getCalendars,
@@ -25,7 +25,7 @@ import { useCollectionVisibility } from '../contexts/CollectionVisibility';
 import { useMobileHeaderTitle } from '../contexts/MobileHeader';
 import { useSettings } from '../contexts/Settings';
 import { cn, buildMapUrl, lightenHex, darkenHex } from '../lib/utils';
-import DateJumpButton, { useDateJumper } from '../components/DateJumper';
+import DateJumpButton from '../components/DateJumper';
 import EventEditForm, { emptyEventJson } from '../components/EventEditForm';
 import TaskEditForm from '../components/TaskEditForm';
 import {
@@ -227,9 +227,6 @@ export default function CalendarPage() {
   useMobileHeaderTitle(viewTitle || null);
 
   const gotoDate = useCallback((date: string) => calRef.current?.getApi().gotoDate(date), []);
-  // Desktop's toolbar is FullCalendar's, so the jump button there is a customButton
-  // and only the hidden input is ours. Mobile uses the whole DateJumpButton.
-  const desktopJumper = useDateJumper(gotoDate);
 
   const [dateRange, setDateRange] = useState<{ start: string; end: string } | null>(null);
   const [popup, setPopup] = useState<PopupData | null>(null);
@@ -830,32 +827,22 @@ export default function CalendarPage() {
   // ── Render ────────────────────────────────────────────────────────────────
 
   return (
-    <div className="h-full flex flex-col p-2 md:p-4 relative">
-      {/* Sync indicator. Desktop only — on mobile it would land on top of the view
-          menu, so the mobile toolbar renders its own inline copy instead. */}
-      {isLoadingEvents && !isMobile && (
-        <div className="absolute top-2 right-4 z-10 text-xs text-muted-foreground flex items-center gap-1.5">
-          <span className="inline-block h-2 w-2 rounded-full bg-primary animate-pulse" />
-          Syncing…
-        </div>
-      )}
+    <div className="h-full flex flex-col relative">
+      <CalendarToolbar
+        isMobile={isMobile}
+        title={viewTitle}
+        viewType={viewType}
+        syncing={isLoadingEvents}
+        todayEnabled={todayEnabled}
+        onNewEvent={handleNewEvent}
+        onPrev={() => calRef.current?.getApi().prev()}
+        onToday={() => calRef.current?.getApi().today()}
+        onNext={() => calRef.current?.getApi().next()}
+        onChangeView={(v) => calRef.current?.getApi().changeView(v)}
+        onJumpToDate={gotoDate}
+      />
 
-      {!isMobile && desktopJumper.input}
-
-      {isMobile && (
-        <MobileCalendarToolbar
-          viewType={viewType}
-          syncing={isLoadingEvents}
-          todayEnabled={todayEnabled}
-          onPrev={() => calRef.current?.getApi().prev()}
-          onToday={() => calRef.current?.getApi().today()}
-          onNext={() => calRef.current?.getApi().next()}
-          onChangeView={(v) => calRef.current?.getApi().changeView(v)}
-          onJumpToDate={gotoDate}
-        />
-      )}
-
-      <div className="flex-1 overflow-hidden">
+      <div className="flex-1 overflow-hidden p-2 md:p-4">
         <FullCalendar
           ref={calRef}
           // luxon: FullCalendar can only place events in a named zone with a
@@ -869,23 +856,8 @@ export default function CalendarPage() {
           firstDay={fmt.firstDay}
           eventTimeFormat={timeFormats.eventTimeFormat}
           slotLabelFormat={timeFormats.slotLabelFormat}
-          // Mobile gets MobileCalendarToolbar above instead — one row rather than two.
-          headerToolbar={isMobile ? false : {
-            left: 'prev,today,next',
-            center: 'title',
-            // Space, not comma: jumpTo stands alone ahead of the view group, mirroring
-            // where MobileCalendarToolbar puts it.
-            right: `jumpTo ${CALENDAR_VIEWS.map((v) => v.type).join(',')}`,
-          }}
-          customButtons={{
-            // No text: the icon comes from a CSS mask on .fc-jumpTo-button (index.css),
-            // since customButtons can't render an element. `hint` becomes the button's
-            // title attribute, which is its only accessible name. FullCalendar hands
-            // the click handler the button element — pass it along so the date picker
-            // opens under the button rather than wherever the hidden input sits.
-            jumpTo: { hint: 'Jump to date', click: (_ev, el) => desktopJumper.open(el) },
-          }}
-          buttonText={{ today: 'Today', month: 'Month', week: 'Week', day: 'Day' }}
+          // CalendarToolbar above replaces FullCalendar's header.
+          headerToolbar={false}
           events={fcEvents}
           eventClassNames={getEventClassNames}
           datesSet={handleDatesSet}
@@ -1059,111 +1031,125 @@ export default function CalendarPage() {
   );
 }
 
-// ── Mobile toolbar ────────────────────────────────────────────────────────────
+// ── Toolbar ───────────────────────────────────────────────────────────────────
 
 /**
- * Replaces FullCalendar's built-in header on phones, where it wraps onto two rows
- * and still can't fit every view button. Everything lives on one row: a grouped
- * ‹ Today › cluster on the left, and a menu on the right whose trigger shows the
- * active view, so Week is reachable again without spending the width on a third
- * button. The date range is pushed into the app header (see useMobileHeaderTitle).
+ * The calendar's own toolbar, in place of FullCalendar's header, so it sits in the
+ * bordered top bar the other views use and drives FullCalendar through its API.
+ *
+ * One layout for every width: New event, ‹ Today › and (desktop only) the date
+ * range, then jump-to-date and the view switch, which is the segmented icon group
+ * the Tasks and Notes views use. On phones the date range goes to the app header
+ * instead (see useMobileHeaderTitle), and New event drops its label when the bar
+ * is too narrow for it.
  */
-function MobileCalendarToolbar({
+function CalendarToolbar({
+  isMobile,
+  title,
   viewType,
   syncing,
   todayEnabled,
+  onNewEvent,
   onPrev,
   onToday,
   onNext,
   onChangeView,
   onJumpToDate,
 }: {
+  isMobile: boolean;
+  title: string;
   viewType: string;
   syncing: boolean;
   todayEnabled: boolean;
+  onNewEvent: () => void;
   onPrev: () => void;
   onToday: () => void;
   onNext: () => void;
   onChangeView: (view: string) => void;
   onJumpToDate: (date: string) => void;
 }) {
-  const [menuOpen, setMenuOpen] = useState(false);
-  const active = CALENDAR_VIEWS.find((v) => v.type === viewType) ?? CALENDAR_VIEWS[0];
-  const ActiveIcon = active.Icon;
-
-  const navBtn = 'flex items-center justify-center px-3 py-1.5 text-muted-foreground hover:bg-muted hover:text-foreground transition-colors';
+  // Tighter below 22rem of bar, so the row still fits a 320px phone.
+  const navBtn = 'flex h-full items-center justify-center px-1.5 @[22rem]:px-2.5 text-muted-foreground hover:bg-muted hover:text-foreground transition-colors';
 
   return (
-    <div className="flex items-center gap-2 pb-2">
-      {/* ‹ Today › — one segmented cluster, thumb-reachable on the left */}
-      <div className="flex items-center rounded-md border border-input divide-x divide-input overflow-hidden">
-        <button type="button" onClick={onPrev} aria-label="Previous" className={navBtn}>
+    <div className="@container flex items-center gap-1.5 @[22rem]:gap-2 px-4 py-2 border-b border-border shrink-0">
+      <button
+        type="button"
+        onClick={onNewEvent}
+        aria-label="New event"
+        title="New event (N)"
+        className="flex h-8 items-center justify-center gap-1.5 rounded-md bg-primary px-2.5 text-sm text-primary-foreground hover:bg-primary/90 shrink-0"
+      >
+        <Plus className="h-3.5 w-3.5" />
+        {/* Icon only on narrow phones, then "New"; the full label only once it no
+            longer crowds out the date range. */}
+        <span className="hidden @[22rem]:inline">
+          New<span className="hidden @[40rem]:inline"> event</span>
+        </span>
+      </button>
+
+      {/* ‹ Today › — one segmented cluster */}
+      <div className="flex h-8 items-center rounded-md border border-input divide-x divide-input overflow-hidden shrink-0">
+        <button type="button" onClick={onPrev} aria-label="Previous" title="Previous" className={navBtn}>
           <ChevronLeft className="h-4 w-4" />
         </button>
         <button
           type="button"
           onClick={onToday}
           disabled={!todayEnabled}
-          // 0.65 is FullCalendar's own disabled opacity, so the two toolbars dim to
-          // the same degree.
-          className={cn(navBtn, 'text-sm disabled:opacity-65 disabled:hover:bg-transparent')}
+          aria-label="Today"
+          title="Today"
+          className={cn(navBtn, 'disabled:opacity-50 disabled:hover:bg-transparent')}
         >
-          Today
+          <LocateFixed className="h-4 w-4" />
         </button>
-        <button type="button" onClick={onNext} aria-label="Next" className={navBtn}>
+        <button type="button" onClick={onNext} aria-label="Next" title="Next" className={navBtn}>
           <ChevronRight className="h-4 w-4" />
         </button>
       </div>
 
-      <div className="ml-auto flex items-center gap-2">
+      {!isMobile && (
+        <h2
+          data-calendar-title
+          aria-live="polite"
+          // A week spanning two years can still run long on a tablet; the tooltip
+          // keeps the whole range readable when it's cut.
+          title={title}
+          className="min-w-0 truncate text-base @2xl:text-lg font-semibold text-foreground"
+        >
+          {title}
+        </h2>
+      )}
+
+      <div className="ml-auto flex items-center gap-1.5 @[22rem]:gap-2 shrink-0">
         {syncing && (
-          <span
-            className="inline-block h-2 w-2 rounded-full bg-primary animate-pulse"
-            aria-label="Syncing"
-          />
+          <span className="flex items-center gap-1.5 text-xs text-muted-foreground" aria-label="Syncing">
+            <span className="inline-block h-2 w-2 rounded-full bg-primary animate-pulse" />
+            <span className="hidden @3xl:inline">Syncing…</span>
+          </span>
         )}
 
         <DateJumpButton onPick={onJumpToDate} />
 
-        <div className="relative">
-          <button
-            type="button"
-            onClick={() => setMenuOpen((v) => !v)}
-            aria-expanded={menuOpen}
-            aria-label="Change view"
-            className="flex h-8 items-center gap-1.5 rounded-md border border-input px-2 py-1.5 text-sm text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
-          >
-            <ActiveIcon className="h-4 w-4" />
-            {active.label}
-            <ChevronDown className={cn('h-3.5 w-3.5 transition-transform', menuOpen && 'rotate-180')} />
-          </button>
-          {menuOpen && (
-            <>
-              <div className="fixed inset-0 z-10" onClick={() => setMenuOpen(false)} />
-              {/* right-0: the trigger sits at the right edge, so anchoring left would
-                  push the panel off-screen. */}
-              <div className="absolute right-0 top-full mt-1 z-20 w-36 rounded-md border border-border bg-background shadow-lg py-1 text-sm">
-                {CALENDAR_VIEWS.map(({ type, label, Icon }) => (
-                  <button
-                    key={type}
-                    type="button"
-                    aria-current={type === viewType}
-                    onClick={() => {
-                      setMenuOpen(false);
-                      onChangeView(type);
-                    }}
-                    className={cn(
-                      'w-full flex items-center gap-2 px-3 py-1.5 text-left hover:bg-muted',
-                      type === viewType && 'bg-primary/10 text-primary',
-                    )}
-                  >
-                    <Icon className="h-4 w-4" />
-                    {label}
-                  </button>
-                ))}
-              </div>
-            </>
-          )}
+        <div role="group" aria-label="View" className="flex items-center gap-0.5 rounded-md border border-input p-0.5">
+          {CALENDAR_VIEWS.map(({ type, label, Icon }) => (
+            <button
+              key={type}
+              type="button"
+              onClick={() => onChangeView(type)}
+              aria-pressed={type === viewType}
+              aria-label={label}
+              title={label}
+              className={cn(
+                'p-1 rounded-sm transition-colors',
+                type === viewType
+                  ? 'bg-primary text-primary-foreground'
+                  : 'text-muted-foreground hover:text-foreground',
+              )}
+            >
+              <Icon className="h-4 w-4" />
+            </button>
+          ))}
         </div>
       </div>
     </div>

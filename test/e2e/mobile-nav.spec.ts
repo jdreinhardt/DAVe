@@ -46,7 +46,7 @@ test.describe('mobile bottom navigation', () => {
     await expect(page.locator('aside').getByRole('button', { name: 'Search' })).toBeHidden();
   });
 
-  test('the calendar toolbar holds the nav cluster and a view menu', async ({ page }) => {
+  test('the calendar toolbar holds the nav cluster and the view switch', async ({ page }) => {
     await page.goto('/calendar');
     await expect(page.locator('.fc-view-harness')).toBeVisible();
 
@@ -55,7 +55,7 @@ test.describe('mobile bottom navigation', () => {
     await expect(header).not.toContainText('Calendar');
     const monthTitle = await header.locator('span').first().textContent();
 
-    // FullCalendar's own toolbar is off on mobile; ours is the only one.
+    // FullCalendar's own toolbar is off; ours is the only one.
     await expect(page.locator('.fc-toolbar')).toHaveCount(0);
 
     // Today is inert while the view already contains today, matching what
@@ -67,11 +67,11 @@ test.describe('mobile bottom navigation', () => {
     await today.click();
     await expect(today).toBeDisabled();
 
-    // Week is reachable again from the view menu.
-    await page.getByRole('button', { name: 'Change view' }).click();
-    await page.getByRole('button', { name: 'Week', exact: true }).click();
+    // Every view is one tap away in the icon switch, as on desktop.
+    const week = page.getByRole('button', { name: 'Week', exact: true });
+    await week.click();
     await expect(page.locator('.fc-timeGridWeek-view')).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Change view' })).toContainText('Week');
+    await expect(week).toHaveAttribute('aria-pressed', 'true');
     await expect(header.locator('span').first()).not.toHaveText(monthTitle ?? '');
   });
 

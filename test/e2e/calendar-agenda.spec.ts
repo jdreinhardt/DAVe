@@ -21,7 +21,7 @@ test.describe('Calendar agenda', () => {
 
   test('lists upcoming events and opens them', async ({ page }) => {
     // Focus the page without clicking into the list, where a row would open.
-    await page.locator('.fc-toolbar-title').click();
+    await page.locator('[data-calendar-title]').click();
     await page.keyboard.press('n');
     await page.getByPlaceholder('Event title').fill(TITLE);
     await page.getByRole('button', { name: 'Create' }).click();
@@ -37,13 +37,13 @@ test.describe('Calendar agenda', () => {
   });
 
   test('pages by two weeks and comes back to today', async ({ page }) => {
-    const title = page.locator('.fc-toolbar-title');
+    const title = page.locator('[data-calendar-title]');
     const today = page.getByRole('button', { name: 'Today' });
     // It opens on today, so Today has nothing to do.
     await expect(today).toBeDisabled();
     const first = await title.textContent();
 
-    await page.locator('.fc-next-button').click();
+    await page.getByRole('button', { name: 'Next' }).click();
     await expect(title).not.toHaveText(first ?? '');
     await expect(today).toBeEnabled();
 
