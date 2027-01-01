@@ -14,6 +14,8 @@ import { DateInput } from './DatePicker';
 import TagInput from './TagInput';
 import { TimeZonePicker } from './TimeZonePicker';
 import { displayZone, isValidZone } from '../lib/timeZone';
+import { formatBirthday } from '../lib/contactList';
+import { useDateFormat } from '../hooks/useDateFormat';
 import {
   EXPERTISE_LEVELS,
   GENDER_SEXES,
@@ -211,8 +213,14 @@ export default function ContactEditForm({
     const fullName = data.fullName.trim() ||
       [data.name.prefix, data.name.given, data.name.middle, data.name.family, data.name.suffix]
         .filter(Boolean).join(' ');
-    // A field added here and left empty is dropped; a stored one is kept as it is.
-    const customFields = data.customFields.filter((f) => f.key || !isBlankOtherField(f));
+    // A field left empty is dropped, whether it was added here or emptied; one
+    // stored empty (by another client) and left alone stays as it is.
+    const storedBlank = new Set(
+      initial.customFields.filter((f) => f.key && isBlankOtherField(f)).map((f) => f.key),
+    );
+    const customFields = data.customFields.filter(
+      (f) => !isBlankOtherField(f) || (f.key && storedBlank.has(f.key)),
+    );
     onSave({ ...data, fullName, customFields });
   };
 
@@ -542,20 +550,18 @@ export default function ContactEditForm({
             <div className="grid grid-cols-2 gap-2">
               <div>
                 <label className={labelCls}>Birthday</label>
-                <DateInput
-                  aria-label="Birthday"
-                  value={data.birthday ?? ''}
-                  onChange={(v) => set('birthday', v || null)}
-                  className={inputCls}
+                <YearlyDateField
+                  label="Birthday"
+                  value={data.birthday}
+                  onChange={(v) => set('birthday', v)}
                 />
               </div>
               <div>
                 <label className={labelCls}>Anniversary</label>
-                <DateInput
-                  aria-label="Anniversary"
-                  value={data.anniversary ?? ''}
-                  onChange={(v) => set('anniversary', v || null)}
-                  className={inputCls}
+                <YearlyDateField
+                  label="Anniversary"
+                  value={data.anniversary}
+                  onChange={(v) => set('anniversary', v)}
                 />
               </div>
             </div>
@@ -693,6 +699,51 @@ function AddRowButton({ onClick }: { onClick: () => void }) {
     >
       <Plus className="h-3 w-3" /> Add
     </button>
+  );
+}
+
+/**
+ * A birthday or anniversary. The date picker takes only a full date, so one stored
+ * without a year (Apple's "no year", or vCard's --MM-DD) or as text another client
+ * wrote is shown as it reads, and stays as stored until it's changed or removed.
+ */
+function YearlyDateField({
+  label,
+  value,
+  onChange,
+}: {
+  label: string;
+  value: string | null;
+  onChange: (v: string | null) => void;
+}) {
+  const { locale } = useDateFormat();
+  const [changing, setChanging] = useState(false);
+  const partial = !!value && !/^\d{4}-\d{2}-\d{2}$/.test(value);
+  if (partial && !changing) {
+    return (
+      <div className="flex items-start gap-2">
+        <div className={cn(inputCls, 'flex-1 min-w-0 truncate')} aria-label={label}>
+          {formatBirthday(value, locale, 'long')}
+        </div>
+        <button
+          type="button"
+          onClick={() => setChanging(true)}
+          className="mt-2 shrink-0 text-xs text-primary hover:underline"
+        >
+          Change
+        </button>
+        <RemoveButton label={`Remove ${label.toLowerCase()}`} onClick={() => onChange(null)} />
+      </div>
+    );
+  }
+  return (
+    <DateInput
+      aria-label={label}
+      // Changing a partial date starts from an empty field; left empty, it stays as stored.
+      value={partial ? '' : (value ?? '')}
+      onChange={(v) => onChange(v || null)}
+      className={inputCls}
+    />
   );
 }
 
@@ -902,11 +953,11 @@ function OptionSelect({
   );
 }
 
-function RemoveButton({ onClick }: { onClick: () => void }) {
+function RemoveButton({ onClick, label = 'Remove' }: { onClick: () => void; label?: string }) {
   return (
     <button
       type="button"
-      aria-label="Remove"
+      aria-label={label}
       onClick={onClick}
       className="mt-1.5 rounded p-1 text-muted-foreground hover:bg-destructive/10 hover:text-destructive shrink-0"
     >

@@ -482,6 +482,60 @@ test.describe('Contacts', () => {
     }
   });
 
+  test('edits a contact whose birthday has no year, keeping or removing it', async ({ page }) => {
+    const NAME = 'E2E NoYear';
+    // As Apple Contacts writes a birthday without a year.
+    const vcf = [
+      'BEGIN:VCARD',
+      'VERSION:3.0',
+      'UID:e2e-noyear-1',
+      `FN:${NAME}`,
+      'N:NoYear;E2E;;;',
+      'BDAY;X-APPLE-OMIT-YEAR=1604:1604-03-15',
+      'END:VCARD',
+    ].join('\r\n');
+    const books = (await (await page.request.get('/api/addressbooks')).json()) as { id: string }[];
+    const bookId = books[0]!.id;
+    expect(
+      (await page.request.post(`/api/addressbooks/${bookId}/import`, { data: { vcf } })).ok(),
+    ).toBeTruthy();
+    const stored = async () =>
+      (
+        (await (await page.request.get(`/api/addressbooks/${bookId}/contacts`)).json()) as {
+          id: string;
+          etag: string;
+          data: { uid: string; birthday: string | null; title: string };
+        }[]
+      ).find((c) => c.data.uid === 'e2e-noyear-1');
+    try {
+      await page.reload();
+      await openContact(page, NAME);
+      const edit = page.getByRole('button', { name: 'Edit', exact: true });
+      // The form shows the date as it reads; the date picker can't hold one without a year.
+      await edit.click();
+      await expect(page.getByLabel('Birthday', { exact: true })).toHaveText('March 15');
+      await page.getByPlaceholder('Job title').fill('Keeper');
+      await page.getByRole('button', { name: 'Save' }).click();
+      await expect(page.getByRole('heading', { name: NAME })).toBeVisible();
+      await expect.poll(async () => (await stored())?.data.title).toBe('Keeper');
+      expect((await stored())!.data.birthday).toBe('--03-15');
+
+      await edit.click();
+      await page.getByRole('button', { name: 'Remove birthday' }).click();
+      await expect(page.getByLabel('Birthday', { exact: true })).toHaveValue('');
+      await page.getByRole('button', { name: 'Save' }).click();
+      await expect(page.getByRole('heading', { name: NAME })).toBeVisible();
+      await expect.poll(async () => (await stored())?.data.birthday).toBeNull();
+    } finally {
+      const c = await stored();
+      if (c) {
+        await page.request.delete(
+          `/api/addressbooks/${bookId}/contacts/${c.id}?etag=${encodeURIComponent(c.etag)}`,
+        );
+      }
+    }
+  });
+
   test('the detail shows the age, copies values, and offers Call and Message', async ({
     page,
     context,
