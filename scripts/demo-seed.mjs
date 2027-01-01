@@ -56,14 +56,14 @@ const uid = (p) => `demo-${p}-${Math.random().toString(36).slice(2, 10)}`;
 
 // ── contacts ──────────────────────────────────────────────────────────────────
 const people = [
-  { given: 'Amelia', family: 'Hartley', org: 'Bluegrass Robotics', title: 'Firmware Engineer', email: 'amelia.hartley@example.com', phone: '+1 502 555 0142', bday: '1988-04-12' },
-  { given: 'Marcus', family: 'Okafor', org: 'Riverbend Clinic', title: 'Physical Therapist', email: 'marcus.okafor@example.com', phone: '+1 502 555 0177' },
-  { given: 'Priya', family: 'Natarajan', org: 'Cedar & Pine Coffee', title: 'Owner', email: 'priya@example.com', phone: '+1 502 555 0193', bday: '1991-11-02' },
-  { given: 'Jonas', family: 'Lindqvist', org: 'Northlight Studio', title: 'Illustrator', email: 'jonas.lindqvist@example.com', phone: '+46 70 555 0111' },
-  { given: 'Rosa', family: 'Delgado', org: 'City Parks Dept', title: 'Arborist', email: 'rosa.delgado@example.com', phone: '+1 502 555 0129', bday: '1979-06-27' },
+  { given: 'Amelia', family: 'Hartley', org: 'Bluegrass Robotics', title: 'Firmware Engineer', email: 'amelia.hartley@example.com', phone: '+1 502 555 0142', bday: '1988-04-12', tags: ['Work', 'Climbing'] },
+  { given: 'Marcus', family: 'Okafor', org: 'Riverbend Clinic', title: 'Physical Therapist', email: 'marcus.okafor@example.com', phone: '+1 502 555 0177', tags: ['Health'] },
+  { given: 'Priya', family: 'Natarajan', org: 'Cedar & Pine Coffee', title: 'Owner', email: 'priya@example.com', phone: '+1 502 555 0193', bday: '1991-11-02', tags: ['Friends'] },
+  { given: 'Jonas', family: 'Lindqvist', org: 'Northlight Studio', title: 'Illustrator', email: 'jonas.lindqvist@example.com', phone: '+46 70 555 0111', tags: ['Work'] },
+  { given: 'Rosa', family: 'Delgado', org: 'City Parks Dept', title: 'Arborist', email: 'rosa.delgado@example.com', phone: '+1 502 555 0129', bday: '1979-06-27', tags: ['Friends', 'Climbing'] },
   { given: 'Theo', family: 'Brandt', org: '', title: '', email: 'theo.brandt@example.com', phone: '+1 502 555 0163' },
-  { given: 'Nadia', family: 'Kowalczyk', org: 'Open Shelf Library', title: 'Archivist', email: 'nadia.k@example.com', phone: '+1 502 555 0185' },
-  { given: 'Sam', family: 'Whitfield', org: 'Whitfield HVAC', title: 'Owner', email: 'sam@example.com', phone: '+1 502 555 0150' },
+  { given: 'Nadia', family: 'Kowalczyk', org: 'Open Shelf Library', title: 'Archivist', email: 'nadia.k@example.com', phone: '+1 502 555 0185', tags: ['Book club'] },
+  { given: 'Sam', family: 'Whitfield', org: 'Whitfield HVAC', title: 'Owner', email: 'sam@example.com', phone: '+1 502 555 0150', tags: ['Home'] },
 ];
 for (const p of people) {
   await api(`/api/addressbooks/${book.id}/contacts`, 'POST', {
@@ -75,7 +75,7 @@ for (const p of people) {
       phones: [{ value: p.phone, types: ['CELL'], preferred: true }],
       emails: [{ value: p.email, types: ['HOME'], preferred: true }],
       addresses: [], urls: [], birthday: p.bday ?? null, anniversary: null,
-      note: '', photo: null, customFields: [],
+      note: '', photo: null, customFields: [], categories: p.tags ?? [],
     },
   });
 }

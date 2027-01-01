@@ -42,6 +42,7 @@ await page.waitForURL((u) => !u.pathname.startsWith('/login'));
 await page.goto(BASE + '/contacts');
 await page.waitForSelector('text=Amelia Hartley');
 await page.click('text=Amelia Hartley');
+await page.mouse.move(1300, 800); // off the row, so it isn't shown hovered
 await shot('contacts');
 
 // ── calendar (month view) ─────────────────────────────────────────────────────
