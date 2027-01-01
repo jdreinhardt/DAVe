@@ -14,6 +14,11 @@ const EDITED_FULL = `${FIRST} ${EDITED_LAST}`;
 const contactRow = (page: import('@playwright/test').Page, name: string) =>
   page.getByRole('button', { name: new RegExp(name) }).first();
 
+// Opens a contact by its name: the middle of a row can be an email or phone cell,
+// which opens the mail app or a Call menu instead.
+const openContact = (page: import('@playwright/test').Page, name: string) =>
+  contactRow(page, name).getByText(name, { exact: true }).click();
+
 test.describe('Contacts', () => {
   test.beforeEach(async ({ page }) => {
     await login(page);
@@ -33,12 +38,12 @@ test.describe('Contacts', () => {
 
   test('view contact details', async ({ page }) => {
     // Assumes the contact from the previous test (or re-creates)
-    await contactRow(page, FULL).click();
+    await openContact(page, FULL);
     await expect(page.getByRole('heading', { name: FULL })).toBeVisible();
   });
 
   test('edit a contact', async ({ page }) => {
-    await contactRow(page, FULL).click();
+    await openContact(page, FULL);
     // exact: the sidebar's address-book row has an "Edit Contacts" button.
     await page.getByRole('button', { name: 'Edit', exact: true }).click();
 
@@ -272,7 +277,7 @@ test.describe('Contacts', () => {
       await expect(row).toBeVisible();
 
       // Esc in the search box clears it, and leaves an open contact open.
-      await row.click();
+      await openContact(page, NAME);
       await expect(page.getByRole('heading', { name: NAME })).toBeVisible();
       await search.focus();
       await page.keyboard.press('Escape');
@@ -316,7 +321,7 @@ test.describe('Contacts', () => {
 
     try {
       await page.reload();
-      await contactRow(page, NAME).click();
+      await openContact(page, NAME);
       await expect(page.getByRole('heading', { name: NAME })).toBeVisible();
 
       // The birthday in the locale's words, with the age and the time until the next one.
@@ -352,8 +357,9 @@ test.describe('Contacts', () => {
     }
   });
 
-  test('a row offers Email and Call on hover and to the keyboard', async ({ page }) => {
-    const NAME = 'E2E Quick';
+  test('a row emails and calls from its cells, or from quick actions', async ({ page }) => {
+    const NAME = 'E2E Quick'; // the preferred number is a fax
+    const CALLER = 'E2E Caller';
     const vcf = [
       'BEGIN:VCARD',
       'VERSION:3.0',
@@ -364,27 +370,58 @@ test.describe('Contacts', () => {
       'TEL;TYPE=WORK:+1 555 010 9999',
       'EMAIL:quick@example.com',
       'END:VCARD',
+      'BEGIN:VCARD',
+      'VERSION:3.0',
+      'UID:e2e-quick-2',
+      `FN:${CALLER}`,
+      'N:Caller;E2E;;;',
+      'TEL;TYPE=WORK:+1 555 010 7777',
+      'END:VCARD',
     ].join('\r\n');
     const books = (await (await page.request.get('/api/addressbooks')).json()) as { id: string }[];
     const bookId = books[0]!.id;
     expect(
       (await page.request.post(`/api/addressbooks/${bookId}/import`, { data: { vcf } })).ok(),
     ).toBeTruthy();
+    const viewport = page.viewportSize()!;
 
     try {
       await page.reload();
       const row = contactRow(page, NAME);
       const email = page.getByRole('link', { name: `Email ${NAME}` });
       const call = page.getByRole('link', { name: `Call ${NAME}` });
+      const emailCell = row.getByRole('link', { name: 'quick@example.com' });
       await expect(row).toBeVisible();
-      await expect(email).toBeHidden();
+      await expect(call).toBeHidden();
 
+      // Wide enough for the Email and Phone columns: their cells act, and the
+      // quick action a column covers stays hidden.
       await row.hover();
-      await expect(email).toHaveAttribute('href', 'mailto:quick@example.com');
-      // The preferred number is a fax, which can't take a call.
+      await expect(emailCell).toHaveAttribute('href', 'mailto:quick@example.com');
+      await expect(email).toBeHidden();
+      // A fax in the Phone column is plain text, so Call stays, with the number it can dial.
+      await expect(row.getByRole('button', { name: '+1 555 010 8888' })).toHaveCount(0);
+      await expect(call).toBeVisible();
       await expect(call).toHaveAttribute('href', 'tel:+15550109999');
 
-      // Reachable by Tab from the focused row, without a mouse.
+      await contactRow(page, CALLER).getByRole('button', { name: '+1 555 010 7777' }).click();
+      const menu = page.getByRole('menu');
+      await expect(menu.getByRole('menuitem', { name: 'Call' })).toHaveAttribute(
+        'href',
+        'tel:+15550107777',
+      );
+      await expect(menu.getByRole('menuitem', { name: 'Message' })).toHaveAttribute(
+        'href',
+        'sms:+15550107777',
+      );
+      await page.keyboard.press('Escape');
+      await expect(menu).toHaveCount(0);
+      // The cell opened its menu, not the contact.
+      await expect(page.getByRole('heading', { name: CALLER })).toHaveCount(0);
+
+      // Too narrow for columns: the quick actions carry both, and Tab from the
+      // focused row reaches them.
+      await page.setViewportSize({ width: 900, height: viewport.height });
       await page.mouse.move(0, 0);
       await expect(email).toBeHidden();
       await row.focus();
@@ -394,6 +431,7 @@ test.describe('Contacts', () => {
       await expect(email).toBeFocused();
       await page.keyboard.press('Tab');
       await expect(call).toBeFocused();
+      await page.setViewportSize(viewport);
 
       // Settings → Contacts turns them off.
       await page.getByTitle('Settings').click();
@@ -405,6 +443,7 @@ test.describe('Contacts', () => {
       await row.hover();
       await expect(email).toHaveCount(0);
       await expect(call).toHaveCount(0);
+      await expect(emailCell).toHaveCount(0);
     } finally {
       const settings = await page.request.get('/api/settings');
       if (settings.ok()) {
@@ -415,7 +454,7 @@ test.describe('Contacts', () => {
       const contacts = (await (
         await page.request.get(`/api/addressbooks/${bookId}/contacts`)
       ).json()) as { id: string; etag: string; data: { uid: string } }[];
-      for (const c of contacts.filter((x) => x.data.uid === 'e2e-quick-1')) {
+      for (const c of contacts.filter((x) => x.data.uid.startsWith('e2e-quick-'))) {
         await page.request.delete(
           `/api/addressbooks/${bookId}/contacts/${c.id}?etag=${encodeURIComponent(c.etag)}`,
         );
@@ -455,7 +494,7 @@ test.describe('Contacts', () => {
   });
 
   test('delete a contact', async ({ page }) => {
-    await contactRow(page, EDITED_FULL).click();
+    await openContact(page, EDITED_FULL);
     await page.getByRole('button', { name: 'Delete', exact: true }).click();
 
     // Confirmation dialog

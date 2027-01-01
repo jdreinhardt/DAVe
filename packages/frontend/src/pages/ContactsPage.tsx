@@ -22,6 +22,7 @@ import {
   Check,
   ChevronUp,
   Mail,
+  MessageSquare,
   Phone,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
@@ -1256,6 +1257,12 @@ function ContactListItem({
   const [menu, setMenu] = useState<'closed' | 'main' | 'move'>('closed');
   const actionsRef = useRef<HTMLButtonElement>(null);
   const subtitle = contactField(contact, subtitleField);
+  const actionable = quickActions && !isMultiSelect;
+  // A quick action hides from the width at which its column appears, where the
+  // cell itself opens it; a fax in the phone column can't stand in for Call.
+  const emailCol = columns.indexOf('email');
+  const phoneCol = columns.indexOf('phone');
+  const phoneColCalls = contactField(contact, 'phone') === callablePhone(contact);
   const hitColumn = hit?.field ? columns.indexOf(SEARCH_COLUMN[hit.field] as ContactColumn) : -1;
 
   // Shift-click, or any click while selecting, checks the row, as in Notes and Tasks.
@@ -1350,7 +1357,13 @@ function ContactListItem({
             </p>
           )}
         </div>
-        {quickActions && !isMultiSelect && <QuickActions contact={contact} />}
+        {actionable && (
+          <QuickActions
+            contact={contact}
+            hideEmail={emailCol >= 0 ? COLUMN_HIDE_FROM[emailCol] : undefined}
+            hideCall={phoneCol >= 0 && phoneColCalls ? COLUMN_HIDE_FROM[phoneCol] : undefined}
+          />
+        )}
       </div>
 
       {columns.map((col, i) => (
@@ -1362,7 +1375,13 @@ function ContactListItem({
             COLUMN_BREAKPOINTS[i],
           )}
         >
-          <Highlight text={columnValue(contact, col, columnCtx)} terms={terms} />
+          <ColumnCell
+            contact={contact}
+            column={col}
+            value={columnValue(contact, col, columnCtx)}
+            terms={terms}
+            actionable={actionable}
+          />
         </p>
       ))}
 
@@ -1451,7 +1470,16 @@ function ContactListItem({
  * Shown on hover, or while the row has keyboard focus so Tab can reach them; never
  * on a touch screen, where a tap opens the contact and its detail has both.
  */
-function QuickActions({ contact }: { contact: Contact }) {
+function QuickActions({
+  contact,
+  hideEmail,
+  hideCall,
+}: {
+  contact: Contact;
+  /** Classes that hide a button where its column shows. */
+  hideEmail?: string;
+  hideCall?: string;
+}) {
   const email = preferredValue(contact.data.emails);
   const phone = callablePhone(contact);
   if (!email && !phone) return null;
@@ -1470,7 +1498,7 @@ function QuickActions({ contact }: { contact: Contact }) {
           draggable={false}
           title={`Email ${email}`}
           aria-label={`Email ${name}`}
-          className={button}
+          className={cn(button, hideEmail)}
         >
           <Mail className="h-3.5 w-3.5" />
         </a>
@@ -1481,12 +1509,100 @@ function QuickActions({ contact }: { contact: Contact }) {
           draggable={false}
           title={`Call ${phone}`}
           aria-label={`Call ${name}`}
-          className={button}
+          className={cn(button, hideCall)}
         >
           <Phone className="h-3.5 w-3.5" />
         </a>
       )}
     </div>
+  );
+}
+
+/**
+ * A list cell's value. With quick actions on, an email opens the mail app and a
+ * number that isn't a fax offers Call and Message, as in the contact's detail.
+ */
+function ColumnCell({
+  contact,
+  column,
+  value,
+  terms,
+  actionable,
+}: {
+  contact: Contact;
+  column: ContactColumn;
+  value: string;
+  terms: string[];
+  actionable: boolean;
+}) {
+  const text = <Highlight text={value} terms={terms} />;
+  if (!actionable || !value) return text;
+  const cell = 'block w-fit max-w-full truncate text-left hover:text-foreground hover:underline';
+  if (column === 'email') {
+    return (
+      <a
+        href={`mailto:${value}`}
+        draggable={false}
+        title={`Email ${value}`}
+        onClick={stopBubbling}
+        className={cell}
+      >
+        {text}
+      </a>
+    );
+  }
+  if (column === 'phone' && value === callablePhone(contact)) {
+    return (
+      <PhoneCell value={value} className={cell}>
+        {text}
+      </PhoneCell>
+    );
+  }
+  return text;
+}
+
+function PhoneCell({
+  value,
+  className,
+  children,
+}: {
+  value: string;
+  className: string;
+  children: React.ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLButtonElement>(null);
+  const close = () => setOpen(false);
+  const item = 'flex w-full items-center gap-2 px-3 py-1.5 hover:bg-muted';
+  return (
+    <>
+      <button
+        ref={ref}
+        type="button"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        title={`Call or message ${value}`}
+        onClick={(e) => {
+          e.stopPropagation();
+          setOpen((o) => !o);
+        }}
+        className={className}
+      >
+        {children}
+      </button>
+      {open && (
+        <PopoverMenu anchorRef={ref} onClose={close} width="w-36">
+          <a role="menuitem" href={phoneHref('tel', value)} onClick={close} className={item}>
+            <Phone className="h-4 w-4 text-muted-foreground" />
+            Call
+          </a>
+          <a role="menuitem" href={phoneHref('sms', value)} onClick={close} className={item}>
+            <MessageSquare className="h-4 w-4 text-muted-foreground" />
+            Message
+          </a>
+        </PopoverMenu>
+      )}
+    </>
   );
 }
 
