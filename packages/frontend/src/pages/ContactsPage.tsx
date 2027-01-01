@@ -43,7 +43,7 @@ import { useContactDrag } from '../contexts/ContactDrag';
 import { useSettings } from '../contexts/Settings';
 import type { ContactSubtitleField, ContactSortSettings, SortBy } from '../contexts/Settings';
 import { cn, phoneHref } from '../lib/utils';
-import ContactDetail, { Avatar } from '../components/ContactDetail';
+import ContactDetail, { AccentBar, Avatar } from '../components/ContactDetail';
 import ContactEditForm, { emptyContactJson } from '../components/ContactEditForm';
 import DeleteContactDialog from '../components/DeleteContactDialog';
 import BulkDeleteDialog from '../components/BulkDeleteDialog';
@@ -804,6 +804,7 @@ export default function ContactsPage() {
     <>
       {panel.mode === 'create' && (
         <>
+          <AccentBar color={addressBookById.get(createAbId || defaultAbId())?.color ?? null} />
           <PaneHeader title="New contact" onClose={closePanel} />
           <div className="flex-1 overflow-hidden">
             <ContactEditForm
@@ -826,6 +827,9 @@ export default function ContactsPage() {
 
       {panel.mode === 'edit' && (
         <>
+          <AccentBar
+            color={addressBookById.get(editAbId || panel.contact.addressBookId)?.color ?? null}
+          />
           <PaneHeader
             title="Edit contact"
             onClose={() => setPanel({ mode: 'detail', contact: panel.contact })}

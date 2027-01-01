@@ -62,6 +62,7 @@ export default function ContactDetail({
 
   return (
     <div className="flex flex-col h-full min-h-0">
+      <AccentBar color={addressBook?.color ?? null} />
       {/* Header — title and actions, as in the other views' detail panels */}
       <div className="px-4 pt-3 pb-3 shrink-0 border-b border-border">
         <div className="flex items-center gap-3">
@@ -251,6 +252,13 @@ export default function ContactDetail({
       </div>
       </div>
     </div>
+  );
+}
+
+/** The address book's colour across the top of a contact pane, as on task details. */
+export function AccentBar({ color }: { color: string | null }) {
+  return (
+    <div className="h-1.5 w-full shrink-0" style={{ backgroundColor: color || '#6C757D' }} />
   );
 }
 
